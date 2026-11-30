@@ -205,6 +205,16 @@ What it would make possible:
 - Output counted against the quota as it arrives, so the ledger knows a call's real size before it ends.
 - Stopping a call early: when it is cancelled, when a reply has gone wrong, or when a schema check already fails.
 
+### A reporting board
+
+Asked for by the owner on 2026-12-01, for later, when it fits. Activity shows each run; nothing adds runs up.
+A screen that totals tokens, cost and whatever else is useful, over everything and per flow.
+
+To settle when it is designed: the period (day, week, month, a chosen range); the breakdowns (per flow, per
+model, per step, later per owner once jobs have owners); what counts besides tokens and cost (jobs, calls,
+rejections, failures, run time, cached share); and that cost is worked out from the prices in the settings at
+the time of viewing, so a price change restates the past unless the cost is stored with each call.
+
 ## Fixed
 
 Fixed on 2026-11-18 and checked on the fake gateway or in the browser, except where noted. The fixes from
