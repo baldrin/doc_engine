@@ -189,6 +189,22 @@ calls and suggests improvements. A person accepts or ignores each suggestion.
 - **Do first, without an agent:** warnings from plain counts, such as "this step was cut off in 30% of calls,
   raise Max output tokens" and "this step uses a fifth of its Max output tokens".
 
+### Streaming chosen per step
+
+Asked for by the owner on 2026-12-01, for later. A setting on each step (a check box on the Model tab) that
+turns streaming on or off for that step's calls. Today the choice is global (`gateway.streaming`: `auto`
+streams single long calls only).
+
+What it would make possible:
+
+- A call that stops sending can be cut off and sent again after seconds of silence, where an unstreamed call
+  waits for the full timeout (a hung Haiku call waited ten minutes on 2026-11-25).
+- Very long replies (the medical summary application allows 20,000 and 30,000 output tokens) without the risk
+  of a long unstreamed request being dropped.
+- Text shown on the Run and Results screens as it is written.
+- Output counted against the quota as it arrives, so the ledger knows a call's real size before it ends.
+- Stopping a call early: when it is cancelled, when a reply has gone wrong, or when a schema check already fails.
+
 ## Fixed
 
 Fixed on 2026-11-18 and checked on the fake gateway or in the browser, except where noted. The fixes from
