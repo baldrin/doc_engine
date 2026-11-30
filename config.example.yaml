@@ -73,6 +73,7 @@ worker:
   max_transient_attempts: 3      # timeouts, 5xx and invalid schema replies. A 429 never counts.
   retry_delays_s: [2, 10, 30]    # wait before the 2nd, 3rd, ... attempt after a timeout or 5xx. The last value repeats.
   max_rejections_per_call: 50    # a call rejected (429) this many times in a row fails its job. 0 = no limit.
+  record_lanes: 4                # finished calls are recorded by this many lanes, one at a time each; a job keeps its lane
   cache_warmup: true             # one warm-up call per model and static prompt; the step's calls wait for it
   warmup_max_tokens: 1
   warmup_min_tasks: 3            # no warm-up for steps with fewer calls than this

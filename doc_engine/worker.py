@@ -47,6 +47,13 @@ class Worker:
         self._inflight: dict[int, asyncio.Task] = {}
         self._bg: list[asyncio.Task] = []
         self._jobs: OrderedDict[str, dict] = OrderedDict()
+        # Finished calls are recorded by a few lanes, one at a time each, and a job always uses the same lane.
+        # Many calls of one job finishing together would otherwise each open a transaction and wait for the
+        # job's row: on a small database that is over a hundred sessions competing, and every one gets slow.
+        self.record_lanes = max(1, int(cfg.worker.get("record_lanes", 4)))
+        self._record_q: list[asyncio.Queue] = [asyncio.Queue() for _ in range(self.record_lanes)]
+        self._recorders: list[asyncio.Task] = []
+        self.record_wait_ms: deque[float] = deque(maxlen=5000)
         self.admit_ms: deque[float] = deque(maxlen=5000)
         # Where the time of an admission goes, what recording a finished call takes, and how late this
         # process's own loop runs. Together they tell a slow database from a starved process.
@@ -72,6 +79,8 @@ class Worker:
                     asyncio.create_task(self._listen(), name="listen"),
                     asyncio.create_task(self._dispatch(), name="dispatch"),
                     asyncio.create_task(self._pulse(), name="pulse")]
+        self._recorders = [asyncio.create_task(self._recorder(q), name=f"recorder-{i}")
+                           for i, q in enumerate(self._record_q)]
 
     async def stop(self) -> None:
         """Clean stop: in-flight calls are cancelled, their reservations closed, their tasks returned to ready."""
@@ -83,6 +92,15 @@ class Worker:
         for t in tasks:
             t.cancel()
         await asyncio.gather(*self._bg, *tasks, return_exceptions=True)
+        # Replies that already arrived are paid for: give the lanes a moment to record them before stopping.
+        try:
+            await asyncio.wait_for(asyncio.gather(*(q.join() for q in self._record_q)), timeout=10)
+        except asyncio.TimeoutError:
+            log.warning("stopping with %d finished call(s) not recorded; they will be made again",
+                        sum(q.qsize() for q in self._record_q))
+        for t in self._recorders:
+            t.cancel()
+        await asyncio.gather(*self._recorders, return_exceptions=True)
         try:
             await self.db.execute("DELETE FROM workers WHERE worker_id = %s", (self.worker_id,))
             # A clean stop returns this worker's calls to the queue; it never sets one aside as lost.
@@ -96,6 +114,33 @@ class Worker:
         self._wake.set()
 
     # ------------------------------------------------------------ background loops
+
+    async def _recorder(self, q: asyncio.Queue) -> None:
+        """One lane: records finished calls in the order they arrived, one transaction at a time."""
+        while True:
+            args, queued_at, done = await q.get()
+            try:
+                self.record_wait_ms.append((time.monotonic() - queued_at) * 1000)
+                await self._record_patiently(*args)
+                if not done.done():
+                    done.set_result(None)
+            except asyncio.CancelledError:
+                if not done.done():
+                    done.cancel()
+                raise
+            except Exception as e:       # _record_patiently handles the expected failures itself
+                log.exception("recording task %s failed", args[0].get("task_id"))
+                if not done.done():
+                    done.set_exception(e)
+            finally:
+                q.task_done()
+
+    async def _record_in_lane(self, task: dict, reservation_id: int, res: CallResult, parsed: Any,
+                              thinking: str | None) -> None:
+        done: asyncio.Future = asyncio.get_running_loop().create_future()
+        lane = self._record_q[hash(task["job_id"]) % self.record_lanes]
+        lane.put_nowait(((task, reservation_id, res, parsed, thinking), time.monotonic(), done))
+        await asyncio.shield(done)       # if this call's task is cancelled now, its reply is still recorded
 
     async def _pulse(self) -> None:
         """Measures how late this process's loop wakes from a short sleep, and how much processor it uses."""
@@ -111,7 +156,8 @@ class Worker:
                 wall, cpu = now_wall, now_cpu
 
     def reset_measures(self) -> None:
-        for d in (self.admit_ms, self.admit_conn_ms, self.admit_query_ms, self.admit_server_ms, self.record_ms, self.loop_lag_ms):
+        for d in (self.admit_ms, self.admit_conn_ms, self.admit_query_ms, self.admit_server_ms, self.record_ms,
+                  self.record_wait_ms, self.loop_lag_ms):
             d.clear()
         self.cpu_peak = 0.0
         self.peak_inflight = 0
@@ -258,7 +304,7 @@ class Worker:
         tid = task["task_id"]
         try:
             res, parsed, thinking = await self._call(task)
-            await asyncio.shield(self._record_patiently(task, reservation_id, res, parsed, thinking))
+            await self._record_in_lane(task, reservation_id, res, parsed, thinking)
         except asyncio.CancelledError:
             await asyncio.shield(self._return_to_queue(task, reservation_id, "cancelled"))
             raise
@@ -556,6 +602,7 @@ class Worker:
                                        "database_call": dist(self.admit_query_ms),
                                        "of_which_inside_the_database": dist(self.admit_server_ms)},
                 "record_a_finished_call_ms": dist(self.record_ms),
+                "waiting_to_be_recorded_ms": dist(self.record_wait_ms), "record_lanes": self.record_lanes,
                 "loop_lag_ms": dist(self.loop_lag_ms),
                 "process_cpu_percent": {"last_5s": round(self.cpu_recent), "peak": round(self.cpu_peak)},
                 "checks": dict(self.stats)}

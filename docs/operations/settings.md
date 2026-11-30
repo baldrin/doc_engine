@@ -113,6 +113,7 @@ The workers that make the model calls.
 | `max_transient_attempts` | `3` | How many times a call is tried when it times out, gets a server error, or returns a reply that does not match its schema. A rejection (429) never counts. | Raise for an unreliable endpoint. |
 | `retry_delays_s` | `[2, 10, 30]` | Seconds to wait before the second, third and later attempts after a timeout or server error. The last value repeats. A reply that does not match its schema is retried at once. | Lengthen to ride out longer gateway outages. |
 | `max_rejections_per_call` | `50` | A call rejected (429) this many times in a row fails, and its job fails. `0` means no limit. | Raise if other applications share the quota and long waits are acceptable. |
+| `record_lanes` | `4` | Finished calls are recorded by this many lanes, each one call at a time. A job always uses the same lane, so its calls never wait for each other's database locks, and the engine holds few database sessions however many calls finish together. | Raise it when many jobs run at once and the diagnostics show calls waiting to be recorded. |
 | `cache_warmup` | `true` | Send one small call per model and static prompt to write the prompt cache; the step's calls wait for it. Jobs submitted together share that one call. See [Prompt caching](../how-it-works/prompt-caching.md). | Set `false` to stop warm-ups. |
 | `warmup_max_tokens` | `1` | `max_tokens` of the warm-up call. | Rarely. |
 | `warmup_min_tasks` | `3` | Steps with fewer calls than this get no warm-up. | Rarely. |
