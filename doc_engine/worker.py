@@ -48,6 +48,15 @@ class Worker:
         self._bg: list[asyncio.Task] = []
         self._jobs: OrderedDict[str, dict] = OrderedDict()
         self.admit_ms: deque[float] = deque(maxlen=5000)
+        # Where the time of an admission goes, what recording a finished call takes, and how late this
+        # process's own loop runs. Together they tell a slow database from a starved process.
+        self.admit_conn_ms: deque[float] = deque(maxlen=5000)
+        self.admit_query_ms: deque[float] = deque(maxlen=5000)
+        self.admit_server_ms: deque[float] = deque(maxlen=5000)
+        self.record_ms: deque[float] = deque(maxlen=5000)
+        self.loop_lag_ms: deque[float] = deque(maxlen=6000)
+        self.cpu_recent = 0.0
+        self.cpu_peak = 0.0
         self.peak_inflight = 0
         self.stats = {"admitted": 0, "blocked": 0, "held": 0, "empty": 0}
 
@@ -61,7 +70,8 @@ class Worker:
         self._bg = [asyncio.create_task(self._heartbeat(), name="heartbeat"),
                     asyncio.create_task(self._reaper(), name="reaper"),
                     asyncio.create_task(self._listen(), name="listen"),
-                    asyncio.create_task(self._dispatch(), name="dispatch")]
+                    asyncio.create_task(self._dispatch(), name="dispatch"),
+                    asyncio.create_task(self._pulse(), name="pulse")]
 
     async def stop(self) -> None:
         """Clean stop: in-flight calls are cancelled, their reservations closed, their tasks returned to ready."""
@@ -86,6 +96,25 @@ class Worker:
         self._wake.set()
 
     # ------------------------------------------------------------ background loops
+
+    async def _pulse(self) -> None:
+        """Measures how late this process's loop wakes from a short sleep, and how much processor it uses."""
+        wall, cpu = time.monotonic(), time.process_time()
+        while not self._stop.is_set():
+            t = time.monotonic()
+            await asyncio.sleep(0.1)
+            self.loop_lag_ms.append(max(0.0, (time.monotonic() - t - 0.1) * 1000))
+            if time.monotonic() - wall >= 5:
+                now_wall, now_cpu = time.monotonic(), time.process_time()
+                self.cpu_recent = (now_cpu - cpu) / (now_wall - wall) * 100
+                self.cpu_peak = max(self.cpu_peak, self.cpu_recent)
+                wall, cpu = now_wall, now_cpu
+
+    def reset_measures(self) -> None:
+        for d in (self.admit_ms, self.admit_conn_ms, self.admit_query_ms, self.admit_server_ms, self.record_ms, self.loop_lag_ms):
+            d.clear()
+        self.cpu_peak = 0.0
+        self.peak_inflight = 0
 
     async def _heartbeat(self) -> None:
         while not self._stop.is_set():
@@ -179,9 +208,13 @@ class Worker:
                 continue
             try:
                 t0 = time.monotonic()
-                row = await self.db.fetchone("SELECT de_admit(%s, %s) AS r", (self.worker_id, lease_s))
+                async with self.db.conn() as c:
+                    t1 = time.monotonic()
+                    cur = await c.execute("SELECT de_admit(%s, %s) AS r", (self.worker_id, lease_s))
+                    row = await cur.fetchone()
                 r = row["r"]
-                ms = (time.monotonic() - t0) * 1000
+                t2 = time.monotonic()
+                ms, conn_ms, query_ms = (t2 - t0) * 1000, (t1 - t0) * 1000, (t2 - t1) * 1000
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -192,6 +225,10 @@ class Worker:
             self.stats[kind] = self.stats.get(kind, 0) + 1
             if kind == "admitted":
                 self.admit_ms.append(ms)
+                self.admit_conn_ms.append(conn_ms)
+                self.admit_query_ms.append(query_ms)
+                if r.get("admit_db_ms") is not None:
+                    self.admit_server_ms.append(float(r["admit_db_ms"]))
                 task = r["task"]
                 t = asyncio.create_task(self._run(task, r["reservation_id"]), name=f"task-{task['task_id']}")
                 self._inflight[task["task_id"]] = t
@@ -252,7 +289,9 @@ class Worker:
         pauses = [1, 3, 6, 10, 15, 25]
         for i in range(len(pauses) + 1):
             try:
+                t0 = time.monotonic()
                 await self._record(task, reservation_id, res, parsed, thinking)
+                self.record_ms.append((time.monotonic() - t0) * 1000)
                 return
             except (DatabaseUnavailable, psycopg.OperationalError, psycopg.InterfaceError, OSError) as e:
                 if i == len(pauses):
@@ -504,13 +543,21 @@ class Worker:
             log.exception("could not return task %s to the queue; the reaper will", task["task_id"])
 
     def summary(self) -> dict:
-        ms = sorted(self.admit_ms)
+        def dist(values: deque[float]) -> dict:
+            ms = sorted(values)
 
-        def pct(p: float) -> float | None:
-            return round(ms[min(len(ms) - 1, int(p * len(ms)))], 1) if ms else None
+            def pct(p: float) -> float | None:
+                return round(ms[min(len(ms) - 1, int(p * len(ms)))], 1) if ms else None
+            return {"median": pct(0.5), "p95": pct(0.95), "max": pct(1.0)}
 
         return {"worker_id": self.worker_id, "concurrency": self.concurrency, "in_flight": len(self._inflight),
-                "peak_in_flight": self.peak_inflight, "admission_ms": {"median": pct(0.5), "p95": pct(0.95), "max": pct(1.0)},
+                "peak_in_flight": self.peak_inflight, "admission_ms": dist(self.admit_ms),
+                "admission_parts_ms": {"waiting_for_a_connection": dist(self.admit_conn_ms),
+                                       "database_call": dist(self.admit_query_ms),
+                                       "of_which_inside_the_database": dist(self.admit_server_ms)},
+                "record_a_finished_call_ms": dist(self.record_ms),
+                "loop_lag_ms": dist(self.loop_lag_ms),
+                "process_cpu_percent": {"last_5s": round(self.cpu_recent), "peak": round(self.cpu_peak)},
                 "checks": dict(self.stats)}
 
 

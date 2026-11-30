@@ -708,6 +708,36 @@ def create_app(cfg: Section) -> FastAPI:
 
     # ------------------------------------------------------------ live
 
+    @app.get("/api/diag")
+    async def diag(reset: bool = False) -> Response:
+        """Where time goes in this process: for finding out why a deployment is slower than another.
+        ?reset=true clears the worker's measurements, so the next run is measured alone."""
+        import platform
+        out: dict[str, Any] = {"python": platform.python_version(), "cpu_count": os.cpu_count()}
+        for name, path in (("cpu_limit", "/sys/fs/cgroup/cpu.max"), ("memory_limit", "/sys/fs/cgroup/memory.max")):
+            try:
+                out[name] = Path(path).read_text().strip()
+            except OSError:
+                out[name] = None
+        try:
+            out["load_average"] = [round(x, 2) for x in os.getloadavg()]
+        except OSError:
+            out["load_average"] = None
+        async with db.conn() as c:
+            async def timed(sql: str, n: int = 20) -> float:
+                t0 = time.monotonic()
+                for _ in range(n):
+                    await (await c.execute(sql)).fetchone()
+                return round((time.monotonic() - t0) / n * 1000, 2)
+            out["database_ms"] = {"read_round_trip": await timed("SELECT 1"),
+                                  "write_and_commit": await timed("SELECT txid_current()")}
+            out["database_pool"] = {"size": db.pool_size, "open": len(db._open), "free": len(db._free)}
+        w = state["worker"]
+        if w and reset:
+            w.reset_measures()
+        out["worker"] = w.summary() if w else None
+        return J(out)
+
     @app.get("/api/quota")
     async def quota() -> Response:
         snap = await quota_snapshot(db)

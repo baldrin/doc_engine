@@ -366,7 +366,7 @@ async def _take_seq(conn: psycopg.AsyncConnection, job_id: str, n: int) -> int:
     return (await cur.fetchone())["next_seq"] - n
 
 
-async def release_gated(conn: psycopg.AsyncConnection, cfg: Section, task: dict) -> int:
+async def release_gated(conn: psycopg.AsyncConnection, cfg: Section, task: dict) -> None:
     """Tasks that were waiting for this one (a warm-up, or the first of a first wave) become ready."""
     first_wave = int(cfg.worker.get("first_wave_size", 0) or 0)
     if task["kind"] == "warmup" and first_wave > 0:
@@ -378,11 +378,11 @@ async def release_gated(conn: psycopg.AsyncConnection, cfg: Section, task: dict)
             await conn.execute("UPDATE tasks SET state = 'ready', gate_task_id = NULL WHERE task_id = ANY(%s)", (wave,))
         if rest:
             await conn.execute("UPDATE tasks SET gate_task_id = %s WHERE task_id = ANY(%s)", (wave[0], rest))
-        return len(wave)
-    cur = await conn.execute(
+        return
+    # No result is read here on purpose: the statement is sent along with the next ones (see Db.tx).
+    await conn.execute(
         "UPDATE tasks SET state = 'ready', gate_task_id = NULL WHERE gate_task_id = %s AND state = 'waiting'",
         (task["task_id"],))
-    return cur.rowcount
 
 
 async def after_task_done(conn: psycopg.AsyncConnection, cfg: Section, job: dict, task: dict) -> None:

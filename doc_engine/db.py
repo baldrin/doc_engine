@@ -121,7 +121,10 @@ class Db:
     async def tx(self, fn: Callable[[psycopg.AsyncConnection], Awaitable[Any]], retries: int = 3) -> Any:
         """Runs fn(conn) inside one transaction."""
         async def wrapped(conn: psycopg.AsyncConnection) -> Any:
-            async with conn.transaction():
+            # Pipeline mode: statements are sent together and the database is waited for only where a result
+            # is read. A transaction of ten statements then costs two or three round trips instead of twelve,
+            # which matters as soon as the database is a few milliseconds away: rows stay locked for less time.
+            async with conn.pipeline(), conn.transaction():
                 return await fn(conn)
         return await self.run(wrapped, retries)
 
