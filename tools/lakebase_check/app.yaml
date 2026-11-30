@@ -1,0 +1,10 @@
+# Connection check for Databricks Apps with Lakebase. See README.md in this folder.
+command: ["python", "app.py"]
+env:
+  # The Lakebase resource must keep its default key, "postgres".
+  - name: LAKEBASE_ENDPOINT
+    valueFrom: postgres
+  - name: GATEWAY_PATH
+    value: "/ai-gateway/anthropic"
+  - name: GATEWAY_MODEL
+    value: "system.ai.claude-haiku-5-5"
