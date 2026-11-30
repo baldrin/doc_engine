@@ -593,11 +593,16 @@ def create_app(cfg: Section) -> FastAPI:
         if not job_ids:
             return {}
         rows = await db.fetch(
-            "SELECT job_id, model, coalesce(sum(input_tokens),0) AS i, coalesce(sum(output_tokens),0) AS o, "
-            "coalesce(sum(cache_read),0) AS r, coalesce(sum(cache_write),0) AS w FROM calls "
+            # A call's stored cost is used as it is. Calls from before costs were stored are priced now.
+            "SELECT job_id, model, coalesce(sum(cost), 0) AS stored, "
+            "coalesce(sum(input_tokens) FILTER (WHERE cost IS NULL),0) AS i, "
+            "coalesce(sum(output_tokens) FILTER (WHERE cost IS NULL),0) AS o, "
+            "coalesce(sum(cache_read) FILTER (WHERE cost IS NULL),0) AS r, "
+            "coalesce(sum(cache_write) FILTER (WHERE cost IS NULL),0) AS w FROM calls "
             "WHERE job_id = ANY(%s) GROUP BY job_id, model", (job_ids,))
         costs: dict[str, float] = {}
         for r in rows:
+            costs[r["job_id"]] = costs.get(r["job_id"], 0.0) + float(r["stored"])
             if r["model"] in cfg.models:
                 p = cfg.models[r["model"]].pricing
                 costs[r["job_id"]] = costs.get(r["job_id"], 0.0) + (

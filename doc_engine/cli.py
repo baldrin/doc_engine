@@ -137,7 +137,8 @@ async def run_summary(db: Db, cfg: Section, job_ids: list[str]) -> dict:
     per_model = await db.fetch(
         """SELECT model, count(*) AS calls, coalesce(sum(output_tokens), 0) AS output_tokens,
                   coalesce(sum(input_tokens), 0) AS input_tokens, coalesce(sum(cache_read), 0) AS cache_read,
-                  coalesce(sum(cache_write), 0) AS cache_write
+                  coalesce(sum(cache_write), 0) AS cache_write,
+                  coalesce(sum(cost), 0) AS stored_cost, count(*) FILTER (WHERE cost IS NULL) AS unpriced
            FROM calls WHERE job_id = ANY(%s) GROUP BY model ORDER BY model""", (job_ids,))
     peak = await db.fetchone(
         """SELECT coalesce(max(n), 0) AS peak FROM (
@@ -147,7 +148,9 @@ async def run_summary(db: Db, cfg: Section, job_ids: list[str]) -> dict:
     cost = 0.0
     for m in per_model:
         p = cfg.models[m["model"]].pricing if m["model"] in cfg.models else None
-        if p:
+        if not m["unpriced"]:
+            cost += float(m["stored_cost"])          # each call's cost as stored when it was made
+        elif p:                                      # calls from before costs were stored: priced now
             cost += (m["input_tokens"] * p.input + m["output_tokens"] * p.output + m["cache_read"] * p.cache_read
                      + m["cache_write"] * p.cache_write) / 1e6
     return {"jobs": [dict(j) for j in jobs], "calls": dict(calls), "per_model": [dict(m) for m in per_model],

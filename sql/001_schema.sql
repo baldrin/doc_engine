@@ -212,6 +212,9 @@ CREATE TABLE IF NOT EXISTS calls (
     request_id     text,
     error          jsonb
 );
+-- What the call cost at the prices in force when it was made (USD). Null for calls from before 2026-12-01:
+-- those are priced at today's settings when shown.
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS cost double precision;
 CREATE INDEX IF NOT EXISTS calls_job_idx ON calls (job_id);
 CREATE INDEX IF NOT EXISTS calls_done_idx ON calls (model, done_at);
 

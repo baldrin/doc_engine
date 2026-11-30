@@ -461,12 +461,13 @@ class Worker:
             await conn.execute(
                 """INSERT INTO calls (task_id, job_id, node_id, model, kind, thinking, sent_at, first_token_at, done_at,
                                       request_bytes, http_status, outcome, limit_type, stop_reason, input_tokens,
-                                      output_tokens, cache_read, cache_write, truncated, request_id, error)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                      output_tokens, cache_read, cache_write, truncated, request_id, error, cost)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (tid, job_id, nid, model, task["kind"], thinking, res.sent_at, res.first_token_at, res.done_at,
                  res.request_bytes, res.http_status, res.outcome, res.limit_type, res.stop_reason,
                  res.input_tokens, res.output_tokens, res.cache_read, res.cache_write, res.truncated, res.request_id,
-                 Jsonb(res.error) if res.error else None))
+                 Jsonb(res.error) if res.error else None,
+                 call_cost(cfg, model, res) if model in cfg.models else None))
 
             # The reply counts only if this call still owns the task. A worker that stopped heartbeating has
             # its calls sent again by someone else; when its own reply arrives late, the call row above is

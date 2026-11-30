@@ -212,8 +212,17 @@ A screen that totals tokens, cost and whatever else is useful, over everything a
 
 To settle when it is designed: the period (day, week, month, a chosen range); the breakdowns (per flow, per
 model, per step, later per owner once jobs have owners); what counts besides tokens and cost (jobs, calls,
-rejections, failures, run time, cached share); and that cost is worked out from the prices in the settings at
-the time of viewing, so a price change restates the past unless the cost is stored with each call.
+rejections, failures, run time, cached share); and that each call's cost has been stored with the call since
+2026-12-01 (`calls.cost`), at the prices in force when it was made; earlier calls are priced at today's settings.
+
+### A client outside the application, to exercise the public endpoint
+
+Asked for by the owner on 2026-12-01, to start "some time soon". The screens are for one person testing; the
+product is an endpoint used by other applications and many users. A separate client (a new screen, or a small
+program outside the app) that uses only `/api/v1`, to show and to check: one job followed until it is done;
+many jobs with many files at once (this is where batch belongs); several callers at the same time; and, once
+streaming exists, a job whose output is shown as it is written. It doubles as the place to test sign-in and
+owners when those are built, and as demonstration material.
 
 ## Fixed
 
