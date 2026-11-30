@@ -25,7 +25,8 @@ It prints no secret. Tokens and the client secret are never shown, only whether 
 2. **Databricks Apps**, **Create app**, **Create a custom app**. Give it a name, for example
    `docengine-check`.
 3. In the configuration step, add an app resource of the Lakebase database type: choose the project, the
-   branch and the database. **Keep the resource key `postgres`**; `app.yaml` refers to it by that name.
+   branch and the database (or the instance and the database). Leave the resource key as the workspace
+   proposes it, `database` or `postgres`, and make the `valueFrom:` line in `app.yaml` say the same.
 4. Create the app, then **Deploy**, **From workspace**, and choose the folder.
 5. Open the app's address. The report takes up to a minute. Then press the upload buttons.
 
@@ -35,7 +36,7 @@ It prints no secret. Tokens and the client secret are never shown, only whether 
 ## Reading the result
 
 - **Password A passes:** the engine connects to Lakebase as it is.
-- **Only password B passes:** the engine needs a small change before it can run on Databricks.
+- **Only password B or C passes:** the engine needs a small change before it can run on Databricks.
 - **A table in `public` fails but a schema of its own passes:** the engine needs to work in its own schema.
 - **The gateway check fails with 401 or 403:** expected unless the app's identity was given access to the
   model. The engine can use a token kept as an app secret instead.

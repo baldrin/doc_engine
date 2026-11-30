@@ -1,9 +1,10 @@
 # Connection check for Databricks Apps with Lakebase. See README.md in this folder.
 command: ["python", "app.py"]
 env:
-  # The Lakebase resource must keep its default key, "postgres".
+  # Must match the key of the Lakebase resource on the app: "database" or "postgres", whichever the
+  # workspace proposes. Leave the key as proposed and change this line to match.
   - name: LAKEBASE_ENDPOINT
-    valueFrom: postgres
+    valueFrom: database
   - name: GATEWAY_PATH
     value: "/ai-gateway/anthropic"
   - name: GATEWAY_MODEL

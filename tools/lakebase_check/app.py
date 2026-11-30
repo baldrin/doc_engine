@@ -42,17 +42,29 @@ def passwords() -> list[tuple[str, object]]:
     def workspace_token() -> str:
         return workspace().config.oauth_token().access_token
 
-    def database_credential() -> str:
+    def endpoint_credential() -> str:
         return workspace().postgres.generate_database_credential(endpoint=os.environ["LAKEBASE_ENDPOINT"]).token
+
+    def instance_credential() -> str:
+        import uuid
+        w = workspace()
+        given, host = os.environ.get("LAKEBASE_ENDPOINT", ""), os.environ.get("PGHOST", "")
+        names = [given] if given and "/" not in given and "." not in given else []
+        if not names:                                    # find the instance by the host name the platform gave
+            names = [i.name for i in w.database.list_database_instances() if host and host in (i.read_write_dns, i.read_only_dns)]
+        if not names:
+            raise RuntimeError(f"no instance matches PGHOST, and the resource value {given!r} is not an instance name")
+        return w.database.generate_database_credential(request_id=str(uuid.uuid4()), instance_names=names).token
 
     def env_password() -> str:
         return os.environ["PGPASSWORD"]
 
     out: list[tuple[str, object]] = [("A  the app's own OAuth token (what the engine does today)", workspace_token)]
-    out.append(("B  a database credential for the Lakebase endpoint",
-                database_credential if os.environ.get("LAKEBASE_ENDPOINT") else None))
+    value = os.environ.get("LAKEBASE_ENDPOINT", "")
+    out.append(("B  a database credential for a Lakebase project endpoint", endpoint_credential if "/" in value else None))
+    out.append(("C  a database credential for a Lakebase instance", instance_credential))
     if os.environ.get("PGPASSWORD"):
-        out.append(("C  PGPASSWORD from the environment", env_password))
+        out.append(("D  PGPASSWORD from the environment", env_password))
     return out
 
 
@@ -93,7 +105,7 @@ def report() -> str:
         say("  FAIL  PGHOST is not set: no Lakebase resource reached this app")
     for name, fn in passwords():
         if fn is None:
-            say(f"  SKIP  {name}: LAKEBASE_ENDPOINT is not set")
+            say(f"  SKIP  {name}: the resource value is not a project endpoint")
             continue
         try:
             pw = fn()
