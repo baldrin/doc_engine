@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
@@ -38,10 +39,48 @@ def schema_name(cfg: Section) -> str:
     return name
 
 
+QUICKACK = getattr(socket, "TCP_QUICKACK", None)      # Linux only
+
+
+class PromptAckConnection(psycopg.AsyncConnection):
+    """Acknowledges what the database sends at once.
+
+    A reply larger than one network packet can otherwise stall for about 200 ms: the sending side holds the last
+    part of it until the first part is acknowledged, and the receiving side delays that acknowledgement in case
+    it has something to send with it. The admission reply (a whole task) is such a reply. The operating system
+    drops back to delayed acknowledgements by itself, so the request is repeated before every statement."""
+
+    _ack_sock: socket.socket | None = None
+
+    def prompt_ack(self) -> None:
+        if QUICKACK is None or self.closed:
+            return
+        try:
+            if self._ack_sock is None:
+                self._ack_sock = socket.socket(fileno=os.dup(self.fileno()))
+            self._ack_sock.setsockopt(socket.IPPROTO_TCP, QUICKACK, 1)
+        except Exception:      # never let this get in the way of a statement
+            pass
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self.prompt_ack()
+        return await super().execute(*args, **kwargs)
+
+    async def close(self) -> None:
+        if self._ack_sock is not None:
+            try:
+                self._ack_sock.close()
+            except OSError:
+                pass
+            self._ack_sock = None
+        await super().close()
+
+
 class Db:
     def __init__(self, cfg: Section) -> None:
         self.cfg = cfg
         self.pool_size = int(cfg.postgres.get("pool_size", 16))
+        self.prompt_ack = bool(cfg.postgres.get("prompt_ack", True))
         self._free: list[psycopg.AsyncConnection] = []
         self._sem = asyncio.Semaphore(self.pool_size)
         self._open: set[psycopg.AsyncConnection] = set()
@@ -51,7 +90,8 @@ class Db:
         last: Exception | None = None
         for attempt in range(6):
             try:
-                conn = await psycopg.AsyncConnection.connect(
+                cls = PromptAckConnection if self.prompt_ack else psycopg.AsyncConnection
+                conn = await cls.connect(
                     **postgres_conninfo(self.cfg), autocommit=True, row_factory=dict_row, connect_timeout=15)
                 if schema_name(self.cfg):
                     await conn.execute(f'SET search_path TO "{schema_name(self.cfg)}"')

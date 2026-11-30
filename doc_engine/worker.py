@@ -14,6 +14,7 @@ Rules kept from the POC:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import socket
@@ -60,6 +61,7 @@ class Worker:
         self.admit_conn_ms: deque[float] = deque(maxlen=5000)
         self.admit_query_ms: deque[float] = deque(maxlen=5000)
         self.admit_server_ms: deque[float] = deque(maxlen=5000)
+        self.admit_reply_bytes: deque[float] = deque(maxlen=5000)
         self.record_ms: deque[float] = deque(maxlen=5000)
         self.loop_lag_ms: deque[float] = deque(maxlen=6000)
         self.cpu_recent = 0.0
@@ -156,7 +158,7 @@ class Worker:
                 wall, cpu = now_wall, now_cpu
 
     def reset_measures(self) -> None:
-        for d in (self.admit_ms, self.admit_conn_ms, self.admit_query_ms, self.admit_server_ms, self.record_ms,
+        for d in (self.admit_ms, self.admit_conn_ms, self.admit_query_ms, self.admit_server_ms, self.admit_reply_bytes, self.record_ms,
                   self.record_wait_ms, self.loop_lag_ms):
             d.clear()
         self.cpu_peak = 0.0
@@ -273,6 +275,7 @@ class Worker:
                 self.admit_ms.append(ms)
                 self.admit_conn_ms.append(conn_ms)
                 self.admit_query_ms.append(query_ms)
+                self.admit_reply_bytes.append(float(len(json.dumps(r, default=str))))
                 if r.get("admit_db_ms") is not None:
                     self.admit_server_ms.append(float(r["admit_db_ms"]))
                 task = r["task"]
@@ -601,6 +604,7 @@ class Worker:
                 "admission_parts_ms": {"waiting_for_a_connection": dist(self.admit_conn_ms),
                                        "database_call": dist(self.admit_query_ms),
                                        "of_which_inside_the_database": dist(self.admit_server_ms)},
+                "admission_reply_bytes": dist(self.admit_reply_bytes),
                 "record_a_finished_call_ms": dist(self.record_ms),
                 "waiting_to_be_recorded_ms": dist(self.record_wait_ms), "record_lanes": self.record_lanes,
                 "loop_lag_ms": dist(self.loop_lag_ms),

@@ -15,13 +15,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import uvicorn
+from psycopg.rows import dict_row
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from . import flows, planner, prompts, public_api, samples
-from .config import ROOT, Section, public_models
-from .db import Db, Jsonb, apply_schema, missing_tables, sync_models
+from .config import ROOT, Section, postgres_conninfo, public_models
+from .db import QUICKACK, Db, Jsonb, PromptAckConnection, apply_schema, missing_tables, sync_models
 from .documents import DocumentCache, read_body, store_document
 
 log = logging.getLogger("doc_engine.api")
@@ -723,19 +725,34 @@ def create_app(cfg: Section) -> FastAPI:
             out["load_average"] = [round(x, 2) for x in os.getloadavg()]
         except OSError:
             out["load_average"] = None
+        async def timed(c: Any, sql: str, n: int = 10) -> float:
+            t0 = time.monotonic()
+            for _ in range(n):
+                await (await c.execute(sql)).fetchone()
+            return round((time.monotonic() - t0) / n * 1000, 1)
+
         async with db.conn() as c:
-            async def timed(sql: str, n: int = 20) -> float:
-                t0 = time.monotonic()
-                for _ in range(n):
-                    await (await c.execute(sql)).fetchone()
-                return round((time.monotonic() - t0) / n * 1000, 2)
-            out["database_ms"] = {"read_round_trip": await timed("SELECT 1"),
-                                  "write_and_commit": await timed("SELECT txid_current()")}
+            out["database_ms"] = {"read_round_trip": await timed(c, "SELECT 1", 20)}
             out["database_pool"] = {"size": db.pool_size, "open": len(db._open), "free": len(db._free)}
+            cur = await c.execute("SELECT name, setting FROM pg_settings WHERE name IN ('synchronous_commit', "
+                                  "'jit', 'max_connections', 'server_version', 'tcp_nodelay')")
+            out["database_settings"] = {r["name"]: r["setting"] for r in await cur.fetchall()}
+        # Does the time of a round trip depend on the size of the reply? A jump of about 40 or 200 ms at some
+        # sizes, and none with prompt acknowledgement, means replies are stalling in the network layer.
+        sizes = [100, 600, 1100, 1200, 1300, 1400, 1500, 1700, 2000, 2600, 3200, 4500, 7000, 12000]
+        sweep: dict[str, dict] = {}
+        for label, cls in (("plain", psycopg.AsyncConnection), ("prompt_ack", PromptAckConnection)):
+            c2 = await cls.connect(**postgres_conninfo(cfg), autocommit=True, row_factory=dict_row, connect_timeout=15)
+            try:
+                sweep[label] = {str(n): await timed(c2, f"SELECT repeat('x', {n}) AS r", 6) for n in sizes}
+            finally:
+                await c2.close()
+        out["round_trip_ms_by_reply_bytes"] = sweep
+        out["prompt_ack"] = {"enabled": db.prompt_ack, "supported_here": QUICKACK is not None}
         w = state["worker"]
+        out["worker"] = w.summary() if w else None       # as measured so far; ?reset=true clears it after this
         if w and reset:
             w.reset_measures()
-        out["worker"] = w.summary() if w else None
         return J(out)
 
     @app.get("/api/quota")
