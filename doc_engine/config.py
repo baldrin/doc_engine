@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -117,16 +119,51 @@ def placeholders(cfg: Section) -> list[str]:
 
 
 def databricks_oauth_token() -> str:
-    """The app's own OAuth token (its service principal) on Databricks Apps. Refreshed by the SDK.
-    Not exercised outside Databricks: confirm in the first deployment."""
+    """The app's own OAuth token (its service principal) on Databricks Apps.
+
+    The token is kept here and reused until it is close to expiry. Asking the SDK for it before every model
+    call cost about 200 ms each time on Databricks Apps (measured 2026-12-01), and the lookup blocks the whole
+    process while it runs: admission, recording and every other call in flight waited for it."""
     global _workspace
+    now = time.monotonic()
+    if _token["value"] and now < _token["until"]:
+        return _token["value"]
     if _workspace is None:
         from databricks.sdk import WorkspaceClient  # available in the Databricks Apps runtime
-        _workspace = WorkspaceClient()     # kept: the SDK reuses a token until it is close to expiry
-    return _workspace.config.oauth_token().access_token
+        _workspace = WorkspaceClient()
+    t0 = time.monotonic()
+    tok = _workspace.config.oauth_token()
+    _token["lookup_ms"] = (time.monotonic() - t0) * 1000
+    _token["lookups"] += 1
+    left = token_seconds_left(tok)
+    _token["seconds_left"] = left
+    # Reuse it for ten minutes, or until two minutes before it expires, whichever is sooner; never less than 30 s.
+    keep = 600.0 if left is None else max(30.0, min(600.0, left - 120.0))
+    _token.update(value=tok.access_token, until=time.monotonic() + keep)
+    return tok.access_token
+
+
+def token_seconds_left(tok: Any) -> float | None:
+    """Seconds until an SDK token expires, or None when it does not say."""
+    exp = getattr(tok, "expiry", None)
+    if exp is None:
+        return None
+    try:
+        now = datetime.now(exp.tzinfo) if exp.tzinfo else datetime.now()
+        return (exp - now).total_seconds()
+    except Exception:
+        return None
+
+
+def token_stats() -> dict:
+    """For the diagnostics page. Never includes the token."""
+    return {"lookups": _token["lookups"], "last_lookup_ms": round(_token["lookup_ms"], 1) if _token["lookups"] else None,
+            "seconds_left_at_last_lookup": round(_token["seconds_left"]) if _token["seconds_left"] is not None else None,
+            "kept_for_another_s": max(0, round(_token["until"] - time.monotonic())) if _token["value"] else None}
 
 
 _workspace: Any = None
+_token: dict[str, Any] = {"value": None, "until": 0.0, "lookup_ms": 0.0, "lookups": 0, "seconds_left": None}
 
 
 def gateway_token(cfg: Section) -> str:

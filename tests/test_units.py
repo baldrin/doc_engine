@@ -444,3 +444,41 @@ def test_probe_bucket_arithmetic():
 
     assert bucket_bounds([r for r in records if r["outcome"] == "ok"], rate) is None
     assert probe_spacing(20000) == 2.25 and probe_spacing(100000) == 0.45
+
+
+def test_sign_in_token_is_kept():
+    """The app's own token is looked up once and reused, not fetched for every model call."""
+    from datetime import datetime, timedelta
+    from doc_engine import config as c
+
+    class Tok:
+        def __init__(self, n, left):
+            self.access_token, self.expiry = f"tok{n}", datetime.now() + timedelta(seconds=left)
+
+    class Cfg:
+        calls = 0
+        left = 3600
+        def oauth_token(self):
+            Cfg.calls += 1
+            return Tok(Cfg.calls, Cfg.left)
+
+    class Ws:
+        config = Cfg()
+
+    saved = (c._workspace, dict(c._token))
+    try:
+        c._workspace = Ws()
+        c._token.update(value=None, until=0.0, lookups=0)
+        assert [c.databricks_oauth_token() for _ in range(50)] == ["tok1"] * 50 and Cfg.calls == 1
+        assert c.token_stats()["lookups"] == 1 and 3500 < c.token_stats()["seconds_left_at_last_lookup"] <= 3600
+        c._token["until"] = 0.0                      # the keeping time is over: asked again
+        assert c.databricks_oauth_token() == "tok2" and Cfg.calls == 2
+        assert 590 <= c.token_stats()["kept_for_another_s"] <= 600
+        Cfg.left = 150                               # a token about to expire is kept only briefly
+        c._token["until"] = 0.0
+        c.databricks_oauth_token()
+        assert c.token_stats()["kept_for_another_s"] <= 30
+        assert c.token_seconds_left(object()) is None
+    finally:
+        c._workspace = saved[0]
+        c._token.clear(); c._token.update(saved[1])

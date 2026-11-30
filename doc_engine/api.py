@@ -22,7 +22,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from . import flows, planner, prompts, public_api, samples
-from .config import ROOT, Section, postgres_conninfo, public_models
+from .config import ROOT, Section, postgres_conninfo, public_models, token_stats
 from .db import QUICKACK, Db, Jsonb, PromptAckConnection, apply_schema, missing_tables, sync_models
 from .documents import DocumentCache, read_body, store_document
 
@@ -749,6 +749,21 @@ def create_app(cfg: Section) -> FastAPI:
                 await c2.close()
         out["round_trip_ms_by_reply_bytes"] = sweep
         out["prompt_ack"] = {"enabled": db.prompt_ack, "supported_here": QUICKACK is not None}
+        # The app's own sign-in token: how long the SDK takes to hand it over, and how often the engine asks.
+        out["sign_in_token"] = {"gateway_uses_it": str(cfg.gateway.get("token_source", "env")).lower() == "databricks_oauth",
+                                **token_stats()}
+        if out["sign_in_token"]["gateway_uses_it"] or str(cfg.postgres.get("password_source", "env")).lower() == "databricks_oauth":
+            try:
+                from . import config as _c
+                if _c._workspace is not None:
+                    times = []
+                    for _ in range(3):
+                        t0 = time.monotonic()
+                        _c._workspace.config.oauth_token()
+                        times.append(round((time.monotonic() - t0) * 1000, 1))
+                    out["sign_in_token"]["sdk_lookup_ms_three_times"] = times
+            except Exception as e:
+                out["sign_in_token"]["sdk_lookup_error"] = f"{type(e).__name__}: {str(e)[:200]}"
         w = state["worker"]
         out["worker"] = w.summary() if w else None       # as measured so far; ?reset=true clears it after this
         if w and reset:
