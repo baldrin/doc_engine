@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
@@ -29,6 +30,14 @@ REQUIRED_TABLES = ["flows", "flow_versions", "documents", "jobs", "job_steps", "
 __all__ = ["Db", "Jsonb", "sync_models", "apply_schema", "reset_schema", "missing_tables"]
 
 
+def schema_name(cfg: Section) -> str:
+    """The schema the engine keeps its tables in. Empty: the connection's default (public)."""
+    name = str(os.environ.get("DOC_ENGINE_PG_SCHEMA") or cfg.postgres.get("schema") or "").strip()
+    if name and not name.replace("_", "").isalnum():
+        raise RuntimeError(f"the schema name {name!r} may hold only letters, digits and underscores")
+    return name
+
+
 class Db:
     def __init__(self, cfg: Section) -> None:
         self.cfg = cfg
@@ -42,8 +51,12 @@ class Db:
         last: Exception | None = None
         for attempt in range(6):
             try:
-                return await psycopg.AsyncConnection.connect(
-                    **postgres_conninfo(self.cfg), autocommit=autocommit, row_factory=dict_row, connect_timeout=15)
+                conn = await psycopg.AsyncConnection.connect(
+                    **postgres_conninfo(self.cfg), autocommit=True, row_factory=dict_row, connect_timeout=15)
+                if schema_name(self.cfg):
+                    await conn.execute(f'SET search_path TO "{schema_name(self.cfg)}"')
+                await conn.set_autocommit(autocommit)
+                return conn
             except psycopg.OperationalError as e:  # includes auth failures after a token refresh
                 last = e
                 log.warning("postgres connect failed (attempt %d): %s", attempt + 1, str(e).strip())
@@ -145,6 +158,8 @@ async def missing_tables(db: Db) -> list[str]:
 async def apply_schema(db: Db) -> None:
     sql = (ROOT / "sql" / "001_schema.sql").read_text()
     async with db.conn() as conn:
+        if schema_name(db.cfg):
+            await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema_name(db.cfg)}"')
         await conn.execute(sql)  # no parameters: the whole script runs as one simple query
 
 

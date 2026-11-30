@@ -1,14 +1,17 @@
-# Databricks Apps entry point. See README, "Deploying to Databricks Apps".
+# Databricks Apps entry point. See docs/operations/databricks.md.
 command: ["python", "-m", "doc_engine", "serve"]
 env:
   - name: DOC_ENGINE_CONFIG
     value: config.example.yaml          # runs from the example file; the values below fill in the rest
   - name: DOC_ENGINE_GATEWAY_URL
-    value: "FILL-IN"                    # the workspace Anthropic-style endpoint
-  # Simplest: a personal access token stored as an app secret resource named "gateway-token".
-  - name: DATABRICKS_TOKEN
-    valueFrom: gateway-token
+    value: "FILL-IN"                    # https://<workspace host>/ai-gateway/anthropic
+  # The app calls the models as itself. Its service principal needs access to each model.
+  - name: DOC_ENGINE_TOKEN_SOURCE
+    value: databricks_oauth
   # Lakebase attached as an app resource provides PGHOST, PGPORT, PGDATABASE, PGUSER and PGSSLMODE.
   # Its password is the app's own OAuth token:
   - name: DOC_ENGINE_PG_PASSWORD_SOURCE
     value: databricks_oauth
+  # The app's database role may not create tables in the default schema, so the engine keeps its own.
+  - name: DOC_ENGINE_PG_SCHEMA
+    value: docengine

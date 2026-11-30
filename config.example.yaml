@@ -92,6 +92,8 @@ postgres:
   password_source: env           # env | databricks_oauth (Lakebase from a Databricks App)
   password_command: ""           # optional shell command that prints the password
   sslmode: ""                    # empty: PGSSLMODE, else require
+  schema: ""                     # empty: the default schema (public). Set a name when the role may not create
+                                 #   tables there, as on Lakebase from a Databricks App. Created at start if missing.
   pool_size: 16
 
 server:

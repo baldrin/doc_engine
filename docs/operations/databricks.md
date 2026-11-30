@@ -6,9 +6,10 @@ How to run Document Engine as a Databricks App with Lakebase as its database: th
 variables, the two ways to authenticate, what happens on first start, and what must be confirmed the first
 time. For whoever deploys and operates it on a workspace.
 
-> **Not yet confirmed:** Document Engine has not yet been deployed to Databricks Apps and has not yet used
-> Lakebase. Everything on this page describes what the code is written to do. The
-> [checklist](#what-to-confirm-in-the-first-deployment) lists what the first deployment has to confirm.
+> **Not yet confirmed:** Document Engine itself has not yet been deployed to Databricks Apps. A stand-alone
+> check app (`tools/lakebase_check/`) was deployed to the staging workspace on 2026-11-29 and confirmed the
+> points marked "confirmed by the check app" below. The
+> [checklist](#what-to-confirm-in-the-first-deployment) lists what the first deployment still has to confirm.
 
 **On this page**
 
@@ -42,19 +43,22 @@ env:
     value: config.example.yaml
   - name: DOC_ENGINE_GATEWAY_URL
     value: "FILL-IN"
-  - name: DATABRICKS_TOKEN
-    valueFrom: gateway-token
+  - name: DOC_ENGINE_TOKEN_SOURCE
+    value: databricks_oauth
   - name: DOC_ENGINE_PG_PASSWORD_SOURCE
     value: databricks_oauth
+  - name: DOC_ENGINE_PG_SCHEMA
+    value: docengine
 ```
 
 | Entry | What it does |
 |---|---|
 | `command` | Starts the web server and its in-process worker. |
 | `DOC_ENGINE_CONFIG` | Makes the app read `config.example.yaml` instead of looking for `config.yaml`. |
-| `DOC_ENGINE_GATEWAY_URL` | Replace `FILL-IN` with the workspace endpoint, for example `https://<workspace-host>/serving-endpoints/anthropic`. This is the one value you must edit. |
-| `DATABRICKS_TOKEN` | Takes the gateway token from an app secret resource named `gateway-token`. |
-| `DOC_ENGINE_PG_PASSWORD_SOURCE` | Makes the app use its own OAuth token as the Lakebase password. |
+| `DOC_ENGINE_GATEWAY_URL` | Replace `FILL-IN` with the workspace endpoint, for example `https://<workspace-host>/ai-gateway/anthropic`. This is the one value you must edit. |
+| `DOC_ENGINE_TOKEN_SOURCE` | Makes the app call the models as itself, with its own OAuth token. Confirmed by the check app. |
+| `DOC_ENGINE_PG_PASSWORD_SOURCE` | Makes the app use its own OAuth token as the Lakebase password. Confirmed by the check app. |
+| `DOC_ENGINE_PG_SCHEMA` | The schema the engine keeps its tables in. Needed on Lakebase: the app's database role may create a schema of its own but may not create tables in `public` (confirmed by the check app). The engine creates the schema at start if it is missing. |
 
 ## Environment variables
 
@@ -67,6 +71,7 @@ Every variable the application reads:
 | `DOC_ENGINE_TOKEN_SOURCE` | Overrides `gateway.token_source`. Set to `databricks_oauth` to use the app's service principal. | `app.yaml`, optional |
 | `DATABRICKS_TOKEN` | The gateway token, when `gateway.token_source` is `env`. The name is `gateway.token_env_var`. | An app secret |
 | `DOC_ENGINE_PG_PASSWORD_SOURCE` | Overrides `postgres.password_source`. Set to `databricks_oauth` to use the app's OAuth token as the password. | `app.yaml` |
+| `DOC_ENGINE_PG_SCHEMA` | Overrides `postgres.schema`: the schema that holds the engine's tables. Letters, digits and underscores only. | `app.yaml` |
 | `PGPASSWORD` | The Postgres password, when `postgres.password_source` is `env`. The name is `postgres.password_env_var`. | An app secret, optional |
 | `PGHOST`, `PGDATABASE`, `PGUSER` | Fill `postgres.host`, `postgres.dbname` and `postgres.user`, which the example file leaves as `FILL-IN`. | Lakebase attached to the app as a resource |
 | `PGPORT`, `PGSSLMODE` | Fill `postgres.port` and `postgres.sslmode`, which the example file leaves empty. Without them the port is 5432 and the mode is `require`. | Lakebase attached to the app as a resource |
@@ -79,8 +84,8 @@ There are two routes. Choose one.
 
 | Route | How to set it up | What the app does |
 |---|---|---|
-| A token in an app secret | Store a token as an app secret resource named `gateway-token`. `app.yaml` already maps it to `DATABRICKS_TOKEN`. A personal access token works. | Reads `DATABRICKS_TOKEN` for every model call. |
-| The app's service principal | Add `DOC_ENGINE_TOKEN_SOURCE` with the value `databricks_oauth` to `app.yaml`. The `DATABRICKS_TOKEN` entry is then not used. | Asks the Databricks SDK for the app's own OAuth token for every model call. The SDK refreshes it. |
+| The app's service principal | `DOC_ENGINE_TOKEN_SOURCE` set to `databricks_oauth`. This is what `app.yaml` ships with. The service principal needs access to each model. | Asks the Databricks SDK for the app's own OAuth token for every model call. The SDK refreshes it. |
+| A token in an app secret | Remove `DOC_ENGINE_TOKEN_SOURCE` from `app.yaml`, store a token as an app secret resource named `gateway-token`, and add an entry that maps it: `name: DATABRICKS_TOKEN`, `valueFrom: gateway-token`. A personal access token works. | Reads `DATABRICKS_TOKEN` for every model call. |
 
 ## Authenticating to Lakebase
 

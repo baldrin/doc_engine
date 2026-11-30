@@ -137,6 +137,7 @@ The database connection.
 | `password_source` | `env` | `env` reads the variable above. `databricks_oauth` uses the app's OAuth token as the password (Lakebase from a Databricks App). | On Databricks Apps. |
 | `password_command` | empty | An optional shell command that prints the password. Run at every connect. | When the password comes from a credential tool. |
 | `sslmode` | empty | TLS mode of the connection. Empty falls back to `PGSSLMODE`, then `require`. | `prefer` for a local Postgres without TLS. |
+| `schema` | empty | The schema that holds the engine's tables. Empty means the connection's default, `public`. Set a name when the database role may not create tables there, as on Lakebase from a Databricks App; the engine creates the schema at start if it is missing. `DOC_ENGINE_PG_SCHEMA` overrides it. | When the role cannot write to `public`. |
 | `pool_size` | `16` | The most database connections one process uses at a time. | Raise if the database allows and the process is busy. |
 
 The password is chosen in this order: `password_source: databricks_oauth`, then `password_command` if set,
