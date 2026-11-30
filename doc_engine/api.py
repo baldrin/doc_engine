@@ -560,7 +560,11 @@ def create_app(cfg: Section) -> FastAPI:
 
     @app.get("/api/jobs")
     async def list_jobs(limit: int = 60) -> Response:
-        return J(await db.fetch(JOB_LIST_SQL + " ORDER BY j.submitted_at DESC, j.job_id LIMIT %s", (min(limit, 300),)))
+        jobs = await db.fetch(JOB_LIST_SQL + " ORDER BY j.submitted_at DESC, j.job_id LIMIT %s", (min(limit, 300),))
+        costs = await _job_costs([j["job_id"] for j in jobs])
+        for j in jobs:
+            j["cost"] = costs.get(j["job_id"], 0.0)       # so far, for a job that is still running
+        return J(jobs)
 
     @app.get("/api/jobs/{job_id}")
     async def get_job(job_id: str, events: bool = True) -> Response:
@@ -580,16 +584,23 @@ def create_app(cfg: Section) -> FastAPI:
         return J(job)
 
     async def _job_cost(job_id: str) -> float:
+        return (await _job_costs([job_id])).get(job_id, 0.0)
+
+    async def _job_costs(job_ids: list[str]) -> dict[str, float]:
+        """What each job's calls cost at the configured prices. A job with no calls is absent."""
+        if not job_ids:
+            return {}
         rows = await db.fetch(
-            "SELECT model, coalesce(sum(input_tokens),0) AS i, coalesce(sum(output_tokens),0) AS o, "
-            "coalesce(sum(cache_read),0) AS r, coalesce(sum(cache_write),0) AS w FROM calls WHERE job_id = %s GROUP BY model",
-            (job_id,))
-        cost = 0.0
+            "SELECT job_id, model, coalesce(sum(input_tokens),0) AS i, coalesce(sum(output_tokens),0) AS o, "
+            "coalesce(sum(cache_read),0) AS r, coalesce(sum(cache_write),0) AS w FROM calls "
+            "WHERE job_id = ANY(%s) GROUP BY job_id, model", (job_ids,))
+        costs: dict[str, float] = {}
         for r in rows:
             if r["model"] in cfg.models:
                 p = cfg.models[r["model"]].pricing
-                cost += (r["i"] * p.input + r["o"] * p.output + r["r"] * p.cache_read + r["w"] * p.cache_write) / 1e6
-        return cost
+                costs[r["job_id"]] = costs.get(r["job_id"], 0.0) + (
+                    r["i"] * p.input + r["o"] * p.output + r["r"] * p.cache_read + r["w"] * p.cache_write) / 1e6
+        return costs
 
     @app.post("/api/jobs/{job_id}/cancel")
     async def cancel(job_id: str) -> Response:

@@ -83,6 +83,7 @@ submitted from this screen, and jobs started by callers of the public endpoint o
 | **Submitted** | The clock time the job was accepted, to the second, in your browser's time zone. A job from another day also shows its date. Hover over it to see when the job's first call started. |
 | **Finished** | The clock time the job ended: done, failed or cancelled. A dash while the job is still going. |
 | **Time** | Minutes and seconds from the moment the job was submitted until it ended, or until now if it is still going. Time spent waiting in the queue is included. |
+| **Cost** | What the job's calls cost at the prices in the settings, calls that were rejected or failed included. For a job that is still going it is the cost so far. Empty until the job has made a call. |
 | The last column | A **Cancel** button on every job that is queued or running. See [Cancel a job](#cancel-a-job). |
 
 When there are no jobs at all, the table reads **No jobs yet. Submit one on the right, or start a test run
