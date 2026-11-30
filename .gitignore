@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 config.yaml
 config.prod.yaml
+config.lakebase.yaml
 node_modules/
 frontend/dist/
 .DS_Store
