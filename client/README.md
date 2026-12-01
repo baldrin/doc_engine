@@ -1,0 +1,74 @@
+# A client for the Document Engine
+
+`docengine_client.py` runs published flows through the public endpoint (`/api/v1`), from outside the
+application, as any other program would. It is one file and needs only Python 3.9 or newer: copy it to any
+machine that can reach the application.
+
+It is here for two reasons: to check that the endpoint works for callers, not only for someone using the
+screens, and to show what calling the engine from another system looks like.
+
+## Where the application is
+
+Give the address with `--url`, or once in a variable:
+
+```bash
+export DOC_ENGINE_URL=http://localhost:8000          # PowerShell: $env:DOC_ENGINE_URL = "http://localhost:8000"
+```
+
+If a sign-in stands in front of the application, put a bearer token in `DOC_ENGINE_TOKEN`. The client sends it
+with every request and never prints it.
+
+> **Not yet confirmed:** the client has run against a local application only. Which token a Databricks App
+> accepts from an outside caller has not been tried.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `flows` | Lists the published flows, with the files and values each needs. |
+| `describe FLOW` | Shows one flow's files, values and outputs. |
+| `run FLOW --file "Input=path"` | Starts one job, follows it until it is done, and prints or saves the outputs. |
+| `batch FLOW files...` | Starts one job per file and follows them all. |
+| `status JOB_ID` | Shows a job's status. |
+| `results JOB_ID` | Fetches a finished job's results. |
+| `cancel JOB_ID` | Stops a job. |
+
+A flow is named as in the builder. Case, spaces and punctuation do not matter, and the flow id works too.
+
+## One job
+
+```bash
+python docengine_client.py run "Medical record summary" --file "Patient record=record.pdf" --out results
+```
+
+- `--file "Input=path"` gives a file for one of the flow's inputs. Repeat it for a flow with several. In place
+  of a path it takes the id of a file the engine already holds.
+- `--value "Name=value"` gives a value input. Repeat it for several.
+- `--priority bulk` puts the job behind interactive work. `--label` names it on the Activity screen.
+- `--out FOLDER` writes the results under `FOLDER/<job id>/`. Without it the outputs are printed.
+
+## Many files
+
+```bash
+python docengine_client.py batch "Medical record summary" records/*.pdf --out results
+```
+
+Each file becomes its own job. The jobs are submitted together, eight requests at a time (`--parallel`), with
+priority `bulk` unless `--priority interactive` is given. A line is printed whenever the totals change and
+when a job ends, and a summary at the end gives each job's time and the best, median and worst.
+
+- For a flow with several file inputs, say which one takes the files with `--input "Invoice"` and give the
+  others with `--file`.
+- A file the engine refuses is reported and the rest carry on.
+- With `--out FOLDER`, each file's results go under `FOLDER/<file name>/`.
+- Ctrl+C stops the watching, not the jobs. Their ids are printed so they can be followed with `status`.
+
+The command ends with exit code 0 when every job is done, and 1 otherwise.
+
+## What is written by `--out`
+
+| File | Content |
+|---|---|
+| `results.json` | The whole reply of the results address. |
+| `<output name>.md` | The text of each output that has text. |
+| `<output name>.csv` | The table of each output fed by a step with a schema. |

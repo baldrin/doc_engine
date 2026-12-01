@@ -252,6 +252,12 @@ model endpoint would otherwise have. See [Under heavy load](../how-it-works/heav
   inputs. A flow's author can add an optional value without breaking callers, but a new required value or a
   renamed file input will be refused until the caller sends it.
 
+## A ready-made client
+
+The repository has a complete client in one file, [`client/docengine_client.py`](../../client/README.md). It
+needs only Python and uses nothing but the addresses on this page: it lists flows, runs one job and follows it
+until it is done, and runs one job per file for a whole folder.
+
 ## See also
 
 - [Running a flow from code](README.md): the overview

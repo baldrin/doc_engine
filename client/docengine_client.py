@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""A caller of the Document Engine, outside the application.
+
+It uses only the public endpoint (/api/v1), as any other program would, and nothing but Python's standard
+library, so this one file can be copied to any machine with Python 3.9 or newer.
+
+    python docengine_client.py flows
+    python docengine_client.py describe "Medical record summary"
+    python docengine_client.py run "Medical record summary" --file "Patient record=record.pdf" --out results
+    python docengine_client.py batch "Medical record summary" --input "Patient record" records/*.pdf --out results
+    python docengine_client.py status JOB_ID
+    python docengine_client.py results JOB_ID --out results
+    python docengine_client.py cancel JOB_ID
+
+The address comes from --url or the variable DOC_ENGINE_URL (default http://localhost:8000). If the
+application sits behind a sign-in, put a bearer token in the variable DOC_ENGINE_TOKEN; it is never printed.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import glob
+import json
+import mimetypes
+import os
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+ENDED = ("done", "failed", "cancelled")
+
+
+class Refused(Exception):
+    """The engine answered with an error."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(f"{message} ({status} {code})" if code else f"{message} ({status})")
+        self.status, self.code, self.message = status, code, message
+
+
+class Engine:
+    def __init__(self, url: str, token: str | None = None, timeout: float = 600) -> None:
+        self.url, self.token, self.timeout = url.rstrip("/"), token, timeout
+
+    # ------------------------------------------------------------ plumbing
+
+    def _send(self, method: str, path: str, body: bytes | None = None, ctype: str | None = None) -> Any:
+        req = urllib.request.Request(self.url + path, data=body, method=method)
+        req.add_header("Accept", "application/json")
+        if ctype:
+            req.add_header("Content-Type", ctype)
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                raw = r.read()
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            try:
+                d = json.loads(raw)
+                raise Refused(e.code, str(d.get("code") or ""), str(d.get("error") or d.get("detail") or raw[:300])) from None
+            except ValueError:
+                text = raw.decode("utf-8", "replace").strip()
+                hint = " Is a sign-in in front of the application? Set DOC_ENGINE_TOKEN." if e.code in (401, 403) else ""
+                raise Refused(e.code, "", (text[:200] or e.reason) + hint) from None
+        except urllib.error.URLError as e:
+            raise Refused(0, "unreachable", f"could not reach {self.url}: {e.reason}") from None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise Refused(200, "not_json", "the reply was not JSON. Is the address right, and is a sign-in page "
+                                           "answering in place of the application?") from None
+
+    @staticmethod
+    def _form(fields: list[tuple[str, str]], files: list[tuple[str, Path]]) -> tuple[bytes, str]:
+        boundary = "----docengine" + uuid.uuid4().hex
+        out: list[bytes] = []
+        for name, value in fields:
+            out += [f"--{boundary}\r\n".encode(),
+                    f'Content-Disposition: form-data; name="{_q(name)}"\r\n\r\n'.encode(), value.encode(), b"\r\n"]
+        for name, path in files:
+            mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            out += [f"--{boundary}\r\n".encode(),
+                    f'Content-Disposition: form-data; name="{_q(name)}"; filename="{_q(path.name)}"\r\n'.encode(),
+                    f"Content-Type: {mime}\r\n\r\n".encode(), path.read_bytes(), b"\r\n"]
+        out.append(f"--{boundary}--\r\n".encode())
+        return b"".join(out), f"multipart/form-data; boundary={boundary}"
+
+    # ------------------------------------------------------------ the endpoint
+
+    def flows(self) -> list[dict]:
+        d = self._send("GET", "/api/v1/flows")
+        return d["flows"] if isinstance(d, dict) and "flows" in d else d
+
+    def describe(self, flow: str) -> dict:
+        return self._send("GET", "/api/v1/flows/" + urllib.parse.quote(flow, safe=""))
+
+    def submit(self, flow: str, files: dict[str, str], values: dict[str, Any] | None = None,
+               priority: str = "interactive", label: str | None = None) -> dict:
+        """files: input name -> a path on this machine, or the id of a file the engine already holds."""
+        path = "/api/v1/flows/" + urllib.parse.quote(flow, safe="") + "/jobs"
+        uploads = [(k, Path(v)) for k, v in files.items() if Path(v).is_file()]
+        ids = {k: v for k, v in files.items() if not Path(v).is_file()}
+        if not uploads:
+            body: dict[str, Any] = {"files": ids, "priority": priority}
+            if values:
+                body["values"] = values
+            if label:
+                body["label"] = label
+            return self._send("POST", path, json.dumps(body).encode(), "application/json")
+        fields = [(k, v) for k, v in ids.items()] + [("priority", priority)]
+        if values:
+            fields.append(("values", json.dumps(values)))
+        if label:
+            fields.append(("label", label))
+        data, ctype = self._form(fields, uploads)
+        return self._send("POST", path, data, ctype)
+
+    def status(self, job_id: str) -> dict:
+        return self._send("GET", f"/api/v1/jobs/{job_id}")
+
+    def results(self, job_id: str) -> dict:
+        return self._send("GET", f"/api/v1/jobs/{job_id}/results")
+
+    def cancel(self, job_id: str) -> dict:
+        return self._send("POST", f"/api/v1/jobs/{job_id}/cancel", b"")
+
+    def wait(self, job_id: str, every: float = 2.0, on_status: Any = None) -> dict:
+        """Polls until the job has ended and returns its last status."""
+        while True:
+            st = self.status(job_id)
+            if on_status:
+                on_status(st)
+            if st["status"] in ENDED:
+                return st
+            time.sleep(every)
+
+
+# ---------------------------------------------------------------- helpers
+
+def _q(s: str) -> str:
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def clock() -> str:
+    return time.strftime("%H:%M:%S")
+
+
+def took(seconds: float) -> str:
+    seconds = max(0, round(seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def safe_name(s: str) -> str:
+    return re.sub(r"[^\w.\- ]+", "_", s).strip() or "output"
+
+
+def parse_pairs(items: list[str], what: str) -> dict[str, str]:
+    out = {}
+    for it in items or []:
+        if "=" not in it:
+            sys.exit(f'{what} "{it}" is not in the form "Name=value".')
+        k, v = it.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def parse_values(items: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in parse_pairs(items, "--value").items():
+        try:
+            out[k] = json.loads(v)          # numbers, true/false and JSON pass as what they are
+        except ValueError:
+            out[k] = v
+    return out
+
+
+def save_results(res: dict, folder: Path) -> list[Path]:
+    """Writes results.json, one .md per output with text, and one .csv per output with a table."""
+    folder.mkdir(parents=True, exist_ok=True)
+    written = [folder / "results.json"]
+    written[0].write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+    for o in res.get("outputs", []):
+        base = safe_name(o.get("name") or "output")
+        if o.get("text"):
+            p = folder / f"{base}.md"
+            p.write_text(o["text"], encoding="utf-8")
+            written.append(p)
+        t = o.get("table")
+        if t and t.get("rows"):
+            p = folder / f"{base}.csv"
+            with p.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=t["columns"], extrasaction="ignore")
+                w.writeheader()
+                w.writerows(t["rows"])
+            written.append(p)
+    return written
+
+
+def job_seconds(st: dict) -> float | None:
+    a, b = st.get("submitted_at"), st.get("finished_at")
+    if not a or not b:
+        return None
+    try:
+        from datetime import datetime
+        return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds()
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_flows(eng: Engine, args: argparse.Namespace) -> int:
+    flows = eng.flows()
+    if not flows:
+        print("No flow is published. Publish one in the builder first.")
+        return 0
+    for f in flows:
+        files = ", ".join(x["name"] for x in f.get("files", []))
+        values = ", ".join(x["name"] + ("*" if x.get("required") else "") for x in f.get("values", []))
+        print(f'{f["name"]}  (v{f.get("version")})')
+        print(f"    files:  {files or '-'}")
+        if values:
+            print(f"    values: {values}" + ("   (* must be given)" if "*" in values else ""))
+    return 0
+
+
+def cmd_describe(eng: Engine, args: argparse.Namespace) -> int:
+    print(json.dumps(eng.describe(args.flow), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_run(eng: Engine, args: argparse.Namespace) -> int:
+    files = parse_pairs(args.file, "--file")
+    t0 = time.monotonic()
+    job = eng.submit(args.flow, files, parse_values(args.value), args.priority, args.label)
+    jid = job["job_id"]
+    print(f'{clock()}  accepted: {jid}  ({job["flow"]}, v{job["flow_version"]})')
+    last = [""]
+
+    def show(st: dict) -> None:
+        p = st["progress"]
+        line = f'{st["status"]}  {p["calls_done"]}/{p["calls_planned"]} calls'
+        if line != last[0]:
+            print(f"{clock()}  {line}")
+            last[0] = line
+
+    try:
+        st = eng.wait(jid, args.every, show)
+    except KeyboardInterrupt:
+        print(f"\nstopped watching. The job keeps running: {jid}")
+        return 130
+    print(f'{clock()}  {st["status"]} after {took(time.monotonic() - t0)}')
+    if st["status"] != "done":
+        print(f'  {st.get("error") or "no reason given"}')
+        return 1
+    res = eng.results(jid)
+    if args.out:
+        for p in save_results(res, Path(args.out) / jid):
+            print(f"  wrote {p}")
+    else:
+        for o in res["outputs"]:
+            print(f'\n== {o["name"]} ==')
+            t = o.get("table")
+            if t and t.get("rows") and o.get("format") == "table":
+                print(f'{len(t["rows"])} rows; columns: {", ".join(t["columns"])}')
+            print((o.get("text") or "(no text)")[: args.show])
+    return 0
+
+
+def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
+    paths: list[str] = []
+    for pattern in args.files:
+        found = sorted(glob.glob(pattern))
+        paths += found if found else [pattern]
+    missing = [p for p in paths if not Path(p).is_file()]
+    if missing:
+        sys.exit("not a file: " + ", ".join(missing))
+    if not paths:
+        sys.exit("no files given")
+    fixed, values = parse_pairs(args.file, "--file"), parse_values(args.value)
+    contract = eng.describe(args.flow)
+    inputs = [f["name"] for f in contract.get("files", [])]
+    vary = args.input or (inputs[0] if len(inputs) == 1 else None)
+    if vary is None:
+        sys.exit(f"this flow takes several files ({', '.join(inputs)}). Say which one varies with --input, "
+                 f"and give the others with --file.")
+    print(f'{clock()}  {contract["name"]} (v{contract.get("version")}): {len(paths)} job(s), '
+          f'one per file as "{vary}", priority {args.priority}')
+
+    jobs: dict[str, dict] = {}          # path -> {"id", "status", "progress", "error", "t0", "t1"}
+    lock = threading.Lock()
+
+    def submit(path: str) -> None:
+        t0 = time.monotonic()
+        try:
+            job = eng.submit(args.flow, {**fixed, vary: path}, values, args.priority, args.label or Path(path).name)
+            entry = {"id": job["job_id"], "status": "queued", "progress": {"calls_done": 0, "calls_planned": 0}, "t0": t0}
+        except Refused as e:
+            entry = {"id": None, "status": "refused", "error": str(e), "t0": t0, "t1": time.monotonic()}
+        with lock:
+            jobs[path] = entry
+
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=args.parallel) as pool:
+        list(pool.map(submit, paths))
+    refused = [p for p in paths if jobs[p]["status"] == "refused"]
+    print(f"{clock()}  submitted {len(paths) - len(refused)} in {took(time.monotonic() - started)}"
+          + (f", {len(refused)} refused" if refused else ""))
+
+    def poll(path: str) -> None:
+        j = jobs[path]
+        if j["id"] is None or j["status"] in ENDED:
+            return
+        try:
+            st = eng.status(j["id"])
+        except Refused:
+            return                      # a missed poll is tried again on the next round
+        with lock:
+            j.update(status=st["status"], progress=st["progress"], error=st.get("error"), server=st)
+            if st["status"] in ENDED and "t1" not in j:
+                j["t1"] = time.monotonic()
+                print(f'{clock()}    {st["status"]:<9} {took(j["t1"] - j["t0"]):>6}  {Path(path).name}'
+                      + (f'  {st.get("error")}' if st["status"] != "done" and st.get("error") else ""))
+
+    last = ""
+    try:
+        while any(j["id"] and j["status"] not in ENDED for j in jobs.values()):
+            with ThreadPoolExecutor(max_workers=args.parallel) as pool:
+                list(pool.map(poll, paths))
+            n = {s: sum(1 for j in jobs.values() if j["status"] == s) for s in ("queued", "running", "done", "failed", "cancelled")}
+            done = sum(j.get("progress", {}).get("calls_done", 0) for j in jobs.values())
+            planned = sum(j.get("progress", {}).get("calls_planned", 0) for j in jobs.values())
+            line = (f'done {n["done"]}/{len(paths)}  running {n["running"]}  queued {n["queued"]}'
+                    + (f'  failed {n["failed"]}' if n["failed"] else "") + f"  calls {done}/{planned}")
+            if line != last:
+                print(f"{clock()}  {line}")
+                last = line
+            time.sleep(args.every)
+    except KeyboardInterrupt:
+        print("\nstopped watching. The jobs keep running. Their ids:")
+        for p in paths:
+            if jobs[p]["id"]:
+                print(f'  {jobs[p]["id"]}  {Path(p).name}')
+        return 130
+
+    total = time.monotonic() - started
+    ok = [p for p in paths if jobs[p]["status"] == "done"]
+    if args.out:
+        for p in ok:
+            try:
+                save_results(eng.results(jobs[p]["id"]), Path(args.out) / safe_name(Path(p).stem))
+            except Refused as e:
+                print(f"  could not fetch the results of {Path(p).name}: {e}")
+        print(f"{clock()}  results written under {args.out}{os.sep}<file name>{os.sep}")
+
+    print("\n== summary ==")
+    width = max(len(Path(p).name) for p in paths)
+    for p in paths:
+        j = jobs[p]
+        own = job_seconds(j.get("server") or {})
+        print(f'  {Path(p).name:<{width}}  {j["status"]:<9}  {took(own) if own is not None else "-":>6}'
+              f'  {j.get("progress", {}).get("calls_done", 0):>5} calls  {j["id"] or ""}'
+              + (f'  {j.get("error")}' if j.get("error") and j["status"] != "done" else ""))
+    times = sorted(t for t in (job_seconds(jobs[p].get("server") or {}) for p in ok) if t is not None)
+    print(f"\n  {len(ok)} of {len(paths)} done in {took(total)} overall"
+          + (f"; a job took {took(times[0])} at best, {took(times[len(times) // 2])} at the median, "
+             f"{took(times[-1])} at worst" if times else ""))
+    return 0 if len(ok) == len(paths) else 1
+
+
+def cmd_status(eng: Engine, args: argparse.Namespace) -> int:
+    print(json.dumps(eng.status(args.job_id), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_results(eng: Engine, args: argparse.Namespace) -> int:
+    res = eng.results(args.job_id)
+    if args.out:
+        for p in save_results(res, Path(args.out) / args.job_id):
+            print(f"wrote {p}")
+    else:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_cancel(eng: Engine, args: argparse.Namespace) -> int:
+    print(json.dumps(eng.cancel(args.job_id), indent=2, ensure_ascii=False))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Runs published flows through the Document Engine's public endpoint.")
+    ap.add_argument("--url", default=os.environ.get("DOC_ENGINE_URL", "http://localhost:8000"),
+                    help="address of the application (or DOC_ENGINE_URL)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("flows", help="list the published flows and what each needs")
+    p = sub.add_parser("describe", help="show one flow's files, values and outputs")
+    p.add_argument("flow")
+
+    def job_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--file", action="append", default=[], metavar='"Input=path or file id"',
+                       help="a file for one of the flow's inputs; repeat for several")
+        p.add_argument("--value", action="append", default=[], metavar='"Name=value"', help="a value input; repeat for several")
+        p.add_argument("--priority", choices=["interactive", "bulk"], default="interactive")
+        p.add_argument("--label", help="a name for the job, shown on the Activity screen")
+        p.add_argument("--out", help="folder to write the results into")
+        p.add_argument("--every", type=float, default=2.0, help="seconds between status checks")
+
+    p = sub.add_parser("run", help="start one job and follow it until it is done")
+    p.add_argument("flow")
+    job_options(p)
+    p.add_argument("--show", type=int, default=3000, help="without --out: how much of each output to print")
+
+    p = sub.add_parser("batch", help="start one job per file and follow them all")
+    p.add_argument("flow")
+    p.add_argument("files", nargs="+", help="files, or patterns such as records/*.pdf")
+    p.add_argument("--input", help="the flow input that takes each file (needed when the flow has several)")
+    job_options(p)
+    p.add_argument("--parallel", type=int, default=8, help="requests sent at the same time")
+    p.set_defaults(priority="bulk")
+
+    for name, help_ in (("status", "show a job's status"), ("results", "fetch a finished job's results"),
+                        ("cancel", "stop a job")):
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("job_id")
+        if name == "results":
+            p.add_argument("--out", help="folder to write the results into")
+
+    args = ap.parse_args(argv)
+    eng = Engine(args.url, os.environ.get("DOC_ENGINE_TOKEN") or None)
+    try:
+        return {"flows": cmd_flows, "describe": cmd_describe, "run": cmd_run, "batch": cmd_batch,
+                "status": cmd_status, "results": cmd_results, "cancel": cmd_cancel}[args.cmd](eng, args)
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
