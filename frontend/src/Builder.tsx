@@ -364,6 +364,10 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
           </div>
           {contract}
           {track}
+          <label className="toggle" htmlFor="m-stamp">
+            <span><strong>Mark each page with its number</strong><span>Adds a strip above every PDF page that states its page number, so the model cites by that and not by a number printed on the page</span></span>
+            <input id="m-stamp" type="checkbox" checked={!!d.stamp_pages} onChange={(e) => update({ stamp_pages: e.target.checked })} />
+          </label>
         </>
       ) : null}
 

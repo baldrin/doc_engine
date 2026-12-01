@@ -482,3 +482,35 @@ def test_sign_in_token_is_kept():
     finally:
         c._workspace = saved[0]
         c._token.clear(); c._token.update(saved[1])
+
+
+def test_page_strip():
+    """A strip above each page states its page number; the page itself keeps its size and place."""
+    import io
+    from pypdf import PdfReader, PdfWriter
+    from doc_engine import prompts
+    from doc_engine.documents import page_stamp, stamp_page
+
+    src = PdfWriter()
+    src.add_blank_page(width=612, height=792)
+    src.add_blank_page(width=612, height=792).rotate(90)
+    cropped = src.add_blank_page(width=612, height=792)
+    cropped.cropbox.upper_right = (500, 700)
+    raw = io.BytesIO(); src.write(raw)
+    reader = PdfReader(io.BytesIO(raw.getvalue()))
+
+    out = PdfWriter()
+    for n, page in zip((10, 11, 12), reader.pages):
+        stamp_page(out, out.add_page(page), page_stamp(n))
+    buf = io.BytesIO(); out.write(buf)
+    pages = PdfReader(io.BytesIO(buf.getvalue())).pages
+    assert [p.extract_text().strip() for p in pages] == [f"[ORIGINAL DOCUMENT PAGE {n}]" for n in (10, 11, 12)]
+    assert (float(pages[0].mediabox.width), round(float(pages[0].mediabox.height), 1)) == (612.0, 810.0)   # 792 + 18
+    assert not pages[1].get("/Rotate") and float(pages[1].mediabox.width) == 792.0     # turned upright, strip on top
+    assert float(pages[2].cropbox.width) == 500.0 and float(pages[2].cropbox.height) > 700     # strip inside what is shown
+    # the source pages are untouched
+    assert float(reader.pages[0].mediabox.height) == 792.0
+
+    with_strip = prompts.closing_text("r.pdf", [10, 11], "pdf", 0, "map", stamped=True)
+    assert "[ORIGINAL DOCUMENT PAGE N]" in with_strip and "never cite by them" in with_strip
+    assert "ORIGINAL DOCUMENT PAGE" not in prompts.closing_text("r.pdf", [10, 11], "pdf", 0, "map")

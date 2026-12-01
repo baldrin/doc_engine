@@ -22,6 +22,7 @@ export interface StepData {
   thinking: string;
   output: { type: "text" | "schema"; fields: Field[] };
   track_pages: boolean;
+  stamp_pages?: boolean;
 }
 export interface Rule {
   field: string;

@@ -18,6 +18,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject
 
 from .db import Db
 from .flows import new_id
@@ -29,6 +30,43 @@ ACCEPTED = "PDF, an image (PNG, JPEG, GIF, WebP, BMP, TIFF) or a text file"
 TEXT_MAX_BYTES = 5 * 1024 * 1024
 IMAGE_MAX_PIXELS = 60_000_000           # decoded size is refused above this, whatever the file size
 IMAGE_TARGET_BYTES = 3_500_000          # the API limit is 5 MB per image once encoded; stay well under
+
+
+def page_stamp(n: int) -> str:
+    """The words on the strip added to page n. The prompts refer to this wording."""
+    return f"[ORIGINAL DOCUMENT PAGE {n}]"
+
+
+def stamp_page(writer: PdfWriter, page: Any, text: str) -> None:
+    """Adds a strip along the top edge of a page and writes `text` in it. The page itself is not altered: it
+    is as it was sent, with a strip above it.
+
+    Records often carry several page numbers of their own (a printed "Page 5", a fax line saying 11) that
+    disagree with the page's place in the file. The strip states the one number that citations must use."""
+    if page.get("/Rotate"):
+        page.transfer_rotation_to_content()        # so that "top" is the top a reader sees
+    box = page.cropbox                              # what a viewer shows; it can be smaller than the media box
+    left, bottom, right, top = (float(v) for v in (box.left, box.bottom, box.right, box.top))
+    height = max(18.0, 0.022 * (top - bottom))      # a quarter of an inch on a letter page; more on a large scan
+    size = 0.58 * height
+    new_top = top + height
+    for name in ("/MediaBox", "/CropBox"):
+        page[NameObject(name)] = ArrayObject(FloatObject(v) for v in (left, bottom, right, new_top))
+    for name in ("/TrimBox", "/ArtBox", "/BleedBox"):
+        if name in page:
+            del page[name]
+    safe = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    ops = (f"q 1 1 1 rg {left:.2f} {top:.2f} {right - left:.2f} {height:.2f} re f "
+           f"0 0 0 rg BT /DEStamp {size:.2f} Tf {left + 0.4 * height:.2f} {top + 0.28 * height:.2f} Td ({safe}) Tj ET Q")
+    over = PdfWriter()
+    strip = over.add_blank_page(width=right - left, height=new_top - bottom)
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                             NameObject("/BaseFont"): NameObject("/Helvetica-Bold")})
+    strip[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/DEStamp"): font})})
+    stream = DecodedStreamObject()
+    stream.set_data(ops.encode("latin-1", "replace"))
+    strip[NameObject("/Contents")] = over._add_object(stream)
+    page.merge_page(strip)
 
 
 def page_count(pdf: bytes) -> int:
@@ -298,9 +336,10 @@ class DocumentCache:
     async def kind(self, document_id: str) -> str:
         return (await self._doc(document_id))["kind"]
 
-    async def window(self, document_id: str, pages: list[int]) -> bytes:
-        """A PDF holding the given pages (1-based), in the order given. An image becomes a one-page PDF."""
-        key = (document_id, tuple(pages))
+    async def window(self, document_id: str, pages: list[int], stamp: bool = False) -> bytes:
+        """A PDF holding the given pages (1-based), in the order given. An image becomes a one-page PDF.
+        With `stamp`, every page of a PDF gets a strip along its top edge that states its page number."""
+        key = (document_id, tuple(pages), stamp)
         b = self._windows.get(key)
         if b is not None:
             self._windows.move_to_end(key)
@@ -315,11 +354,14 @@ class DocumentCache:
         else:
             w = PdfWriter()
             for p in pages:
-                w.add_page(d["reader"].pages[p - 1])
+                page = w.add_page(d["reader"].pages[p - 1])
+                if stamp:
+                    stamp_page(w, page, page_stamp(p))
             w.write(buf)
         return self._keep(key, buf.getvalue())
 
-    async def material(self, document_id: str, pages: list[int], images_as_pdf: bool = False) -> dict:
+    async def material(self, document_id: str, pages: list[int], images_as_pdf: bool = False,
+                       stamp: bool = False) -> dict:
         """The given pages in the form they are sent to the model:
         {"kind": "pdf", "pdf": bytes} | {"kind": "image", "data": bytes, "media_type"} | {"kind": "text", "pages": [(n, text)]}"""
         d = await self._doc(document_id)
@@ -327,7 +369,8 @@ class DocumentCache:
             return {"kind": "text", "pages": [(p, d["pages"][p - 1]) for p in pages]}
         if d["kind"] == "image" and not images_as_pdf:
             return {"kind": "image", "data": d["content"], "media_type": d["media_type"]}
-        return {"kind": "pdf", "pdf": await self.window(document_id, pages)}
+        stamped = stamp and d["kind"] == "pdf"
+        return {"kind": "pdf", "pdf": await self.window(document_id, pages, stamped), "stamped": stamped}
 
     async def page_view(self, document_id: str, page: int) -> tuple[bytes, str]:
         """One page for a person to look at: (bytes, media type)."""

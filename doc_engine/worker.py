@@ -371,7 +371,8 @@ class Worker:
             src_id = payload.get("src") or flows.lineage_source(job["graph"], task["node_id"])
             doc = job["documents"].get(src_id) or next(iter(job["documents"].values()))
             as_pdf = str(self.cfg.worker.get("send_images_as", "image")).lower() == "pdf"
-            material = (await self.docs.material(doc["document_id"], pages, as_pdf)
+            stamp = bool(step.get("stamp_pages"))
+            material = (await self.docs.material(doc["document_id"], pages, as_pdf, stamp)
                         if consume in ("pages", "both") and pages else None)
             sources: list[dict] = []
             if consume in ("outputs", "both") and payload.get("sources"):
@@ -382,7 +383,7 @@ class Worker:
             refs: list[dict] = []
             for r in payload.get("refs") or []:
                 if r["kind"] == "source":
-                    whole = await self.docs.material(r["document_id"], list(range(1, int(r["pages"]) + 1)), as_pdf)
+                    whole = await self.docs.material(r["document_id"], list(range(1, int(r["pages"]) + 1)), as_pdf, stamp)
                     refs.append({**r, "material": whole})
                 else:
                     rows = await self.db.fetch(

@@ -16,6 +16,7 @@ A step is a template for model calls: a prompt, a model, limits and a descriptio
 - [Thinking](#thinking)
 - [Output contract](#output-contract)
 - [Cite pages in the text](#cite-pages-in-the-text)
+- [Mark each page with its number](#mark-each-page-with-its-number)
 - [Test this step](#test-this-step)
 - [View last outputs](#view-last-outputs)
 
@@ -216,6 +217,26 @@ Two things to know:
 - A step with a **Schema** output has no switch. The citation rule is never added there: the reply must be the JSON object and nothing else.
 
 Switch it off for a text step whose output should carry no bracketed citations, for example when a later step would only be confused by them.
+
+## Mark each page with its number
+
+On the **Prompt** tab, under **Cite pages in the text**. Off unless you switch it on.
+
+Records often carry page numbers of their own that disagree with a page's place in the file: a printed
+"Page 5" in a corner, a fax line that says 11, on what is in fact page 10 of the PDF. A model that sees those
+numbers can cite by the wrong one.
+
+With this setting on, the engine adds a narrow strip above every PDF page it sends for this step. The strip
+reads `[ORIGINAL DOCUMENT PAGE 10]`, with the page's true number in the file. The page under it is exactly as
+it was uploaded: nothing is covered and nothing is resized. The engine also tells the model that the strip is
+the only page number to cite by.
+
+- It applies to PDF pages, including a whole file attached as a reference. Images are one page and need no
+  strip; pages of a text file are already numbered.
+- The stored file is not changed. The strip is added to the copy that is sent.
+- The page view on the Results screen shows the page without the strip.
+
+Switch it on for scanned and faxed records, and wherever the pages print numbers of their own.
 
 ## Test this step
 

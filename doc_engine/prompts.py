@@ -121,8 +121,13 @@ def material_blocks(material: dict | None, title: str, name: str) -> list[dict]:
     return [pdf_block(material["pdf"], title)]
 
 
+STAMP_RULE = ("Each page has a strip along its top edge that reads [ORIGINAL DOCUMENT PAGE N]. The program that "
+              "prepared the pages added it, and it is the only page number to use. Other numbers on a page (a "
+              "printed page number, a fax line, a page count) belong to the original paperwork: never cite by them.")
+
+
 def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: int, instruction: str | None,
-                 input_name: str | None = None, n_refs: int = 0) -> str:
+                 input_name: str | None = None, n_refs: int = 0, stamped: bool = False) -> str:
     """`has_pdf` is the form the window was sent in: "pdf" (or True), "image", "text", or False for none.
     `input_name` is set when the flow has several sources: pages are then cited with that name."""
     lines = []
@@ -145,6 +150,8 @@ def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: 
         else:
             mapping = ", ".join(f"PDF page {i + 1} = document page {p}" for i, p in enumerate(pages))
             lines.append(f"The {'last ' if n_refs else ''}document above holds pages {page_ranges(pages)} of {what} ({mapping}).")
+        if stamped:
+            lines.append(STAMP_RULE)
         lines.append(cite)
     elif pages:
         lines.append(f"The material above covers pages {page_ranges(pages)} of {what}.")
@@ -199,7 +206,8 @@ def build_request(cfg: Section, *, step: dict, model: str, doc_name: str, pages:
     if sources:
         content.append({"type": "text", "text": items_text(sources)})
     content.append({"type": "text", "text": closing_text(doc_name, pages, material["kind"] if material else False,
-                                                         len(sources), instruction, input_name, len(refs))})
+                                                         len(sources), instruction, input_name, len(refs),
+                                                         bool(material and material.get("stamped")))})
     params: dict[str, Any] = {
         "model": model_cfg(cfg, model).gateway_name,
         "max_tokens": int(max_tokens),

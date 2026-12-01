@@ -152,6 +152,7 @@ def step_data(node: dict) -> dict:
     out.setdefault("fields", [])
     d["output"] = out
     d.setdefault("track_pages", True)
+    d.setdefault("stamp_pages", False)      # a strip on each PDF page that states its page number
     exp = d.get("expected_output")
     d["expected_output"] = float(exp) if exp else round(0.6 * d["max_tokens"])
     return d
