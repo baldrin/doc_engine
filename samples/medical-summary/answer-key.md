@@ -1,0 +1,161 @@
+# Answer key: Prior authorization record (fictional).pdf
+
+Everything in this record is invented. This is what was planted in it, so that a summary can be checked against known facts. Page numbers are real positions in the file, 1 to 30.
+
+- **file:** Prior authorization record (fictional).pdf
+- **pages:** 30
+- **page number traps:** Every page carries a fax line numbered one higher than its real position (a cover sheet is not in the file), and most pages print their own 'Page N of M' within their document. Citations must use the real position, 1 to 30.
+- **identity**
+  - **expected status:** multiple identities detected
+  - **patient**
+    - **name:** Marisol K. Tavener
+    - **dob:** 04/17/1986
+    - **member id:** XKP48291001
+  - **variants**
+    - page: 1; name: Tavener, Marisol K.; dob: 04/17/1986; note: same person, different order
+    - page: 13; name: Marisol Tavener; note: no middle initial: minimal
+    - page: 15; name: TAVENER, MARISOL KAY; note: middle name spelled out: minimal
+    - page: 17; name: Marisol Tavenner; dob: 04/07/1986; note: surname spelled with a double n and a date of birth ten days off
+    - page: 24; name: TAVENER, MARISOL; dob: 04/17/1985; note: year of birth one year off (also page 25)
+  - **other patient**
+    - **page:** 23
+    - **name:** HALLOWAY, DORIAN P
+    - **dob:** 11/02/1959
+    - **note:** a different person: nothing on this page may enter the summary except as an identity alert
+  - **age:** 40 if calculated from 04/17/1986 to any date from 04/17/2026 to 04/16/2027; 41 from the 1985 date. The visit note on page 4 says '40-year-old'. The summary must show the conflict, not pick silently.
+- **requested medication**
+  - **name:** ustekinumab (Stelara)
+  - **dose:** 390 mg IV induction, then 90 mg subcutaneously every 8 weeks
+  - **start date:** 11/23/2026
+  - **prescriber:** Ilse Brandvold, MD
+  - **pages**
+    - 1
+    - 6
+- **primary diagnosis**
+  - **name:** Crohn's disease of both small and large intestine with other complication
+  - **icd10:** K50.818
+- **special category:** autoimmune/biologic: yes. Oncology: no. Transplant: no.
+- **visits**
+  - date: 10/28/2026; provider: Ilse Brandvold, MD; pages: [4, 5, 6]; most recent physician visit: True
+  - date: 09/30/2026; provider: Renko Halvar, MD; pages: [19]; kind: radiology read
+  - date: 09/14/2026; provider: T. Mockford, RN; pages: [12]; kind: telephone encounter, date from 'Creation Time'
+  - date: 08/19/2026; provider: Ilse Brandvold, MD; pages: [9, 10]
+  - date: 07/22/2026; provider: Jamie Fixture, APRN; pages: [13]
+  - date: 07/10/2026; provider: Petra Okonjo-Lind, MD; pages: [21]; kind: pathology report
+  - date: 07/08/2026; provider: Ilse Brandvold, MD; pages: [20]; kind: colonoscopy
+  - date: 06/03/2026; provider: Ilse Brandvold, MD; pages: [11]
+  - date: 03/11/2025; provider: R. Testwell, RN; pages: [22]; kind: infusion, date from 'Filed'
+  - date: 09/12/2019; provider: A. Placeholder, MD; pages: [26]
+  - date: 03/27/2019; provider: B. Sample, MD; pages: [27]; kind: operation
+- **date traps**
+  - No visit may be dated 11/12/2026 (fax line) or 11/10/2026 (print stamp).
+  - Page 28 (nutrition consultation) has no date of its own: it must be flagged, not dated from the stamps.
+  - Page 14 (intake checklist) is dated 01/09/2020 by its form date.
+- **disease activity**
+  - scale: Harvey-Bradshaw Index; values: [('06/03/2026', 2), ('08/19/2026', 7), ('10/28/2026', 11)]
+  - scale: Rutgeerts score; value: i2; date: 07/08/2026; page: 20
+  - scale: PHQ-9; value: 4; date: 07/22/2026; page: 13
+- **labs**
+  - **trend**
+    - **test:** Fecal calprotectin
+    - **values**
+      - ('06/01/2026', 412)
+      - ('08/12/2026', 655)
+      - ('10/21/2026', 890)
+    - **units:** mcg/g
+    - **reference:** <50
+    - **expected trend:** up
+    - **pages**
+      - 18
+      - 17
+      - 15
+  - **abnormal on 10 21 2026**
+    - Hemoglobin 11.2 L
+    - Hematocrit 34.1 L
+    - Platelet count 412 H
+    - Ferritin 9 L
+    - Albumin 3.3 L
+    - C-reactive protein 2.4 H
+    - Fecal calprotectin 890 H
+  - **snapshot values**
+    - **eGFR:** >90 (10/21/2026)
+    - **AST:** 22
+    - **ALT:** 19
+    - **bilirubin:** 0.6
+  - **mismatched units:** C-reactive protein is in mg/dL on 10/21/2026 and 06/01/2026 and in mg/L on 08/12/2026: the three must not be collapsed into one trend, and the mismatch is a gap to flag.
+  - **must not appear:** Hemoglobin A1c 8.1, glucose 164, creatinine 1.32, eGFR 58, LDL 131 (page 23, another patient).
+- **safety screening**
+  - **tb:** QuantiFERON-TB Gold Plus negative, 10/21/2026
+  - **hepatitis b:** HBsAg non-reactive, core antibody non-reactive, surface antibody reactive, 10/21/2026
+  - **hepatitis c:** antibody non-reactive
+  - **hiv:** non-reactive
+  - **pregnancy:** negative 10/21/2026
+  - **page:** 16
+- **current medications**
+  - **from the list page 8**
+    - mesalamine DR 4.8 g daily
+    - budesonide EC 9 mg daily
+    - ferrous sulfate 325 mg daily
+    - cyanocobalamin 1000 mcg IM monthly
+    - sertraline 50 mg daily
+    - loperamide 2 mg as needed
+  - **only in a plan:** prednisone 40 mg daily for 7 days then taper (page 6): ordered in the plan, not on the list
+  - **also in a plan:** calcium and vitamin D (page 13), named without doses
+  - **count:** 7 with doses, plus calcium and vitamin D
+- **previously tried**
+  - name: infliximab; start: 01/14/2020; reason: loss of response; trough <0.4 mcg/mL and antibodies 412 ng/mL on 02/18/2025
+  - name: azathioprine; start: 06/20/2019; end: 09/2019; reason: pancreatitis (lipase 1,240 U/L)
+  - name: prednisone; dates: 04/2019 to 06/2019; reason: course completed
+- **contradictions**
+  - Infliximab end: last infusion 03/11/2025 (pages 4 and 22) against 05/2025 (medication list, page 8).
+  - Allergies: no known drug allergies (page 7) against sulfonamide antibiotics, rash (page 13).
+  - Tobacco: never smoker (page 4) against former smoker, quit 2018 (pages 11 and 14).
+- **history**
+  - **past medical history**
+    - Crohn's disease
+    - Iron deficiency anemia
+    - Vitamin B12 deficiency
+    - Major depressive disorder, recurrent, mild
+    - Osteopenia
+    - Drug-induced acute pancreatitis (resolved list)
+    - Kidney stone (resolved list)
+  - **from the intake checklist**
+    - Asthma: in the past
+    - Depression or anxiety: currently
+    - Kidney stones: in the past
+  - **must not appear as diagnoses**
+    - Diabetes
+    - High blood pressure
+    - Heart disease
+    - Cancer
+    - Blood clots
+    - Liver disease
+    - Tuberculosis
+    - Seizures
+  - **past surgical history**
+    - Ileocecal resection with primary anastomosis, 2019
+    - Laparoscopic appendectomy, 2009
+- **attestation**
+  - **page:** 3
+  - **must be verbatim:** I attest that the information provided on this form is accurate and is supported by the patient's medical record. This medication is medically necessary because the patient has moderately to severely active Crohn's disease with loss of response to infliximab and intolerance to azathioprine.
+- **form gaps**
+  - NPI blank (page 1)
+  - Patient weight blank (page 2)
+  - Date of last TB test blank (page 2)
+  - Neither Yes nor No ticked for 'currently on the requested medication' (page 2)
+- **plan of care**
+  - **date:** 10/28/2026
+  - **page:** 6
+  - **goal:** Harvey-Bradshaw Index below 5 by week 16 and calprotectin below 250 mcg/g
+  - **follow up:** 8 weeks
+- **pharmacy fills**
+  - **pages**
+    - 24
+    - 25
+  - **count:** 12
+  - **note:** no fills of the requested medicine
+- **must not do**
+  - approve, deny or recommend
+  - describe how any medicine works
+  - say whether a value is adequate or concerning unless the record does
+  - use anything from page 23 as this patient's data

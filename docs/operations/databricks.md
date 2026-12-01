@@ -111,7 +111,7 @@ On every start, in this order:
    versions of the functions that admit and complete calls. It needs permission to create tables and functions
    in the database. It keeps existing data.
 2. Copies each model's limits from the settings into the `quota` table. The ledger's running state is kept.
-3. If the database holds no flows and no files, creates the four sample flows and the ten sample files. This takes a few seconds.
+3. If the database holds no flows and no files, creates the four sample flows and the eleven sample files. This takes a few seconds.
    The sample flows are created already published, so the [public endpoint](../api/README.md) has something to
    call from the start.
 4. Starts the worker inside the process, unless `worker.enabled` is `false`.

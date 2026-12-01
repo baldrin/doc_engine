@@ -514,3 +514,18 @@ def test_page_strip():
     with_strip = prompts.closing_text("r.pdf", [10, 11], "pdf", 0, "map", stamped=True)
     assert "[ORIGINAL DOCUMENT PAGE N]" in with_strip and "never cite by them" in with_strip
     assert "ORIGINAL DOCUMENT PAGE" not in prompts.closing_text("r.pdf", [10, 11], "pdf", 0, "map")
+
+
+def test_fictional_prior_authorization_record():
+    """The test record for the medical summary flow: 30 pages, the same every time, with an answer key."""
+    import io
+    from pypdf import PdfReader
+    from doc_engine import sample_pa_record as pa
+
+    name, pdf = pa.build()
+    assert name.endswith(".pdf") and pdf == pa.build()[1]
+    assert len(PdfReader(io.BytesIO(pdf)).pages) == len(pa.pages()) == pa.ANSWERS["pages"] == 30
+    cited = [p for v in pa.ANSWERS["visits"] for p in v["pages"]] + [x["page"] for x in pa.ANSWERS["identity"]["variants"]]
+    assert all(1 <= p <= 30 for p in cited)
+    assert "Never" not in " ".join(pa.ANSWERS["history"]["from_the_intake_checklist"])
+    assert "invented" in pa.answers_markdown()

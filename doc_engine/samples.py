@@ -786,4 +786,10 @@ async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
         name, data = build_other_document(doc_id)
         await store_document(db, name, data, is_sample=True, document_id=doc_id, cfg=cfg)
         made["documents"] += 1
+    from . import sample_pa_record       # imported here: that module builds on this one
+    row = await db.fetchone("SELECT document_id FROM documents WHERE document_id = %s", (sample_pa_record.DOC_ID,))
+    if not row or force:
+        name, pdf = sample_pa_record.build()
+        await store_document(db, name, pdf, is_sample=True, document_id=sample_pa_record.DOC_ID)
+        made["documents"] += 1
     return made
