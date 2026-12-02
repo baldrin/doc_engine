@@ -137,7 +137,7 @@ and each configured model on the gateway. Fix whatever it reports before going f
 python -m doc_engine serve
 ```
 
-It prints `Document Engine on http://localhost:8000`. The port is `server.port`; the environment variables
+It prints `Document Engine on http://localhost:8000`. With no `server.host` setting it accepts connections from this machine only. On Databricks Apps and inside a container it listens on every network interface, and outside Databricks it prints a warning, because there is no sign-in: publish a container's port to the computer only (`docker run -p 127.0.0.1:8000:8000 ...`). `DOC_ENGINE_HOST` overrides the setting. The port is `server.port`; the environment variables
 `DATABRICKS_APP_PORT` and `PORT` override it.
 
 ## Confirm it is working

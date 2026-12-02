@@ -191,7 +191,7 @@ python -m doc_engine serve
 Runs the web application: the screens, the API, and a worker inside the same process (unless
 `worker.enabled` is `false`). It has no options of its own.
 
-It prints `Document Engine on http://localhost:<port>`. The port is `DATABRICKS_APP_PORT`, else `PORT`, else
+It prints `Document Engine on http://localhost:<port>`. With no `server.host` setting it accepts connections from this machine only. On Databricks Apps and inside a container it listens on every network interface, and outside Databricks it prints a warning, because there is no sign-in: publish a container's port to the computer only (`docker run -p 127.0.0.1:8000:8000 ...`). `DOC_ENGINE_HOST` overrides the setting. The port is `DATABRICKS_APP_PORT`, else `PORT`, else
 `server.port` (8000). On start it applies the schema, copies the model limits into the `quota` table, and
 installs the samples if the database holds no flows and no files. A model that was taken out of the settings
 is removed from the `quota` table, and so from the quota panels, once none of its calls are waiting or in

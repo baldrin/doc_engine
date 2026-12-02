@@ -516,6 +516,20 @@ def _validate_values(graph: dict, nodes: dict[str, dict]) -> list[dict]:
 
 # ---------------------------------------------------------------- validation
 
+MAX_NODES, MAX_EDGES = 500, 2000
+
+
+def size_problem(graph: Any) -> str | None:
+    """Checking a flow costs time that grows with its size, and that time is taken from everything else the
+    process does. No real flow comes near these numbers."""
+    g = graph if isinstance(graph, dict) else {}
+    nodes, edges = g.get("nodes") or [], g.get("edges") or []
+    if len(nodes) > MAX_NODES or len(edges) > MAX_EDGES:
+        return (f"The flow has {len(nodes)} blocks and {len(edges)} connections. "
+                f"The most a flow can have is {MAX_NODES} blocks and {MAX_EDGES} connections.")
+    return None
+
+
 def problem(message: str, node_id: str | None = None, edge_id: str | None = None, level: str = "error") -> dict:
     return {"message": message, "node_id": node_id, "edge_id": edge_id, "level": level}
 
@@ -523,6 +537,9 @@ def problem(message: str, node_id: str | None = None, edge_id: str | None = None
 def validate(graph: dict, models: list[str]) -> list[dict]:
     """Everything that would stop this flow from running, in plain words."""
     out: list[dict] = []
+    too_big = size_problem(graph)
+    if too_big:
+        return [problem(too_big)]
     nodes = nodes_by_id(graph)
     if not nodes:
         return [problem("The flow is empty. Add a source, a step and an output.")]

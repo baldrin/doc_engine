@@ -285,13 +285,15 @@ async def store_document(db: Db, name: str, data: bytes, is_sample: bool = False
 class DocumentCache:
     """Loaded documents and built windows, kept per process. Safe to lose: everything reloads from Postgres."""
 
-    def __init__(self, db: Db, max_docs: int = 8, max_windows: int = 2000) -> None:
+    def __init__(self, db: Db, max_docs: int = 8, max_windows: int = 2000, max_window_bytes: int = 256 * 1024 * 1024) -> None:
         self.db = db
         self._docs: OrderedDict[str, dict] = OrderedDict()
         self._windows: OrderedDict[tuple, bytes] = OrderedDict()
         self._loading: dict[str, asyncio.Lock] = {}
         self.max_docs = max_docs
         self.max_windows = max_windows
+        self.max_window_bytes = max_window_bytes     # windows vary from kilobytes to most of a file
+        self._window_bytes = 0
 
     async def _doc(self, document_id: str) -> dict:
         """{kind, media_type, name, and one of: reader (pdf), content (image), pages (text)}"""
@@ -332,12 +334,18 @@ class DocumentCache:
         """Drops a removed file from this process's memory."""
         self._docs.pop(document_id, None)
         for key in [k for k in self._windows if k[0] == document_id]:
-            del self._windows[key]
+            self._window_bytes -= len(self._windows.pop(key))
 
     def _keep(self, key: tuple, b: bytes) -> bytes:
+        if len(b) > self.max_window_bytes // 4:      # one very large window would push everything else out
+            return b
+        old = self._windows.pop(key, None)
+        if old is not None:
+            self._window_bytes -= len(old)
         self._windows[key] = b
-        while len(self._windows) > self.max_windows:
-            self._windows.popitem(last=False)
+        self._window_bytes += len(b)
+        while self._windows and (len(self._windows) > self.max_windows or self._window_bytes > self.max_window_bytes):
+            self._window_bytes -= len(self._windows.popitem(last=False)[1])
         return b
 
     async def kind(self, document_id: str) -> str:

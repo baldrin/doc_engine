@@ -269,6 +269,7 @@ const show = (id, on) => $(id).classList.toggle("hidden", !on);
 let flow = null, picked = null, jobId = null, timer = null, started = 0, status = null, viewPage = 0;
 
 async function call(path, opts) {
+  opts = { ...(opts || {}), headers: { ...((opts && opts.headers) || {}), "X-Record-Review": "1" } };
   const r = await fetch(API + path, opts);
   const type = r.headers.get("content-type") || "";
   const body = type.includes("json") ? await r.json() : await r.text();

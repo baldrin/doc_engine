@@ -22,6 +22,7 @@ and open `http://localhost:8200`.
 | `--engine`, `DOC_ENGINE_URL` | `http://localhost:8000` | Address of the Document Engine. |
 | `--port`, `PORT` | `8200` | Port this application listens on. |
 | `--host` | `127.0.0.1` | Address to listen on. The default accepts this machine only. |
+| `--allowed-host` | none | Another name or address the page may be opened under. By default it answers only as `localhost` or `127.0.0.1`. |
 | `DOC_ENGINE_TOKEN` | none | A bearer token, if a sign-in stands in front of the engine. Added by the server, never sent to the browser. |
 
 ## What is in it

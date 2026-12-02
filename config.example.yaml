@@ -98,7 +98,7 @@ postgres:
   pool_size: 16
 
 server:
-  host: 0.0.0.0
+  # host: 127.0.0.1              # default: this machine only; every interface (0.0.0.0) on Databricks Apps and in a container
   port: 8000                     # Databricks Apps sets DATABRICKS_APP_PORT, which overrides this
   saturating_jobs: 4             # submitting this many jobs at once (or more) asks for confirmation in the UI
 

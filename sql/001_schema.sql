@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     finished_at   timestamptz
 );
 CREATE INDEX IF NOT EXISTS jobs_submitted_idx ON jobs (submitted_at DESC);
+CREATE INDEX IF NOT EXISTS jobs_open_idx ON jobs (state) WHERE state IN ('queued', 'running');
 -- One document per source of the flow: {source node id: {document_id, name, pages}}.
 -- document_id / document_name / pages above describe the first source (and the page total).
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS documents jsonb NOT NULL DEFAULT '{}'::jsonb;
@@ -133,6 +134,7 @@ CREATE INDEX IF NOT EXISTS tasks_job_idx ON tasks (job_id, node_id);
 CREATE INDEX IF NOT EXISTS tasks_running_idx ON tasks (lease_expires_at) WHERE state = 'running';
 CREATE INDEX IF NOT EXISTS tasks_gate_idx ON tasks (gate_task_id) WHERE state = 'waiting';
 CREATE INDEX IF NOT EXISTS tasks_lost_idx ON tasks (task_id) WHERE state = 'lost';
+CREATE INDEX IF NOT EXISTS tasks_open_idx ON tasks (model, state, priority_rank) WHERE state IN ('ready', 'waiting');
 CREATE INDEX IF NOT EXISTS tasks_warmup_idx ON tasks (model) WHERE kind = 'warmup' AND state IN ('ready', 'running');
 
 -- One row per model: its limits (copied from configuration at startup) and the ledger state.
@@ -219,6 +221,8 @@ CREATE TABLE IF NOT EXISTS calls (
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS cost double precision;
 CREATE INDEX IF NOT EXISTS calls_job_idx ON calls (job_id);
 CREATE INDEX IF NOT EXISTS calls_done_idx ON calls (model, done_at);
+-- The quota panel asks every second for the calls of the last minute and the open tasks and jobs.
+CREATE INDEX IF NOT EXISTS calls_done_at_idx ON calls (done_at);
 
 -- Every state change. This table is the measurement system and the source of the live views.
 CREATE TABLE IF NOT EXISTS events (

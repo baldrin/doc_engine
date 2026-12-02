@@ -30,6 +30,7 @@ PASS_BACK = ("content-type", "cache-control", "content-disposition")
 class Handler(BaseHTTPRequestHandler):
     engine = "http://localhost:8000"
     token: str | None = None
+    hosts: set[str] = {"localhost", "127.0.0.1", "[::1]"}
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args: object) -> None:
@@ -50,10 +51,40 @@ class Handler(BaseHTTPRequestHandler):
         body = (HERE / "index.html").read_bytes()
         self._reply(200, body, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"})
 
+    def _name(self, value: str) -> str:
+        """The host name in a Host header or an Origin, without scheme or port."""
+        value = value.split("://", 1)[-1].split("/", 1)[0].strip().lower()
+        return value if value.endswith("]") else value.rsplit(":", 1)[0] if ":" in value else value
+
+    def _from_this_page(self, method: str) -> bool:
+        """This server adds a token to what it forwards, so it forwards only for its own page. A request that
+        names another host (a web page elsewhere that resolves a name of its own to this machine), or that
+        another site's page sent, is refused."""
+        if self._name(self.headers.get("Host") or "") not in self.hosts:
+            return False
+        origin = self.headers.get("Origin")
+        if origin and self._name(origin) not in self.hosts:
+            return False
+        # A page on another site cannot add a header of its own to a request without asking first, and that
+        # question (a preflight) is never answered here.
+        return method == "GET" or self.headers.get("X-Record-Review") == "1"
+
     def _forward(self, method: str) -> None:
         """Passes a request under /api/v1/ to the engine and the engine's answer back."""
-        length = int(self.headers.get("Content-Length") or 0)
+        if not self._from_this_page(method):
+            self.close_connection = True
+            self._reply(403, b'{"error": "This request did not come from the Record Review page.", "code": "forbidden"}',
+                        {"Content-Type": "application/json"})
+            return
+        declared = self.headers.get("Content-Length") or "0"
+        if self.headers.get("Transfer-Encoding") or not declared.isdigit():
+            self.close_connection = True              # a body of unknown length cannot be skipped safely
+            self._reply(411, b'{"error": "Send the request with a Content-Length.", "code": "length_required"}',
+                        {"Content-Type": "application/json"})
+            return
+        length = int(declared)
         if length > MAX_BODY:
+            self.close_connection = True
             self._reply(413, b'{"error": "The file is larger than 200 MB.", "code": "file_too_large"}',
                         {"Content-Type": "application/json"})
             return
@@ -96,11 +127,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Record Review: a small application built on the Document Engine.")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8200")))
     ap.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this machine only)")
+    ap.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
+                    help="another name or address this application may be opened under (may be repeated)")
     ap.add_argument("--engine", default=os.environ.get("DOC_ENGINE_URL", "http://localhost:8000"),
                     help="address of the Document Engine (or DOC_ENGINE_URL)")
     args = ap.parse_args()
     Handler.engine = args.engine.rstrip("/")
     Handler.token = os.environ.get("DOC_ENGINE_TOKEN") or None
+    Handler.hosts = Handler.hosts | {h.strip().lower() for h in args.allowed_host if h.strip()}
     print(f"Record Review on http://localhost:{args.port}   (Document Engine at {Handler.engine})")
     try:
         ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

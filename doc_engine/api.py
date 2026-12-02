@@ -60,6 +60,9 @@ def checked_graph(graph: Any) -> dict:
     nodes, edges, inputs = graph.get("nodes", []), graph.get("edges", []), graph.get("inputs", [])
     if not isinstance(nodes, list) or not isinstance(edges, list) or not isinstance(inputs, list):
         raise ValueError("The flow's nodes, edges and inputs must be lists.")
+    too_big = flows.size_problem(graph)
+    if too_big:
+        raise ValueError(too_big)
     for n in nodes:
         if not (isinstance(n, dict) and isinstance(n.get("id"), str) and isinstance(n.get("type"), str)
                 and isinstance(n.get("data") or {}, dict)):
@@ -177,7 +180,7 @@ async def quota_snapshot(db: Db) -> dict:
            LEFT JOIN (SELECT model, sum(output_tokens) FILTER (WHERE outcome <> '429') AS out_60,
                              sum(input_tokens + cache_write) FILTER (WHERE outcome <> '429') AS in_60,
                              count(*) FILTER (WHERE outcome = '429') AS rej_60
-                      FROM calls WHERE done_at > clock_timestamp() - interval '60 seconds' GROUP BY model) c USING (model)
+                      FROM calls WHERE done_at > now() - interval '60 seconds' GROUP BY model) c USING (model)
            LEFT JOIN (SELECT model, count(*) FILTER (WHERE state = 'ready') AS ready,
                              count(*) FILTER (WHERE state = 'ready' AND priority_rank = 0) AS ready_interactive,
                              count(*) FILTER (WHERE state = 'waiting') AS waiting
@@ -224,11 +227,16 @@ def create_app(cfg: Section) -> FastAPI:
     @app.middleware("http")
     async def body_limit(request: Request, call_next: Any) -> Response:
         # File uploads have their own limit and are read in pieces. Everything else is JSON and small.
+        # Which is which is decided by the address alone: what a request says about its own type proves nothing.
         declared = request.headers.get("content-length", "")
-        upload = request.url.path in ("/api/documents", "/api/v1/files") or \
-            request.headers.get("content-type", "").startswith("multipart/form-data")
-        if not upload and declared.isdigit() and int(declared) > MAX_JSON_BYTES:
-            return J({"error": "The request is too large.", "code": "request_too_large"}, 413)
+        path = request.url.path
+        upload = path in ("/api/documents", "/api/v1/files") or (path.startswith("/api/v1/flows/") and path.endswith("/jobs"))
+        if not upload:
+            if declared.isdigit() and int(declared) > MAX_JSON_BYTES:
+                return J({"error": "The request is too large.", "code": "request_too_large"}, 413)
+            # A body sent in pieces states no size, so its size cannot be checked before it is read.
+            if request.headers.get("transfer-encoding") and request.method in ("POST", "PUT", "PATCH"):
+                return J({"error": "Send the request with a Content-Length.", "code": "length_required"}, 411)
         return await call_next(request)
 
     @app.exception_handler(ValueError)
@@ -424,6 +432,8 @@ def create_app(cfg: Section) -> FastAPI:
     async def estimate(request: Request) -> Response:
         body = await request.json()
         graph = body.get("graph") or {}
+        if flows.size_problem(graph):
+            raise ValueError(flows.size_problem(graph))
         flow_id = body.get("flow_id")
         # "pages" is one page count for every source, or {source node id: pages}.
         pages = body.get("pages") or 150
@@ -860,8 +870,17 @@ def create_app(cfg: Section) -> FastAPI:
 
 def serve(cfg: Section) -> int:
     port = int(os.environ.get("DATABRICKS_APP_PORT") or os.environ.get("PORT") or cfg.server.get("port", 8000))
-    host = cfg.server.get("host", "0.0.0.0")
-    print(f"Document Engine on http://{'localhost' if host == '0.0.0.0' else host}:{port}")
+    # With no setting, only this machine can connect. A hosted app and a container are reached from outside
+    # themselves, so they listen on every interface.
+    hosted = bool(os.environ.get("DATABRICKS_APP_PORT"))
+    boxed = hosted or os.path.exists("/.dockerenv")
+    host = os.environ.get("DOC_ENGINE_HOST") or cfg.server.get("host") or ("0.0.0.0" if boxed else "127.0.0.1")
+    print(f"Document Engine on http://{'localhost' if host in ('0.0.0.0', '::') else host}:{port}")
+    if host in ("0.0.0.0", "::") and not hosted:
+        print("  Listening on every network interface. There is no sign-in, so anyone who can reach this "
+              "machine on port " + str(port) + " can read the files and results." +
+              ("\n  In a container, publish the port to this computer only: docker run -p 127.0.0.1:"
+               f"{port}:{port} ..." if boxed else "\n  Set server.host to 127.0.0.1 to accept this machine only."))
     # Open event streams (a browser on Activity or a Run screen) never end by themselves: without a limit,
     # Ctrl+C would wait for them for ever.
     uvicorn.run(create_app(cfg), host=host, port=port, log_level="warning", timeout_graceful_shutdown=3)

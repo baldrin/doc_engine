@@ -571,6 +571,7 @@ def _window(pdf: bytes, pages: list[int], stamp: bool) -> bytes:
     from doc_engine.documents import DocumentCache
     cache = DocumentCache.__new__(DocumentCache)
     cache._windows, cache.max_windows = __import__("collections").OrderedDict(), 10
+    cache.max_window_bytes, cache._window_bytes = 10_000_000, 0
     async def doc(_id):
         return {"kind": "pdf", "reader": PdfReader(io.BytesIO(pdf)), "content": pdf}
     cache._doc = doc
