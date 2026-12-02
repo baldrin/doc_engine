@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS flow_versions (
 );
 -- The description as it was when the version was saved, so callers see the published one, not the draft.
 ALTER TABLE flow_versions ADD COLUMN IF NOT EXISTS description text;
+-- Counts the saves of the draft. A screen sends the number it loaded; a save from a screen that is behind is refused.
+ALTER TABLE flows ADD COLUMN IF NOT EXISTS revision int NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS documents (
     document_id text PRIMARY KEY,

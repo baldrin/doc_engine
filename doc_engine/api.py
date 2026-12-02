@@ -312,9 +312,24 @@ def create_app(cfg: Section) -> FastAPI:
     async def save_flow(flow_id: str, request: Request) -> Response:
         body = await request.json()
         row = await flow_row(flow_id)
-        await db.execute("UPDATE flows SET name = %s, description = %s, graph = %s, updated_at = now() WHERE flow_id = %s",
-                         (str(body.get("name") or row["name"]), str(body.get("description", row["description"]) or ""),
-                          Jsonb(checked_graph(body.get("graph") or row["graph"])), flow_id))
+        if not isinstance(body, dict):
+            raise HTTPException(400, "The request body must be a JSON object.")
+        graph = checked_graph(body["graph"]) if body.get("graph") is not None else row["graph"]
+        # A screen that never finished loading holds an empty canvas. It must not replace a draft that has blocks.
+        if not (graph.get("nodes") or []) and (row["graph"].get("nodes") or []) and not body.get("clear"):
+            raise HTTPException(409, "This save holds an empty flow and the stored draft is not empty, so nothing was saved. Reload the page.")
+        # The screen says which save of the draft it started from. If the draft has been saved since, by another
+        # tab or another person, this save would undo that work, so it is refused.
+        seen = body.get("revision")
+        sql = "UPDATE flows SET name = %s, description = %s, graph = %s, updated_at = now(), revision = revision + 1 WHERE flow_id = %s"
+        params: list = [str(body.get("name") or row["name"]), str(body.get("description", row["description"]) or ""), Jsonb(graph), flow_id]
+        if isinstance(seen, int) and not isinstance(seen, bool):
+            sql += " AND revision = %s"
+            params.append(seen)
+        done = await db.fetchone(sql + " RETURNING flow_id", params)
+        if done is None:
+            return J({"error": "This flow was changed somewhere else after this page loaded it. Nothing was saved from here. "
+                               "Reload the page to see the current flow.", "code": "changed_elsewhere"}, 409)
         return J(await flow_row(flow_id))
 
     @app.delete("/api/flows/{flow_id}")

@@ -568,7 +568,12 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const [showProblems, setShowProblems] = useState(false);
   const [dialog, setDialog] = useState<null | { kind: "run"; only?: string } | { kind: "outputs"; id: string } | { kind: "quick" } | { kind: "api" }>(null);
   const [dirty, setDirty] = useState(false);
-  const [saved, setSaved] = useState<"saved" | "saving" | "error">("saved");
+  const [saved, setSaved] = useState<"saved" | "saving" | "error" | "conflict">("saved");
+  // Saves of the draft go out one at a time, each naming the save it follows, so an older tab cannot undo newer work.
+  const rev = useRef<number | null>(null);
+  const editSeq = useRef(0);
+  const sending = useRef<Promise<unknown>>(Promise.resolve());
+  const inFlight = useRef(0);
   const [ready, setReady] = useState(false);
   const skip = useRef({ save: true, dirty: true });
   const pendingSave = useRef<((keepalive?: boolean) => void) | null>(null);
@@ -581,6 +586,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
     skip.current = { save: true, dirty: true };
     api<Flow>(`/api/flows/${flowId}`).then((f) => {
       setFlow(f);
+      rev.current = (f as Flow & { revision?: number }).revision ?? null;
       setName(f.name);
       const r = toRF(f.graph);
       setNodes(r.nodes);
@@ -664,22 +670,29 @@ function BuilderInner({ flowId }: { flowId: string }) {
 
   // autosave the draft
   useEffect(() => {
-    if (!ready || !flow) return;
+    if (!ready || !flow || saved === "conflict") return;
     if (skip.current.save) { skip.current.save = false; return; }
     setSaved("saving");
+    const mine = ++editSeq.current;                 // only the latest edit is ever sent or retried
     let again: number | undefined;
+    let stopped = false;
     const save = (keepalive = false): void => {
+      if (mine !== editSeq.current) return;
       pendingSave.current = null;
-      api(`/api/flows/${flowId}`, { method: "PUT", json: { name, graph }, keepalive }).then(() => setSaved("saved"))
-        .catch(() => {
-          // Not saved: say so, and keep trying while this is still the latest edit.
+      const send = () => (mine !== editSeq.current && !keepalive ? Promise.resolve() : putDraft(name, graph, keepalive).then(() => { if (mine === editSeq.current) setSaved("saved"); }))
+        .catch((e) => {
+          if (e instanceof ApiError && e.status === 409) { setSaved("conflict"); return; }
+          if (mine !== editSeq.current) return;
+          // Not saved: say so, and keep trying while this is still the latest edit and the builder is open.
           setSaved("error");
-          if (!keepalive) { pendingSave.current = save; again = window.setTimeout(() => save(), 5000); }
+          if (!keepalive && !stopped) { pendingSave.current = save; again = window.setTimeout(() => save(), 5000); }
         });
+      // On the way out there is no time to wait for a save that is still travelling.
+      if (keepalive) void send(); else sending.current = sending.current.then(send, send);
     };
     pendingSave.current = save;
     const t = window.setTimeout(() => save(), 700);
-    return () => { clearTimeout(t); clearTimeout(again); };
+    return () => { stopped = true; clearTimeout(t); clearTimeout(again); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphKey, posKey, name, ready]);
   // An edit made just before leaving the builder, or closing the tab, is saved on the way out.
@@ -850,9 +863,22 @@ function BuilderInner({ flowId }: { flowId: string }) {
     nodeTitle: (id: string) => nodes.find((n) => n.id === id)?.data.title || "",
   }), [cfg, problems, estimate, docFor, multi, selEdge?.id, nodes, cacheBy]);
 
+  // One save of the draft. It names the save it follows, unless another is still travelling (only on the way out).
+  const putDraft = (n: string, g: unknown, keepalive = false): Promise<void> => {
+    const revision = inFlight.current ? undefined : rev.current ?? undefined;
+    inFlight.current++;
+    return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: { name: n, graph: g, revision }, keepalive })
+      .then((f) => { rev.current = f.revision ?? rev.current; })
+      .finally(() => { inFlight.current--; });
+  };
   const saveVersion = async (publish: boolean) => {
+    if (!ready || !flow) return;                    // nothing is loaded, so there is nothing to save
     try {
-      await api(`/api/flows/${flowId}`, { method: "PUT", json: { name, graph } });
+      editSeq.current++;                            // this save carries the latest edit; a waiting autosave is dropped
+      pendingSave.current = null;
+      await sending.current.catch(() => {});
+      await putDraft(name, graph);
+      setSaved("saved");
       const f = await api<Flow>(`/api/flows/${flowId}/${publish ? "publish" : "versions"}`, { method: "POST" });
       setFlow(f);
       setDirty(false);
@@ -860,6 +886,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
       toast(publish ? (same ? `v${f.version} is already published. Nothing has changed since.` : `Published as v${f.version}`)
         : same ? `Nothing has changed since v${f.version}. No new version was saved.` : `Saved as v${f.version}`);
     } catch (e: any) {
+      if (e instanceof ApiError && e.body?.code === "changed_elsewhere") setSaved("conflict");
       if (e instanceof ApiError && e.body?.problems) { setProblems(e.body.problems); setShowProblems(true); }
       toast(e.message, true);
     }
@@ -886,7 +913,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
         <TopBar
           crumbs={<><Link to="/">Document Engine</Link><span>/</span><Link to="/">Flows</Link></>}
           title={<input className="title-input" aria-label="Flow name" value={name} size={Math.max(6, name.length)} onChange={(e) => setName(e.target.value)} />}
-          badge={<>{badge}<span className="hint" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : ""}</span></>}
+          badge={<>{badge}<span className="hint" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : ""}</span>{saved === "conflict" && <span className="hint" role="alert" style={{ color: "var(--red, #b3261e)", fontWeight: 600 }}>Changed somewhere else. Your edits here are not being saved. <button className="btn" onClick={() => window.location.reload()}>Reload</button></span>}</>}
           middle={
             <div className="estimate" title="Estimated from each step's settings, and from real calls once a step has run.">
               <Icon name="chart" color="var(--text-2)" />
@@ -910,9 +937,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
           }>
           <button className="btn" onClick={validateNow}><Icon name="check" />Validate</button>
           <button className="btn" disabled={errors.length > 0 || !allChosen} title={errors.length ? "Fix the problems first" : !allChosen ? "Choose a file for every source first" : ""} onClick={() => setDialog({ kind: "run" })}><Icon name="play" />Test run</button>
-          <button className="btn" onClick={() => saveVersion(false)}>Save version</button>
+          <button className="btn" disabled={!ready || !flow || saved === "conflict"} onClick={() => saveVersion(false)}>Save version</button>
           <button className="btn" title="How to run this flow from code" onClick={() => setDialog({ kind: "api" })}><Icon name="code" />API</button>
-          <button className="btn primary" onClick={() => saveVersion(true)}>Publish</button>
+          <button className="btn primary" disabled={!ready || !flow || saved === "conflict"} onClick={() => saveVersion(true)}>Publish</button>
         </TopBar>
 
         <div className="builder">

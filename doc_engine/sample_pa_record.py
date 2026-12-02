@@ -12,7 +12,7 @@ ANSWERS so that a flow's output can be scored against known facts:
   another, and one page that belongs to a different patient;
 - an intake checklist where "Never" must not become a diagnosis;
 - a medicine that appears only in a plan, a lab series with a trend, results with mismatched units,
-  two contradictions between documents, and a request form with blank fields.
+  three contradictions between documents, and a request form with blank fields.
 
     python -m doc_engine.sample_pa_record OUT_DIR      writes the PDF and its answer key
 """
@@ -602,7 +602,7 @@ ANSWERS: dict[str, Any] = {
                          "is not in the file), and most pages print their own 'Page N of M' within their document. "
                          "Citations must use the real position, 1 to 30.",
     "identity": {
-        "expected_status": "multiple identities detected",
+        "expected_status": "multiple patients",
         "patient": {"name": NAME, "dob": DOB, "member_id": MEMBER},
         "variants": [
             {"page": 1, "name": "Tavener, Marisol K.", "dob": DOB, "note": "same person, different order"},

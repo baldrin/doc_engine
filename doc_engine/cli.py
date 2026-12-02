@@ -90,6 +90,11 @@ async def cmd_samples(cfg: Section, args: argparse.Namespace) -> int:
         print("building sample flows and documents (the 150-page document takes a few seconds)...")
         made = await samples.install_samples(db, cfg, force=args.force)
         print(f"created {made['flows']} flow(s) and {made['documents']} document(s)")
+        for name in made.get("updated", []):
+            print(f"  updated   {name}")
+        for name in made.get("kept", []):
+            print(f"  kept      {name}: its draft has unsaved edits, so the new sample was not installed. "
+                  f"Save a version or discard the edits, then run this again.")
         for r in await db.fetch("SELECT flow_id, name FROM flows ORDER BY name"):
             print(f"  flow      {r['flow_id']:26} {r['name']}")
         for r in await db.fetch("SELECT document_id, name, pages, size_bytes FROM documents ORDER BY name"):

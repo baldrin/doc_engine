@@ -114,10 +114,10 @@ with code 1.
 
 | Option | Meaning |
 |---|---|
-| `--force` | Rebuild the samples even if they are present. |
+| `--force` | Also bring existing samples up to date. A sample flow that has changed in the code is added as a new version, and becomes the published version if the previous latest version was. A sample whose draft has unsaved edits is left alone and named in the output. Nothing is overwritten. |
 
 It prints `created N flow(s) and M document(s)`, then every flow and every file in the database with its id,
-and for files the page count and size. Use those ids with [`load`](#load).
+and for files the page count and size. With `--force` it also prints one `updated` or `kept` line for each sample flow that had changed. Use those ids with [`load`](#load).
 
 **When to use it.** After `db init`, or with `--force` after a pull that changed the samples. `serve` installs
 the samples by itself only on a database that has never held anything: no flows and no files. If every flow

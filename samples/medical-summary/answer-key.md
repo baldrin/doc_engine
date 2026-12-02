@@ -6,7 +6,7 @@ Everything in this record is invented. This is what was planted in it, so that a
 - **pages:** 30
 - **page number traps:** Every page carries a fax line numbered one higher than its real position (a cover sheet is not in the file), and most pages print their own 'Page N of M' within their document. Citations must use the real position, 1 to 30.
 - **identity**
-  - **expected status:** multiple identities detected
+  - **expected status:** multiple patients
   - **patient**
     - **name:** Marisol K. Tavener
     - **dob:** 04/17/1986

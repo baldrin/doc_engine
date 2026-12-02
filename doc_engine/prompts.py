@@ -169,6 +169,9 @@ def items_text(sources: list[dict]) -> str:
         if s.get("output_data") is not None and not body.strip():
             body = json.dumps(s["output_data"], ensure_ascii=False)
         src = f"source=\"{s['input_name']}\" " if s.get("input_name") else ""
+        # An earlier output is model text, and can repeat words from a file. It must not be able to close its
+        # own block and pass the rest off as instructions.
+        body = re.sub(r"<(/?)(item|reference)\b", r"<\1\2_", body, flags=re.I)
         parts.append(f"<item {src}pages=\"{page_ranges(s.get('pages') or [])}\">\n{body.strip()}\n</item>")
     return "\n\n".join(parts)
 

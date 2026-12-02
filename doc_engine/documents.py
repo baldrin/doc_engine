@@ -43,6 +43,13 @@ def stamp_page(writer: PdfWriter, page: Any, text: str) -> None:
 
     Records often carry several page numbers of their own (a printed "Page 5", a fax line saying 11) that
     disagree with the page's place in the file. The strip states the one number that citations must use."""
+    # Pages of one file can share a content stream. The strip is written into the page's content, so the page
+    # gets a stream of its own first: otherwise every page that shares it would carry every page's strip.
+    contents = page.get_contents()
+    if contents is not None:
+        own = DecodedStreamObject()
+        own.set_data(contents.get_data())
+        page[NameObject("/Contents")] = writer._add_object(own)
     if page.get("/Rotate"):
         page.transfer_rotation_to_content()        # so that "top" is the top a reader sees
     box = page.cropbox                              # what a viewer shows; it can be smaller than the media box
@@ -354,7 +361,9 @@ class DocumentCache:
         else:
             w = PdfWriter()
             for p in pages:
-                page = w.add_page(d["reader"].pages[p - 1])
+                # Links and article threads are left behind: copying them would bring along every page they
+                # point to, so a one-page window could hold most of the file.
+                page = w.add_page(d["reader"].pages[p - 1], excluded_keys=("/Annots", "/B"))
                 if stamp:
                     stamp_page(w, page, page_stamp(p))
             w.write(buf)

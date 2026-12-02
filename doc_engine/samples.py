@@ -754,21 +754,43 @@ SAMPLE_DOCS = [("medical", 150), ("medical", 24), ("contract", 60)]
 
 async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
     """Creates the sample flows and documents if they are missing. Safe to run again."""
-    made = {"flows": 0, "documents": 0}
+    made = {"flows": 0, "documents": 0, "updated": [], "kept": []}
     for flow_id, name, desc, fn in SAMPLE_FLOWS:
-        row = await db.fetchone("SELECT flow_id FROM flows WHERE flow_id = %s", (flow_id,))
+        row = await db.fetchone("SELECT name, graph, version, published_version FROM flows WHERE flow_id = %s", (flow_id,))
         if row and not force:
             continue
         graph = fn()
+        if row:
+            # An existing sample is never overwritten in place. A changed sample arrives as a new version, and
+            # only when nobody has unsaved edits in its draft.
+            from . import flows as _flows
+            last = await db.fetchone("SELECT graph FROM flow_versions WHERE flow_id = %s AND version = %s",
+                                     (flow_id, row["version"]))
+            if last is not None and _flows.meaning(last["graph"]) == _flows.meaning(graph):
+                continue                                    # already at this sample
+            if last is not None and _flows.meaning(last["graph"]) != _flows.meaning(row["graph"]):
+                made["kept"].append(row["name"])            # the draft has unsaved edits: leave it alone
+                continue
+            new = (row["version"] or 0) + 1
+            async def write(conn, flow_id=flow_id, row=row, graph=graph, new=new):
+                await conn.execute("INSERT INTO flow_versions (flow_id, version, name, graph) VALUES (%s,%s,%s,%s)",
+                                   (flow_id, new, row["name"], Jsonb(graph)))
+                # Callers follow along only if they were on the latest version already.
+                await conn.execute(
+                    """UPDATE flows SET graph = %s, version = %s, updated_at = now(), revision = revision + 1,
+                              published_version = CASE WHEN published_version = %s THEN %s ELSE published_version END
+                       WHERE flow_id = %s""", (Jsonb(graph), new, row["version"], new, flow_id))
+            await db.tx(write)
+            made["updated"].append(f"{row['name']} (now version {new})")
+            continue
         await db.execute(
             # Published from the start, so the public endpoint has something to call on a fresh install.
             """INSERT INTO flows (flow_id, name, description, graph, version, published_version, is_sample)
                VALUES (%s,%s,%s,%s,1,1,true)
-               ON CONFLICT (flow_id) DO UPDATE SET name = excluded.name, description = excluded.description,
-                   graph = excluded.graph, updated_at = now()""", (flow_id, name, desc, Jsonb(graph)))
+               ON CONFLICT (flow_id) DO NOTHING""", (flow_id, name, desc, Jsonb(graph)))
         await db.execute(
             "INSERT INTO flow_versions (flow_id, version, name, graph) VALUES (%s,1,%s,%s) "
-            "ON CONFLICT (flow_id, version) DO UPDATE SET graph = excluded.graph", (flow_id, name, Jsonb(graph)))
+            "ON CONFLICT (flow_id, version) DO NOTHING", (flow_id, name, Jsonb(graph)))
         made["flows"] += 1
     for kind, pages in SAMPLE_DOCS:
         base = "Patient record" if kind == "medical" else "Vendor contract file"
