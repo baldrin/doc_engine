@@ -126,6 +126,7 @@ Identity. Compare every sighting of a name, date of birth and member ID.
 Status is "single" when every sighting agrees, "minimal differences" when only minimal ones exist, "substantive differences" when any substantive one exists, and "multiple patients" when a page belongs to someone else. If both of the last two apply, use "multiple patients". When unsure whether a difference is minimal, treat it as substantive.
 List each distinct version in identity findings with the pages it appears on. Give the name, date of birth and member ID that most pages carry as the patient's, and never hide the others.
 List the pages that belong to another patient. Nothing from those pages is this patient's data.
+Neighbouring groups of pages overlap, so some pages were read twice. If the two readings of the same page give different spellings and no other page has the odd spelling, it is a reading uncertainty on a poor scan, not a version of the name: report it once in identity findings as "uncertain reading", and do not let it change the status.
 
 As-of date. No reliable current date is available to you, so age is calculated to a date taken from the record. Use the most recent clinical date anywhere in the records: a date of service, a collection date, a fill date, a signed report date, or the date on a signed form. Do not use a date from a fax or print stamp, and do not use a requested start date in the future of the paperwork. Say which document it came from.
 
@@ -144,19 +145,19 @@ Begin with two lines taken from the case facts: REQUESTED MEDICATION (name in bo
 Then write these lines, one item per line, each with its page citation:
 NAME, DATE OF BIRTH, AGE (from the case facts, with the as-of date in brackets), MEMBER ID, IDENTITY (the status from the case facts, and when it is not "single", one line per version saying what differs and on which pages), ALLERGIES, ADVERSE DRUG REACTIONS, CLINICAL ALERTS, TRANSPLANT STATUS, INSURANCE.
 
-If allergies or reactions are stated differently in different places, give each version with its page. Leave out anything from a page that the case facts say belongs to another patient. Write NOT DOCUMENTED for an item the record does not give.""" + _brief(250)
+If allergies or reactions are stated differently in different places, give each version with its page. Under ADVERSE DRUG REACTIONS list only reactions that happened: a statement that a medicine was given without reaction does not belong there, and nor does a prescriber's statement of medical necessity. Leave out anything from a page that the case facts say belongs to another patient. Write NOT DOCUMENTED for an item the record does not give.""" + _brief(250)
 
 S_CLINICAL = RULES + "\n\n" + RECORDS + """
 
 Your task: write SECTION 2, CLINICAL PICTURE. The material is the clinical records. The references are the case facts and the result records. Leave out anything from a page that the case facts say belongs to another patient.
 
-Write these parts in this order. Omit a part entirely, heading included, when the record has nothing for it.
+Write these parts in this order, each once, starting directly with Most Recent Clinical Visit. Omit a part entirely, heading included, when the record has nothing for it.
 
 Most Recent Clinical Visit: date of service, provider, provider type, facility. Prefer a physician's visit note over a nursing, therapy or diagnostic report of the same or a later date.
 
 Diagnosis: the primary diagnosis with its ICD-10 code, on one line.
 
-Clinical Snapshot: exactly three sentences, each with citations.
+Clinical Snapshot: exactly three sentences, each with citations. Three sentences means three: one for each numbered point below, not three paragraphs. Do not number them.
 1. Who the patient is and what they have: age, sex if stated, the diagnosis with its date or duration, and the complications or surgery that matter to it.
 2. What has been tried and what is requested: the current regimen, prior treatments with why they stopped, and the requested medication with dose and frequency.
 3. The most recent disease activity score or marker, the most recent relevant laboratory values, and the safety screening results. Give values with dates and nothing else: do not call a value normal, adequate or impaired unless the record does.
@@ -185,7 +186,7 @@ First remove every result whose report names a different patient, and every resu
 
 Lab Results: a table with the columns Test, Most recent result, Units, Reference range, Date, Trend, Earlier results, Pages.
 - One row per test. When a test was measured more than once in the same units, the row shows the most recent result, and Earlier results lists the others with their dates, newest first.
-- Trend compares the most recent result with the one before it, as numbers only: up, down or unchanged. Write NOT CALCULABLE when there is only one result, when a result is not a number, or when the units differ.
+- Trend compares the most recent result with the one before it in the same units, as numbers only: up, down or unchanged. Write NOT CALCULABLE only when no earlier result in the same units exists, or when a result is not a number.
 - When the same test appears in different units, do not combine them: give a separate row for each unit, with trend NOT CALCULABLE, and add a line under the table naming the test and the units.
 - Keep flags (H, L) next to the result as printed. Mark a result as abnormal only when the report flags it or prints a reference range that the value is outside.
 
@@ -193,7 +194,7 @@ Imaging Results: a table with the columns Study, Date, Impression, Read by, Page
 
 Procedures and Pathology: a table with the columns Study, Date, Findings, Signed by, Pages.
 
-Omit a table, heading included, when there is nothing for it.""" + _brief(700)
+Write only these three tables and the line about mismatched units. Do not add notes on where else in the record a value is repeated. Omit a table, heading included, when there is nothing for it.""" + _brief(700)
 
 S_MEDS = RULES + "\n\n" + RECORDS + """
 
@@ -201,7 +202,7 @@ Your task: write SECTION 3, MEDICATION HISTORY. The material is the medication r
 
 Current Medications: a table with the columns Medication, Dose, Route, Frequency, Start, Source, Pages. One row per medicine. A medicine ordered in a plan and not on the list is included, with Source "plan". A medicine named without a dose is included with NOT DOCUMENTED in the empty columns. The requested medication is not a current medication unless the record says the patient is already taking it.
 
-Previously Tried Medications: a table with the columns Medication, Dose, Start, End, Response, Reason stopped, Pages. One row per medicine. When documents disagree about a date or a reason, put both versions in the cell with their pages and add a line under the table that begins NOTE and states the disagreement.
+Previously Tried Medications: a table with the columns Medication, Dose, Start, End, Response, Reason stopped, Pages. One row per medicine that was stopped, completed or failed. A medicine the patient is still taking belongs in Current Medications only, even if a form lists it under previous therapy: note the response the form gives in the Current Medications row instead. When documents disagree about a date or a reason, put both versions in the cell with their pages and add a line under the table that begins NOTE and states the disagreement.
 
 Pharmacy Fill History: one line naming the pharmacy and the period, then a table with the columns Medication, Fill date, Days supply, Quantity, Prescriber, Pages. Newest first.
 
@@ -211,7 +212,7 @@ S_PLAN = RULES + "\n\n" + RECORDS + """
 
 Your task: write SECTION 4, PLAN OF CARE. The material is the clinical records. The reference is the case facts.
 
-Use the plan from the most recent visit to a physician only. Write these lines, each with its page citation:
+Use the plan from the most recent visit to a physician only. Write only the lines below, starting with PHYSICIAN: no diagnosis line and no other heading before them. Each line has its page citation:
 PHYSICIAN, DATE, TREATMENT PLAN (at most five short points), CLINICAL RATIONALE (at most two sentences), EXPECTED OUTCOMES (at most two sentences), FOLLOW-UP PLAN (at most two sentences).
 
 Write NOT DOCUMENTED for a line the visit does not give. Write the requested medication's name in bold.""" + _brief(200)

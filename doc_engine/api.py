@@ -672,8 +672,9 @@ def create_app(cfg: Section) -> FastAPI:
             d = t["output_data"]
             if not isinstance(d, dict):
                 continue
-            scalars = {k: v for k, v in d.items() if not isinstance(v, list)}
             lists = {k: v for k, v in d.items() if isinstance(v, list) and v and isinstance(v[0], dict)}
+            # everything that is not a table repeats on each row; a plain list is shown joined, not dropped
+            scalars = {k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items() if k not in lists}
             page = flows_page(t["pages"])
             if t.get("input"):
                 page = f"{t['input']} {page}"
