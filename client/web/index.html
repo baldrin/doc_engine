@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Record Review</title>
+<style>
+:root {
+  --bg: #f4f6f8; --surface: #ffffff; --surface-2: #f8fafb; --ink: #15212c; --ink-2: #33424f; --muted: #607080;
+  --line: #e2e7ec; --accent: #0d6e69; --accent-ink: #ffffff; --accent-soft: #e3f3f1; --accent-dark: #0a524e;
+  --amber: #a15c00; --amber-soft: #fff4e0; --red: #b3261e; --red-soft: #fdecea; --green: #1b7a45; --green-soft: #e6f5ec;
+  --shadow: 0 1px 2px rgba(16, 32, 48, .06), 0 8px 24px rgba(16, 32, 48, .06);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151b; --surface: #171f27; --surface-2: #1c2630; --ink: #e8eef3; --ink-2: #c5d0da; --muted: #8b9aa8;
+    --line: #283440; --accent: #3fb8ae; --accent-ink: #06201e; --accent-soft: #143532; --accent-dark: #7ad6ce;
+    --amber: #f0b45a; --amber-soft: #3a2c12; --red: #ff8a80; --red-soft: #3d1c1a; --green: #6fd09a; --green-soft: #143024;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--font); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
+.hidden { display: none !important; }
+
+/* top bar */
+.bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px; height: 58px; padding: 0 24px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.logo { width: 30px; height: 30px; border-radius: 9px; background: var(--accent); display: grid; place-items: center; flex: none; }
+.logo svg { width: 17px; height: 17px; stroke: var(--accent-ink); }
+.brand { font-weight: 700; font-size: 16px; }
+.powered { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+.bar .grow { flex: 1; }
+.btn { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--surface); font-weight: 600; font-size: 13.5px; transition: background .15s, border-color .15s, transform .05s; }
+.btn:hover { background: var(--surface-2); border-color: color-mix(in srgb, var(--line) 60%, var(--muted)); }
+.btn:active { transform: translateY(1px); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.primary:disabled { opacity: .5; cursor: default; filter: none; }
+.btn svg { width: 15px; height: 15px; }
+.link { background: none; border: none; padding: 0; color: var(--accent); font-weight: 600; }
+.link:hover { text-decoration: underline; }
+
+main { max-width: 1240px; margin: 0 auto; padding: 28px 24px 80px; }
+
+/* start */
+.start { max-width: 720px; margin: 6vh auto 0; text-align: center; }
+.start h1 { font-size: 34px; line-height: 1.15; }
+.start p.lead { color: var(--muted); font-size: 16.5px; margin: 12px auto 26px; max-width: 560px; }
+.drop { background: var(--surface); border: 2px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 18px; padding: 38px 28px;
+  box-shadow: var(--shadow); transition: border-color .15s, background .15s, transform .15s; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); transform: scale(1.01); }
+.drop .ico { width: 54px; height: 54px; border-radius: 16px; background: var(--accent-soft); display: grid; place-items: center; margin: 0 auto 14px; }
+.drop .ico svg { width: 26px; height: 26px; stroke: var(--accent); }
+.drop h2 { font-size: 18px; }
+.drop p { color: var(--muted); margin: 6px 0 18px; }
+.picked { display: flex; align-items: center; gap: 12px; text-align: left; background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px 14px; margin: 0 auto 16px; max-width: 460px; }
+.picked .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picked .size { color: var(--muted); font-size: 13px; }
+.picked .x { margin-left: auto; border: none; background: none; color: var(--muted); font-size: 20px; line-height: 1; }
+.start .fine { color: var(--muted); font-size: 13px; margin-top: 18px; }
+.how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 34px; text-align: left; }
+.how div { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.how b { display: block; margin-bottom: 4px; }
+.how span { color: var(--muted); font-size: 13.5px; }
+.err { background: var(--red-soft); color: var(--red); border-radius: 12px; padding: 12px 14px; margin: 16px auto 0; max-width: 560px; text-align: left; font-weight: 500; }
+
+/* working */
+.work { max-width: 620px; margin: 9vh auto 0; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 34px;
+  box-shadow: var(--shadow); text-align: center; }
+.ring { width: 150px; height: 150px; margin: 0 auto 18px; position: relative; }
+.ring svg { width: 150px; height: 150px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 10; }
+.ring .track { stroke: var(--line); }
+.ring .fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .6s ease; }
+.ring .pct { position: absolute; inset: 0; display: grid; place-items: center; font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.work h2 { font-size: 20px; }
+.work .sub { color: var(--muted); margin: 6px 0 18px; }
+.stats { display: flex; justify-content: center; gap: 26px; margin: 4px 0 20px; }
+.stats div { font-size: 13px; color: var(--muted); }
+.stats b { display: block; font-size: 19px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.stages { display: flex; gap: 8px; justify-content: center; margin-bottom: 22px; flex-wrap: wrap; }
+.stage { font-size: 12.5px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; transition: all .3s; }
+.stage.on { color: var(--accent-dark); background: var(--accent-soft); border-color: transparent; }
+.stage.done { color: var(--green); background: var(--green-soft); border-color: transparent; }
+.pulse { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 7px; animation: pulse 1.2s infinite; }
+@keyframes pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+/* result */
+.result { animation: rise .45s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.head { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 22px 24px; box-shadow: var(--shadow); }
+.head-top { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.head .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.head h1 { font-size: 28px; margin-top: 2px; }
+.head .tools { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.chip { font-size: 13px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; color: var(--ink-2); }
+.chip b { color: var(--muted); font-weight: 600; margin-right: 5px; }
+.badge { font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 5px 12px; display: inline-flex; align-items: center; gap: 6px; }
+.badge.ok { background: var(--green-soft); color: var(--green); }
+.badge.warn { background: var(--amber-soft); color: var(--amber); }
+.badge.bad { background: var(--red-soft); color: var(--red); }
+.badge.info { background: var(--accent-soft); color: var(--accent-dark); }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
+.fact { background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; min-width: 0; }
+.fact .k { font-size: 11.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.fact .v { font-weight: 600; overflow-wrap: anywhere; }
+.fact .v small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.alert { margin-top: 16px; border-radius: 14px; padding: 14px 16px; border: 1px solid transparent; }
+.alert.bad { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 25%, transparent); }
+.alert.warn { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 25%, transparent); }
+.alert h3 { font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.alert.bad h3 { color: var(--red); } .alert.warn h3 { color: var(--amber); }
+.alert ul { margin: 8px 0 0; padding-left: 20px; } .alert li { margin-bottom: 3px; }
+.runline { color: var(--muted); font-size: 13px; margin-top: 14px; }
+
+.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 22px; margin-top: 22px; align-items: start; }
+.nav { position: sticky; top: 80px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 10px; }
+.nav .cap { font-size: 11.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding: 6px 10px; }
+.nav a { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 9px; color: var(--ink-2); text-decoration: none; font-weight: 500; font-size: 14px; }
+.nav a:hover { background: var(--surface-2); }
+.nav a.on { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.nav a .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); margin-left: auto; }
+
+.sec { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 24px 26px; margin-bottom: 18px; scroll-margin-top: 80px; }
+.sec > h2 { font-size: 20px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+.sec.flags { border-left: 4px solid var(--amber); }
+.doc h3 { font-size: 15.5px; margin: 20px 0 8px; }
+.doc h3:first-child { margin-top: 0; }
+.doc p { margin: 0 0 9px; }
+.doc p.kv { margin: 0 0 6px; display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px; }
+.doc p.kv > b { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
+.doc ul, .doc ol { margin: 0 0 10px; padding-left: 22px; } .doc li { margin-bottom: 4px; }
+.doc hr { border: none; border-top: 1px solid var(--line); margin: 16px 0; }
+.doc code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); border-radius: 4px; padding: 1px 5px; }
+.tw { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 9px 12px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.45; }
+tr:last-child td { border-bottom: none; }
+tbody tr:hover td { background: color-mix(in srgb, var(--accent-soft) 35%, transparent); }
+.cite { display: inline-flex; align-items: center; font: 600 11.5px var(--font); color: var(--accent-dark); background: var(--accent-soft); border: none;
+  border-radius: 6px; padding: 1px 7px; margin: 0 2px; vertical-align: 1px; white-space: nowrap; transition: background .12s, color .12s; }
+.cite:hover, .cite.on { background: var(--accent); color: var(--accent-ink); }
+mark.flagword { background: none; color: var(--amber); font-weight: 700; }
+.data summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.data .meta { color: var(--muted); font-weight: 400; margin-left: 8px; font-size: 13px; }
+
+/* source page */
+.viewer { position: fixed; top: 58px; right: 0; bottom: 0; width: min(560px, 46vw); background: var(--surface); border-left: 1px solid var(--line);
+  box-shadow: -12px 0 30px rgba(16, 32, 48, .12); transform: translateX(102%); transition: transform .25s ease; z-index: 15; display: flex; flex-direction: column; }
+.viewer.open { transform: none; }
+.viewer header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.viewer header b { font-size: 15px; } .viewer header span { color: var(--muted); font-size: 13px; }
+.viewer header .grow { flex: 1; }
+.viewer .ib { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; }
+.viewer .ib:disabled { opacity: .35; cursor: default; }
+.viewer .ib svg { width: 15px; height: 15px; }
+.viewer .pane { flex: 1; background: var(--surface-2); overflow: auto; }
+.viewer iframe { width: 100%; height: 100%; border: none; background: #fff; }
+.viewer img { max-width: 100%; display: block; margin: 0 auto; }
+body.viewing main { margin-right: min(560px, 46vw); max-width: none; }
+
+@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } .nav { position: static; display: flex; flex-wrap: wrap; } .nav .cap { width: 100%; }
+  .facts { grid-template-columns: 1fr; } .how { grid-template-columns: 1fr; } .doc p.kv { grid-template-columns: 1fr; gap: 0; } body.viewing main { margin-right: 0; } .viewer { width: 100vw; } }
+@media print { .bar, .nav, .viewer, .tools, .data { display: none !important; } body { background: #fff; } main { padding: 0; max-width: none; }
+  .layout { display: block; } .sec, .head { border: none; box-shadow: none; padding: 0 0 12px; break-inside: avoid-page; } .cite { background: none; color: #444; padding: 0; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l4 4v14H5V3h4z"/><path d="M9 13h6M9 17h4M12 7v3"/></svg></div>
+  <span class="brand">Record Review</span>
+  <span class="powered">Powered by Document Engine</span>
+  <span class="grow"></span>
+  <button class="btn hidden" id="newBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New record</button>
+</div>
+
+<main>
+  <!-- start -->
+  <section id="start" class="start">
+    <h1>Summarise a medical record</h1>
+    <p class="lead">Upload the record that came with a prior authorization request. You get a cited summary a reviewer can check against the source pages.</p>
+    <div class="drop" id="drop">
+      <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></div>
+      <div id="pickEmpty">
+        <h2>Drop a PDF here</h2>
+        <p>or choose one from this computer</p>
+        <button class="btn" id="chooseBtn">Choose a file</button>
+      </div>
+      <div id="pickFull" class="hidden">
+        <div class="picked"><div style="min-width:0"><div class="name" id="pickName"></div><div class="size" id="pickSize"></div></div><button class="x" id="pickClear" title="Remove this file" aria-label="Remove this file">&times;</button></div>
+        <button class="btn primary" id="goBtn">Summarise this record</button>
+      </div>
+      <input type="file" id="file" accept="application/pdf,.pdf,image/*,.txt" class="hidden">
+    </div>
+    <p class="fine hidden" id="sampleLine">No record to hand? <button class="link" id="sampleBtn">Use the fictional sample record</button></p>
+    <div class="err hidden" id="startErr" role="alert"></div>
+    <div class="how">
+      <div><b>1. Every page is read</b><span>Several focused readers go through the record a few pages at a time.</span></div>
+      <div><b>2. Facts are checked</b><span>Names, dates of birth and dates are compared across the whole file.</span></div>
+      <div><b>3. Every line is cited</b><span>Select a page reference to see the source page beside the summary.</span></div>
+    </div>
+  </section>
+
+  <!-- working -->
+  <section id="work" class="work hidden" aria-live="polite">
+    <div class="ring"><svg viewBox="0 0 150 150"><circle class="track" cx="75" cy="75" r="64"/><circle class="fill" id="ringFill" cx="75" cy="75" r="64" stroke-dasharray="402.1" stroke-dashoffset="402.1"/></svg><div class="pct" id="pct">0%</div></div>
+    <h2 id="workTitle">Sending the record</h2>
+    <div class="sub" id="workSub"></div>
+    <div class="stages"><span class="stage" id="st1">Queued</span><span class="stage" id="st2">Reading pages</span><span class="stage" id="st3">Writing the summary</span></div>
+    <div class="stats"><div><b id="sCalls">0</b>steps done</div><div><b id="sPlanned">0</b>steps planned</div><div><b id="sTime">0:00</b>elapsed</div></div>
+    <button class="btn" id="cancelBtn">Cancel</button>
+  </section>
+
+  <!-- result -->
+  <section id="result" class="result hidden">
+    <div class="head">
+      <div class="head-top">
+        <div style="min-width:0">
+          <div class="eyebrow" id="hEyebrow">Medical record summary</div>
+          <h1 id="hName"></h1>
+        </div>
+        <div class="tools">
+          <button class="btn" id="dlBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>Download</button>
+          <button class="btn" id="printBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V4h10v5M7 17H5v-6h14v6h-2M8 14h8v6H8z"/></svg>Print</button>
+        </div>
+      </div>
+      <div class="chips" id="hChips"></div>
+      <div class="facts" id="hFacts"></div>
+      <div id="hAlerts"></div>
+      <div class="runline" id="hRun"></div>
+    </div>
+    <div class="layout">
+      <nav class="nav" id="nav"></nav>
+      <div id="sections"></div>
+    </div>
+  </section>
+</main>
+
+<aside class="viewer" id="viewer" aria-label="Source page">
+  <header>
+    <div><b id="vTitle">Page</b> <span id="vOf"></span></div><span class="grow"></span>
+    <button class="ib" id="vPrev" title="Previous page" aria-label="Previous page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="ib" id="vNext" title="Next page" aria-label="Next page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button class="ib" id="vClose" title="Close" aria-label="Close the source page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </header>
+  <div class="pane" id="vPane"></div>
+</aside>
+
+<script>
+"use strict";
+// Record Review talks to the Document Engine's public endpoint only (/api/v1), through its own small server.
+const API = "/api/v1";
+const PREFERRED_FLOW = "flow_sample_pa_summary";       // the medical record summary flow
+const SAMPLE_FILE = "doc_sample_pa_record";            // the fictional record that ships with the engine
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const show = (id, on) => $(id).classList.toggle("hidden", !on);
+
+let flow = null, picked = null, jobId = null, timer = null, started = 0, status = null, viewPage = 0;
+
+async function call(path, opts) {
+  const r = await fetch(API + path, opts);
+  const type = r.headers.get("content-type") || "";
+  const body = type.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((body && body.error) || `The request failed (${r.status}).`);
+  return body;
+}
+
+// ---------------------------------------------------------------- start
+async function loadFlow() {
+  try {
+    const d = await call("/flows");
+    const flows = (d.flows || d).filter((f) => (f.files || []).length === 1);
+    flow = flows.find((f) => f.flow_id === PREFERRED_FLOW) || flows.find((f) => /medical|record/i.test(f.name)) || flows[0];
+    if (!flow) throw new Error("No published flow takes a single file. Publish one in the Document Engine first.");
+    show("sampleLine", flow.flow_id === PREFERRED_FLOW);
+  } catch (e) { fail(e.message); }
+}
+function fail(msg) { $("startErr").textContent = msg; show("startErr", true); }
+function pick(f) {
+  picked = f || null;
+  show("pickEmpty", !picked); show("pickFull", !!picked); show("startErr", false);
+  if (picked) { $("pickName").textContent = picked.name; $("pickSize").textContent = (picked.size / 1048576).toFixed(picked.size > 1048576 ? 1 : 2) + " MB"; }
+}
+$("chooseBtn").onclick = () => $("file").click();
+$("file").onchange = (e) => pick(e.target.files[0]);
+$("pickClear").onclick = () => { $("file").value = ""; pick(null); };
+const drop = $("drop");
+["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => { if (e.dataTransfer.files[0]) pick(e.dataTransfer.files[0]); });
+
+async function submit(useSample) {
+  if (!flow) return;
+  const input = flow.files[0].name;
+  const path = `/flows/${encodeURIComponent(flow.flow_id)}/jobs`;
+  go("work"); setProgress({ status: "sending" });
+  try {
+    let job;
+    if (useSample) {
+      job = await call(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                               body: JSON.stringify({ files: { [input]: SAMPLE_FILE }, label: "Record Review" }) });
+    } else {
+      const form = new FormData();
+      form.append(input, picked, picked.name);
+      form.append("label", "Record Review");
+      job = await call(path, { method: "POST", body: form });
+    }
+    watch(job.job_id);
+  } catch (e) { go("start"); fail(e.message); }
+}
+$("goBtn").onclick = () => submit(false);
+$("sampleBtn").onclick = () => submit(true);
+
+// ---------------------------------------------------------------- working
+function go(view) {
+  ["start", "work", "result"].forEach((v) => show(v, v === view));
+  show("newBtn", view === "result");
+  if (view !== "result") closeViewer();
+  window.scrollTo(0, 0);
+}
+function clock(s) { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+function setProgress(st) {
+  const p = st.progress || { calls_done: 0, calls_planned: 0 };
+  // Steps are planned as earlier ones finish, so the total grows during a run. The ring never goes backwards.
+  const frac = st.status === "done" ? 1 : p.calls_planned ? Math.min(0.97, p.calls_done / Math.max(p.calls_planned, 12)) : 0;
+  setProgress.best = st.status === "sending" ? 0 : Math.max(setProgress.best || 0, frac);
+  $("ringFill").style.strokeDashoffset = String(402.1 * (1 - setProgress.best));
+  $("pct").textContent = Math.round(setProgress.best * 100) + "%";
+  $("sCalls").textContent = p.calls_done; $("sPlanned").textContent = p.calls_planned;
+  const stage = st.status === "sending" || st.status === "queued" ? 1 : setProgress.best < 0.72 ? 2 : 3;
+  [1, 2, 3].forEach((n) => { $("st" + n).className = "stage" + (n < stage ? " done" : n === stage ? " on" : ""); });
+  $("workTitle").textContent = { 1: st.status === "sending" ? "Sending the record" : "Waiting for a free slot", 2: "Reading the record", 3: "Writing the summary" }[stage];
+  $("workSub").textContent = (st.files && st.files[0]) ? `${st.files[0].name} · ${st.files[0].pages} pages` : (picked ? picked.name : "");
+}
+function watch(id) {
+  jobId = id; started = Date.now(); location.hash = "job=" + id; setProgress.best = 0;
+  clearInterval(timer);
+  const tick = async () => {
+    $("sTime").textContent = clock((Date.now() - started) / 1000);
+    try {
+      status = await call(`/jobs/${id}`);
+      if (status.submitted_at) started = Math.min(started, Date.parse(status.submitted_at));
+      setProgress(status);
+      if (status.status === "done") { clearInterval(timer); render(await call(`/jobs/${id}/results`)); }
+      else if (status.status === "failed" || status.status === "cancelled") {
+        clearInterval(timer); location.hash = ""; go("start");
+        fail(status.status === "cancelled" ? "The summary was cancelled." : `The record could not be summarised. ${status.error || ""}`);
+      }
+    } catch (e) { /* a missed poll is tried again */ }
+  };
+  tick(); timer = setInterval(tick, 1200);
+}
+$("cancelBtn").onclick = async () => { if (jobId) { try { await call(`/jobs/${jobId}/cancel`, { method: "POST" }); } catch (e) { /* shown by the next poll */ } } };
+$("newBtn").onclick = () => { clearInterval(timer); jobId = null; status = null; location.hash = ""; $("file").value = ""; pick(null); go("start"); };
+
+// ---------------------------------------------------------------- text with page references
+const PAGES = /\[\s*(?:[^\[\]]{0,60}?\s)?pp?\.\s*([\d,\s\-–.pand]+?)\s*\]|\(\s*pp?\.\s*([\d,\s\-–]+?)\s*\)/gi;
+const firstPage = (s) => { const m = String(s).match(/\d+/); return m ? Number(m[0]) : null; };
+function cite(label) {
+  const clean = label.replace(/pp?\./gi, "").replace(/\s*-\s*/g, "–").replace(/\s+/g, " ").trim();
+  const b = el("button", "cite", "p. " + clean);
+  b.dataset.page = firstPage(clean);
+  b.title = "Show page " + clean + " of the record";
+  b.onclick = () => openViewer(Number(b.dataset.page));
+  return b;
+}
+function styled(text, parent) {
+  // **bold**, *italic*, `code`
+  text.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`)/g).forEach((part) => {
+    if (!part) return;
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) parent.append(el("strong", null, part.slice(2, -2)));
+    else if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) parent.append(el("em", null, part.slice(1, -1)));
+    else if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) parent.append(el("code", null, part.slice(1, -1)));
+    else parent.append(document.createTextNode(part));
+  });
+}
+function inline(text, parent) {
+  let last = 0;
+  for (const m of text.matchAll(PAGES)) {
+    if (m.index > last) styled(text.slice(last, m.index), parent);
+    parent.append(cite(m[1] || m[2]));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) styled(text.slice(last), parent);
+}
+function pagesCell(text, td) {            // a "Pages" column: "pp. 15, 17", "9-10", "p. 6"
+  const t = text.replace(/[\[\]]/g, "").trim();
+  if (/^(pp?\.\s*)?\d[\d,\s\-–]*(\s*\(.*\))?$/i.test(t)) td.append(cite(t.replace(/\(.*\)/, "")));
+  else inline(text, td);
+}
+const row = (line) => { const t = line.trim(); return t.startsWith("|") && t.length > 2 ? t.replace(/^\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim()) : null; };
+const isRule = (cells) => cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+
+/** Renders the Markdown a model writes: headings, lists, tables, labelled lines. Nothing is inserted as HTML. */
+function renderText(text, into) {
+  let list = null, table = [];
+  const endList = () => { list = null; };
+  const endTable = () => {
+    if (!table.length) return;
+    const head = table.length > 1 && isRule(table[1]) ? table[0] : null;
+    const rows = (head ? table.slice(2) : table).filter((r) => !isRule(r));
+    const wrap = el("div", "tw"), t = el("table"), isPages = (head || []).map((h) => /^pages?$/i.test(h));
+    if (head) { const tr = el("tr"); head.forEach((h) => tr.append(el("th", null, h))); const th = el("thead"); th.append(tr); t.append(th); }
+    const tb = el("tbody");
+    rows.forEach((r) => { const tr = el("tr"); r.forEach((c, i) => { const td = el("td"); isPages[i] ? pagesCell(c, td) : inline(c, td); tr.append(td); }); tb.append(tr); });
+    t.append(tb); wrap.append(t); into.append(wrap); table = [];
+  };
+  text.split("\n").forEach((raw) => {
+    const line = raw.trimEnd(), cells = row(line);
+    if (cells) { endList(); table.push(cells); return; }
+    endTable();
+    if (!line.trim()) { endList(); return; }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { endList(); into.append(el("hr")); return; }
+    const h = line.match(/^#{1,5}\s+(.*)$/);
+    if (h) { endList(); const e = el("h3"); inline(h[1], e); into.append(e); return; }
+    const num = line.match(/^\s*\d+[.)]\s+(.*)$/), bul = line.match(/^\s*[-*•]\s+(.*)$/);
+    if (num || bul) {
+      const want = num ? "OL" : "UL";
+      if (!list || list.tagName !== want) { list = el(num ? "ol" : "ul"); into.append(list); }
+      const li = el("li"); inline((num || bul)[1], li); list.append(li); return;
+    }
+    endList();
+    const t = line.trim();
+    if (/^[A-Z][A-Za-z0-9 ,&/()'.-]{2,70}:?$/.test(t) && (t.split(" ").length <= 6 || t === t.toUpperCase())) { into.append(el("h3", null, t.replace(/:$/, ""))); return; }
+    const lab = line.match(/^\s*(?:\*\*)?([A-Z][A-Z0-9 /&()'-]{1,44}?)(?:\*\*)?:(?:\*\*)?\s+(.+)$/);
+    if (lab) { const p = el("p", "kv"); p.append(el("b", null, lab[1])); const v = el("span"); inline(lab[2], v); p.append(v); into.append(p); return; }
+    const p = el("p"); inline(line, p); into.append(p);
+  });
+  endList(); endTable();
+}
+
+// ---------------------------------------------------------------- result
+const pretty = (name) => name.replace(/^\s*\d+[a-z]?\.\s*/i, "");
+const slug = (name) => "s-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+function render(res) {
+  const outs = res.outputs || [];
+  const facts = outs.find((o) => /case facts/i.test(o.name) && o.table && o.table.rows.length);
+  const f = facts ? facts.table.rows[0] : {};
+  const sections = outs.filter((o) => o.format === "text" && (o.text || "").trim());
+  const tables = outs.filter((o) => o.table && o.table.rows.length && o !== facts);
+  const file = (res.files || [])[0] || {};
+
+  $("hName").textContent = f.patient_name || file.name || "Summary";
+  $("hEyebrow").textContent = res.flow || "Summary";
+  const chips = $("hChips"); chips.replaceChildren();
+  const chip = (k, v) => { if (v == null || v === "") return; const c = el("span", "chip"); c.append(el("b", null, k), document.createTextNode(String(v))); chips.append(c); };
+  const idStatus = String(f.identity_status || "").toLowerCase();
+  if (idStatus) {
+    const kind = idStatus === "single" ? "ok" : idStatus.startsWith("minimal") ? "info" : idStatus.startsWith("multiple") ? "bad" : "warn";
+    const words = { ok: "Identity consistent", info: "Identity: minor differences", warn: "Identity: differences found", bad: "More than one patient in the file" }[kind];
+    chips.append(el("span", "badge " + kind, words));
+  }
+  chip("Born", f.date_of_birth); chip("Age", String(f.age || "").split(/[.(;]/)[0].trim()); chip("Member ID", f.member_id);
+  chip("As of", f.as_of_date); chip("File", file.name ? `${file.name} · ${file.pages} pages` : "");
+
+  const fx = $("hFacts"); fx.replaceChildren();
+  const fact = (k, v) => { if (!v) return; const d = el("div", "fact"); d.append(el("div", "k", k)); const val = el("div", "v"); inline(String(v), val); d.append(val); fx.append(d); };
+  fact("Requested medication", f.requested_medication);
+  fact("Prescriber", f.prescriber);
+  fact("Primary diagnosis", f.primary_diagnosis);
+  fx.classList.toggle("hidden", !fx.children.length);
+
+  // identity findings and pages that belong to someone else, straight from the structured case facts
+  const alerts = $("hAlerts"); alerts.replaceChildren();
+  const others = String(f.pages_of_another_patient || "").trim();
+  const findings = facts ? facts.table.rows.filter((r) => r.what_differs && !/^minimal/i.test(String(r.minimal_or_substantive || ""))) : [];
+  if (others || findings.length) {
+    const a = el("div", "alert " + (others ? "bad" : "warn"));
+    a.append(el("h3", null, others ? "Check who this record belongs to" : "Identity details differ within the record"));
+    const ul = el("ul");
+    if (others) { const li = el("li"); li.append(document.createTextNode("Belongs to another patient and was left out: ")); others.split(/[,\s]+/).filter(Boolean).forEach((p) => li.append(cite(p))); ul.append(li); }
+    findings.forEach((r) => { const li = el("li"); li.append(document.createTextNode(String(r.what_differs) + " ")); String(r.pages || "").split(/,\s*/).filter((x) => /\d/.test(x)).slice(0, 6).forEach((p) => li.append(cite(p))); ul.append(li); });
+    a.append(ul); alerts.append(a);
+  }
+  const took = status && status.finished_at ? (Date.parse(status.finished_at) - Date.parse(status.submitted_at)) / 1000 : (Date.now() - started) / 1000;
+  const steps = status ? status.progress.calls_done : 0;
+  $("hRun").textContent = `Prepared in ${clock(took)}${steps ? ` from ${steps} model steps` : ""}. This summary presents what the record states and makes no recommendation. Verify against the source pages.`;
+
+  const nav = $("nav"), main = $("sections"); nav.replaceChildren(el("div", "cap", "Sections")); main.replaceChildren();
+  sections.forEach((o) => {
+    const isFlags = /flag|gap|alert/i.test(o.name);
+    const sec = el("section", "sec" + (isFlags ? " flags" : "")); sec.id = slug(o.name);
+    sec.append(el("h2", null, pretty(o.name)));
+    const doc = el("div", "doc"); renderText(o.text.replace(/^\s*#{0,4}\s*SECTION\s+\d+[.:].*\n/i, ""), doc); sec.append(doc); main.append(sec);
+    const a = el("a", null, pretty(o.name)); a.href = "#" + sec.id; a.onclick = jump; if (isFlags) a.append(el("span", "dot")); nav.append(a);
+  });
+  if (tables.length) {
+    const sec = el("section", "sec data"); sec.id = "s-data"; sec.append(el("h2", null, "Structured data"));
+    const note = el("p", null, "The same run also returns its findings as data, ready for another system to load."); note.style.color = "var(--muted)"; sec.append(note);
+    tables.forEach((o) => {
+      const d = el("details"), s = el("summary", null, pretty(o.name)); s.append(el("span", "meta", `${o.table.rows.length} rows`)); d.append(s);
+      const wrap = el("div", "tw"), t = el("table"), cols = o.table.columns, hr = el("tr");
+      cols.forEach((c) => hr.append(el("th", null, c.replace(/_/g, " ")))); const th = el("thead"); th.append(hr); t.append(th);
+      const tb = el("tbody");
+      o.table.rows.slice(0, 200).forEach((r) => { const tr = el("tr"); cols.forEach((c) => { const td = el("td"); c === "page" ? pagesCell(String(r[c] ?? ""), td) : td.append(document.createTextNode(String(r[c] ?? ""))); tr.append(td); }); tb.append(tr); });
+      t.append(tb); wrap.append(t); d.append(wrap);
+      const dl = el("button", "btn", "Download as CSV"); dl.onclick = () => save(pretty(o.name) + ".csv", csv(o.table), "text/csv"); d.append(dl);
+      sec.append(d);
+    });
+    main.append(sec);
+    const a = el("a", null, "Structured data"); a.href = "#s-data"; a.onclick = jump; nav.append(a);
+  }
+  render.last = { res, sections, file };
+  go("result"); spy();
+}
+// The address keeps the job (#job=...), so a reload returns to this summary: section links scroll without changing it.
+function jump(e) { e.preventDefault(); const t = document.querySelector(e.currentTarget.getAttribute("href")); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); }
+function csv(t) { const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`; return [t.columns.map(q).join(","), ...t.rows.map((r) => t.columns.map((c) => q(r[c])).join(","))].join("\n"); }
+function save(name, body, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([body], { type })); a.download = name; a.click(); URL.revokeObjectURL(a.href); }
+$("dlBtn").onclick = () => { const r = render.last; if (r) save(`${($("hName").textContent || "summary").replace(/[^\w .-]+/g, "_")} - summary.md`, r.sections.map((o) => `# ${pretty(o.name)}\n\n${o.text.trim()}`).join("\n\n") + "\n", "text/markdown"); };
+$("printBtn").onclick = () => window.print();
+function spy() {
+  const links = [...$("nav").querySelectorAll("a")];
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.getAttribute("href") === "#" + e.target.id)); }), { rootMargin: "-90px 0px -65% 0px" });
+  document.querySelectorAll(".sec").forEach((s) => io.observe(s));
+}
+
+// ---------------------------------------------------------------- source page
+function openViewer(page) {
+  const file = render.last && render.last.file;
+  if (!file || !file.file_id || !page) return;
+  viewPage = Math.max(1, Math.min(page, file.pages || page));
+  $("vTitle").textContent = "Page " + viewPage; $("vOf").textContent = file.pages ? `of ${file.pages}` : "";
+  $("vPrev").disabled = viewPage <= 1; $("vNext").disabled = !!file.pages && viewPage >= file.pages;
+  const url = `${API}/files/${encodeURIComponent(file.file_id)}/pages/${viewPage}`;
+  const pane = $("vPane"); pane.replaceChildren();
+  if (file.kind === "image") { const i = el("img"); i.src = url; i.alt = "Page " + viewPage; pane.append(i); }
+  else { const f = el("iframe"); f.title = "Page " + viewPage; f.src = url + "#toolbar=0&view=FitH"; pane.append(f); }
+  $("viewer").classList.add("open"); document.body.classList.add("viewing");
+  document.querySelectorAll(".cite").forEach((c) => c.classList.toggle("on", Number(c.dataset.page) === viewPage));
+}
+function closeViewer() { $("viewer").classList.remove("open"); document.body.classList.remove("viewing"); document.querySelectorAll(".cite.on").forEach((c) => c.classList.remove("on")); }
+$("vClose").onclick = closeViewer; $("vPrev").onclick = () => openViewer(viewPage - 1); $("vNext").onclick = () => openViewer(viewPage + 1);
+document.addEventListener("keydown", (e) => { if (!$("viewer").classList.contains("open")) return; if (e.key === "Escape") closeViewer(); if (e.key === "ArrowLeft") openViewer(viewPage - 1); if (e.key === "ArrowRight") openViewer(viewPage + 1); });
+
+// ---------------------------------------------------------------- begin
+loadFlow().then(() => { const m = location.hash.match(/job=([\w-]+)/); if (m) { go("work"); setProgress({ status: "queued" }); watch(m[1]); } });
+</script>
+</body>
+</html>

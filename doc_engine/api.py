@@ -823,7 +823,7 @@ def create_app(cfg: Section) -> FastAPI:
 
     # ------------------------------------------------------------ public endpoint
 
-    public_api.register(app, db, cfg, nudge, job_outputs)
+    public_api.register(app, db, cfg, nudge, job_outputs, docs.page_view)
 
     # ------------------------------------------------------------ frontend
 

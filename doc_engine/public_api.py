@@ -64,7 +64,8 @@ def contract(flow: dict, graph: dict, base: str = "") -> dict:
 
 
 def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
-             job_outputs: Callable[[str], Awaitable[dict | None]]) -> None:
+             job_outputs: Callable[[str], Awaitable[dict | None]],
+             page_view: Callable[[str, int], Awaitable[tuple[bytes, str]]] | None = None) -> None:
     def J(data: Any, status: int = 200) -> Response:
         from .api import J as _J
         return _J(data, status)
@@ -137,6 +138,19 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         if not name:
             raise ApiError(400, "invalid_request", "Give the file a name: add ?name=report.pdf to the address.")
         return J(_file(await _store(name, data)), 201)
+
+    @app.get("/api/v1/files/{file_id}/pages/{page}")
+    async def v1_file_page(file_id: str, page: int) -> Response:
+        """One page of a stored file, as a person sees it: a one-page PDF, the image, or that page of a text
+        file. It lets a caller show the page behind a page reference in a result."""
+        if page_view is None or page < 1:
+            raise ApiError(404, "page_not_found", f'File "{file_id}" has no page {page}.')
+        try:
+            data, media_type = await page_view(file_id, page)
+        except (KeyError, IndexError):
+            raise ApiError(404, "page_not_found", f'File "{file_id}" has no page {page}.') from None
+        return Response(data, media_type=media_type, headers={"Cache-Control": "private, max-age=3600",
+                                                              "X-Content-Type-Options": "nosniff"})
 
     def _form_size(request: Request, files: int) -> None:
         """Refuses a form upload by its declared length, before any of it is read or written to disk."""

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Record Review: a small web application that uses the Document Engine, and nothing else.
+
+It serves one page (index.html, next to this file) and passes that page's requests on to the engine's public
+endpoint (/api/v1). The engine never sees the browser and the browser never sees the engine's address or the
+token: this program stands between them, as the back end of any real application would.
+
+    python server.py                     http://localhost:8200, engine at http://localhost:8000
+    python server.py --port 8300 --engine https://engine.example
+
+Settings may also come from the environment: DOC_ENGINE_URL (the engine's address) and DOC_ENGINE_TOKEN (a
+bearer token, if a sign-in stands in front of the engine; it is added here and never sent to the browser).
+Only Python's standard library is used.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MAX_BODY = 210 * 1024 * 1024            # the engine accepts files up to 200 MB
+PASS_BACK = ("content-type", "cache-control", "content-disposition")
+
+
+class Handler(BaseHTTPRequestHandler):
+    engine = "http://localhost:8000"
+    token: str | None = None
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        if os.environ.get("RECORD_REVIEW_QUIET"):
+            return
+        sys.stderr.write("%s  %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def _reply(self, status: int, body: bytes, headers: dict[str, str]) -> None:
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _page(self) -> None:
+        body = (HERE / "index.html").read_bytes()
+        self._reply(200, body, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"})
+
+    def _forward(self, method: str) -> None:
+        """Passes a request under /api/v1/ to the engine and the engine's answer back."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            self._reply(413, b'{"error": "The file is larger than 200 MB.", "code": "file_too_large"}',
+                        {"Content-Type": "application/json"})
+            return
+        body = self.rfile.read(length) if length else None
+        req = urllib.request.Request(self.engine + self.path, data=body, method=method)
+        for name in ("Content-Type", "Accept"):
+            if self.headers.get(name):
+                req.add_header(name, self.headers[name])
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                status, data, got = r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            status, data, got = e.code, e.read(), e.headers
+        except (urllib.error.URLError, OSError) as e:
+            reason = getattr(e, "reason", e)
+            msg = f'{{"error": "The Document Engine could not be reached: {str(reason)[:120]}", "code": "engine_unreachable"}}'
+            self._reply(502, msg.encode(), {"Content-Type": "application/json"})
+            return
+        self._reply(status, data, {k: got[k] for k in got.keys() if k.lower() in PASS_BACK})
+
+    def do_GET(self) -> None:
+        path = self.path.split("?")[0]
+        if path.startswith("/api/v1/"):
+            self._forward("GET")
+        elif path in ("/", "/index.html"):
+            self._page()
+        else:
+            self._reply(404, b"not found", {"Content-Type": "text/plain"})
+
+    def do_POST(self) -> None:
+        if self.path.split("?")[0].startswith("/api/v1/"):
+            self._forward("POST")
+        else:
+            self._reply(404, b"not found", {"Content-Type": "text/plain"})
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Record Review: a small application built on the Document Engine.")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8200")))
+    ap.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this machine only)")
+    ap.add_argument("--engine", default=os.environ.get("DOC_ENGINE_URL", "http://localhost:8000"),
+                    help="address of the Document Engine (or DOC_ENGINE_URL)")
+    args = ap.parse_args()
+    Handler.engine = args.engine.rstrip("/")
+    Handler.token = os.environ.get("DOC_ENGINE_TOKEN") or None
+    print(f"Record Review on http://localhost:{args.port}   (Document Engine at {Handler.engine})")
+    try:
+        ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
+    except KeyboardInterrupt:
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
