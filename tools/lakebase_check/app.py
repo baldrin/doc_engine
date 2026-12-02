@@ -11,6 +11,7 @@ import importlib.metadata as md
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -258,6 +259,10 @@ async function up(mb){const o=document.getElementById('upload');o.textContent='s
 </script>"""
 
 
+RUN = threading.Lock()                                   # one run of the checks at a time
+LAST: dict = {"at": 0.0, "text": ""}                     # the last finished run: when it ended, and its report
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -275,11 +280,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?")[0].rstrip("/")
         if path.endswith("/report"):
-            try:
-                text = report()
-            except Exception:
-                text = "the check itself failed:\n" + traceback.format_exc()
-            print(text, flush=True)                      # also in the app's log
+            # The checks create and drop objects with fixed names, so only one run may be under way. A request
+            # that arrives during a run (a reload, a second viewer) waits for that run and gets its report.
+            arrived = time.monotonic()
+            with RUN:
+                if LAST["at"] >= arrived:
+                    text = LAST["text"]
+                else:
+                    try:
+                        text = report()
+                    except Exception:
+                        text = "the check itself failed:\n" + traceback.format_exc()
+                    print(text, flush=True)              # also in the app's log
+                    LAST.update(at=time.monotonic(), text=text)
             self._send(200, text.encode(), "text/plain; charset=utf-8")
         elif path.endswith("/stream"):
             self.send_response(200)

@@ -354,8 +354,9 @@ export function fmtWhen(iso: string | null | undefined): string {
 }
 export function fmtSecs(sec: number | null | undefined): string {
   if (sec == null) return "-";
-  if (sec < 60) return `${sec.toFixed(sec < 10 ? 1 : 0)} s`;
-  return `${Math.floor(sec / 60)} min ${Math.round(sec % 60)} s`;
+  if (sec < 10) return `${sec.toFixed(1)} s`;
+  const s = Math.round(sec);                        // rounded once, then split, so the seconds part never reads 60
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 export function fmtAgo(iso: string | null | undefined): string {
   if (!iso) return "never";
@@ -444,6 +445,7 @@ export function inputsFor(graph: Graph, keep?: Set<string> | null): ValueInput[]
   }
   for (const e of graph.edges) {
     if (!keep.has(e.target) || !keep.has(e.source)) continue;
+    if (e.data?.instruction !== "filter") continue;  // a rule left on a connection that is no longer a filter is not read
     const v = e.data?.rule?.value;
     (Array.isArray(v) ? v : [v]).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k)));
   }

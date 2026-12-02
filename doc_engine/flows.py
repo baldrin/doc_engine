@@ -230,7 +230,9 @@ def json_schema(fields: list[dict]) -> dict:
         elif t == "list":
             s = {"type": "array", "items": {"type": "string"}}
         elif t == "table":
-            cols = [c for c in (f.get("columns") or []) if str(c).strip()]
+            # Each column once: a name listed twice would be twice in "required", which is not a valid schema,
+            # and every reply would then be refused. validate() reports it; this covers flows already published.
+            cols = list(dict.fromkeys(str(c) for c in (f.get("columns") or []) if str(c).strip()))
             s = {"type": "array", "items": {"type": "object",
                                             "properties": {str(c): {"type": ["string", "number", "null"]} for c in cols},
                                             "required": [str(c) for c in cols]}}
@@ -402,6 +404,8 @@ def coerce_value(inp: dict, raw: Any, max_chars: int = 20000) -> Any:
                 v = json.loads(raw)
             except json.JSONDecodeError:
                 raise ValueError(f'Input "{name}" is not valid JSON.') from None
+            except RecursionError:      # not a ValueError, so it would otherwise surface as a server fault
+                raise ValueError(f'Input "{name}" is nested too deeply.') from None
         if len(json.dumps(v, ensure_ascii=False)) > max_chars:
             raise ValueError(f'Input "{name}" is longer than {max_chars:,} characters. Send long content as a file.')
         return v
@@ -517,6 +521,9 @@ def _validate_values(graph: dict, nodes: dict[str, dict]) -> list[dict]:
 # ---------------------------------------------------------------- validation
 
 MAX_NODES, MAX_EDGES = 500, 2000
+# No model takes more output than this in one call, and the configuration holds no figure per model. Without
+# a ceiling a mistyped value was accepted and failed later, after earlier steps had been paid for.
+MAX_OUTPUT_TOKENS = 128_000
 
 
 def size_problem(graph: Any) -> str | None:
@@ -619,6 +626,9 @@ def validate(graph: dict, models: list[str]) -> list[dict]:
             out.append(problem(f"{title} uses a model that is not configured ({d['model']}).", n["id"]))
         if d["max_tokens"] < 1:
             out.append(problem(f"{title} needs Max output tokens above zero.", n["id"]))
+        elif d["max_tokens"] > MAX_OUTPUT_TOKENS:
+            out.append(problem(f"{title} has Max output tokens above {MAX_OUTPUT_TOKENS:,}, the most a step can ask for.",
+                               n["id"]))
         if d["thinking"] not in THINKING_LEVELS:
             out.append(problem(f"{title} has an unknown thinking setting.", n["id"]))
         if d["output"]["type"] == "schema":
@@ -630,6 +640,12 @@ def validate(graph: dict, models: list[str]) -> list[dict]:
             for f in d["output"]["fields"]:
                 if f.get("type") == "enum" and not f.get("values"):
                     out.append(problem(f"{title}: field {f.get('name')} needs its allowed values.", n["id"]))
+                if f.get("type") == "table":
+                    cols = [str(c).strip() for c in (f.get("columns") or []) if str(c).strip()]
+                    twice = sorted({c for c in cols if cols.count(c) > 1})
+                    if twice:
+                        out.append(problem(f"{title}: table field {f.get('name')} has two columns with the same name "
+                                           f"({', '.join(twice)}).", n["id"]))
         if not outgoing(graph, n["id"]):
             out.append(problem(f"{title} goes nowhere. Connect it to a step or an output.", n["id"], level="warning"))
 

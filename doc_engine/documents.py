@@ -53,7 +53,10 @@ def stamp_page(writer: PdfWriter, page: Any, text: str) -> None:
     if page.get("/Rotate"):
         page.transfer_rotation_to_content()        # so that "top" is the top a reader sees
     box = page.cropbox                              # what a viewer shows; it can be smaller than the media box
-    left, bottom, right, top = (float(v) for v in (box.left, box.bottom, box.right, box.top))
+    # A box may be written with its corners the other way round ([612 792 0 0]), and pypdf hands it over as
+    # written. Sorted, "top" is the top: otherwise the strip lands outside the page and cuts into its foot.
+    left, right = sorted((float(box.left), float(box.right)))
+    bottom, top = sorted((float(box.bottom), float(box.top)))
     height = max(18.0, 0.022 * (top - bottom))      # a quarter of an inch on a letter page; more on a large scan
     size = 0.58 * height
     new_top = top + height
@@ -132,6 +135,16 @@ def prepare_image(name: str, data: bytes, max_px: int = 1568) -> tuple[bytes, st
         flat = Image.new("RGB", rgba.size, (255, 255, 255))
         flat.paste(rgba, mask=rgba.getchannel("A"))
         img = flat
+    elif img.mode == "F" or img.mode.startswith("I"):
+        # 16-bit and wider greyscale (some scanners, exported radiographs). Converting these to 8 bits clips
+        # every value above 255 to white, which gave a blank page. Scale by the brightest value present, so
+        # 12-bit data stored in 16 bits is not left dark; black stays black.
+        lo, hi = img.getextrema()
+        lo = min(float(lo), 0.0)
+        if (img.mode == "F" or hi > 255) and hi > lo:
+            scale = 255.0 / (float(hi) - lo)
+            img = img.convert("F").point(lambda v: v * scale + (0.5 - lo * scale)).convert("L")   # 0.5: round
+        img = img.convert("RGB")
     elif img.mode != "RGB":
         img = img.convert("RGB")
     if max(img.size) > max_px:

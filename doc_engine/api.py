@@ -74,6 +74,46 @@ def checked_graph(graph: Any) -> dict:
     return {**graph, "nodes": nodes, "edges": edges, "inputs": inputs}
 
 
+def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
+    """Rows from schema outputs: table fields are flattened, other fields repeat on each row.
+    Columns follow the order of the step's schema (stored JSON does not keep key order)."""
+    cols: list[str] = ["page"]
+    for f in fields:
+        if f.get("type") == "table":
+            cols.extend(str(c) for c in f.get("columns") or [])
+    cols.extend(f["name"] for f in fields if f.get("type") != "table" and f.get("name"))
+    rows: list[dict] = []
+    for t in tasks:
+        d = t["output_data"]
+        if not isinstance(d, dict):
+            continue
+        # A table is a list of objects, every item of it. A reply may hold keys the schema does not name, and
+        # a list among them with an object first and something else later must not be read as rows: that
+        # raised here and made the outputs of the whole job unreadable.
+        lists = {k: v for k, v in d.items() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)}
+        # everything that is not a table repeats on each row; a plain list is shown joined, not dropped
+        scalars = {k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items() if k not in lists}
+        page = flows_page(t["pages"])
+        if t.get("input"):
+            page = f"{t['input']} {page}"
+        if lists:
+            for v in lists.values():
+                for r in v:
+                    rows.append({"page": page, **scalars, **r})
+        else:
+            rows.append({"page": page, **{k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items()}})
+    for r in rows:
+        for k in r:
+            if k not in cols:
+                cols.append(k)
+    return {"columns": cols, "rows": rows} if rows else None
+
+
+def flows_page(pages: list[int]) -> str:
+    from .documents import page_ranges
+    return page_ranges(list(pages or []))
+
+
 class EventHub:
     """Fans events out to connected browsers. Polls the events table only while someone is listening."""
 
@@ -515,7 +555,9 @@ def create_app(cfg: Section) -> FastAPI:
             data, media_type = await docs.page_view(document_id, page)
         except (KeyError, IndexError):
             raise HTTPException(404, "page not found")
-        return Response(data, media_type=media_type, headers={"Cache-Control": "private, max-age=3600",
+        # A page of a file may be a page of a medical record: a browser must not keep a copy on disk, where it
+        # would outlast the file's removal and a sign-out.
+        return Response(data, media_type=media_type, headers={"Cache-Control": "no-store",
                                                               "X-Content-Type-Options": "nosniff"})
 
     # ------------------------------------------------------------ jobs
@@ -683,41 +725,6 @@ def create_app(cfg: Section) -> FastAPI:
                 "multi": multi, "inputs": inputs, "outputs": out,
                 "values": [{"name": k, "value": v, "text": flows.render_value(v)}
                            for k, v in (job["input_values"] or {}).items()]}
-
-    def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
-        """Rows from schema outputs: table fields are flattened, other fields repeat on each row.
-        Columns follow the order of the step's schema (stored JSON does not keep key order)."""
-        cols: list[str] = ["page"]
-        for f in fields:
-            if f.get("type") == "table":
-                cols.extend(str(c) for c in f.get("columns") or [])
-        cols.extend(f["name"] for f in fields if f.get("type") != "table" and f.get("name"))
-        rows: list[dict] = []
-        for t in tasks:
-            d = t["output_data"]
-            if not isinstance(d, dict):
-                continue
-            lists = {k: v for k, v in d.items() if isinstance(v, list) and v and isinstance(v[0], dict)}
-            # everything that is not a table repeats on each row; a plain list is shown joined, not dropped
-            scalars = {k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items() if k not in lists}
-            page = flows_page(t["pages"])
-            if t.get("input"):
-                page = f"{t['input']} {page}"
-            if lists:
-                for v in lists.values():
-                    for r in v:
-                        rows.append({"page": page, **scalars, **r})
-            else:
-                rows.append({"page": page, **{k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items()}})
-        for r in rows:
-            for k in r:
-                if k not in cols:
-                    cols.append(k)
-        return {"columns": cols, "rows": rows} if rows else None
-
-    def flows_page(pages: list[int]) -> str:
-        from .documents import page_ranges
-        return page_ranges(list(pages or []))
 
     @app.get("/api/jobs/{job_id}/tasks")
     async def job_tasks(job_id: str, node_id: str, limit: int = 200) -> Response:

@@ -170,14 +170,16 @@ Reports where a job stands. This is the address to poll.
 | `finished_at` | time or null | When it reached `done`, `failed` or `cancelled` |
 | `progress.calls_done` | number | Model calls finished |
 | `progress.calls_planned` | number | Model calls planned so far |
+| `progress.steps_done`, `progress.steps_total` | number | Steps of the flow that have finished, and how many it has |
+| `progress.steps` | array | Every step in the order it runs: `step` (its title), `instruction` (`map`, `reduce` or `filter`), `status` (`waiting`, `running`, `done`, `failed`, `cancelled`), `calls_done`, `calls_planned` |
 | `error` | string or null | Why the job failed or was cancelled |
 | `files` | array | The files the job ran on: `input`, `file_id`, `name`, `kind` (`pdf`, `image`, `text`), `pages` |
 | `values` | object | The values the job ran with, defaults included |
 | `status_url`, `results_url` | string | The job's two addresses |
 
 `calls_planned` grows while a job runs. The calls of a step are planned when the steps before it have finished,
-because a filter decides how many items the next step receives. Treat `progress` as a sign of life, not as a
-percentage. See [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
+because a filter decides how many items the next step receives. Treat the call counts as a sign of life, not as a
+percentage. The number of steps is fixed from the start, so `steps_done` of `steps_total` is the figure to show as progress. See [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
 
 | Status | Meaning | Final |
 |---|---|---|

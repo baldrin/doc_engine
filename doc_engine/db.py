@@ -76,6 +76,15 @@ class PromptAckConnection(psycopg.AsyncConnection):
         await super().close()
 
 
+def _session_ended(conn: psycopg.AsyncConnection, e: BaseException) -> bool:
+    """True when the error means the session is gone, not that one statement failed.
+
+    A deadlock or a serialization failure is an OperationalError too, on a connection that is fine: the rest
+    of the pool must not be thrown away for those. Class 57P is the server ending the session (shutdown,
+    crash, idle timeout)."""
+    return bool(conn.closed) or str(getattr(e, "sqlstate", None) or "").startswith("57P")
+
+
 class Db:
     def __init__(self, cfg: Section) -> None:
         self.cfg = cfg
@@ -90,9 +99,20 @@ class Db:
         last: Exception | None = None
         for attempt in range(6):
             try:
+                # The password can be a token fetched over the network (password_source databricks_oauth), and
+                # that fetch fails in its own ways: ValueError, OSError and others. To the caller it is the
+                # same as a database that cannot be reached, so it is tried again and ends the same way.
+                try:
+                    info = postgres_conninfo(self.cfg)
+                except Exception as e:
+                    last = e
+                    log.warning("could not get the Postgres credentials (attempt %d): %s: %s",
+                                attempt + 1, type(e).__name__, str(e).strip())
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 8)
+                    continue
                 cls = PromptAckConnection if self.prompt_ack else psycopg.AsyncConnection
-                conn = await cls.connect(
-                    **postgres_conninfo(self.cfg), autocommit=True, row_factory=dict_row, connect_timeout=15)
+                conn = await cls.connect(**info, autocommit=True, row_factory=dict_row, connect_timeout=15)
                 if schema_name(self.cfg):
                     await conn.execute(f'SET search_path TO "{schema_name(self.cfg)}"')
                 await conn.set_autocommit(autocommit)
@@ -102,7 +122,7 @@ class Db:
                 log.warning("postgres connect failed (attempt %d): %s", attempt + 1, str(e).strip())
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 8)
-        raise DatabaseUnavailable(f"could not connect to Postgres after retries: {last}")
+        raise DatabaseUnavailable(f"could not connect to Postgres after retries: {last}") from last
 
     @asynccontextmanager
     async def conn(self) -> AsyncIterator[psycopg.AsyncConnection]:
@@ -118,8 +138,17 @@ class Db:
                 self._open.add(conn)
             try:
                 yield conn
-            except (psycopg.OperationalError, psycopg.InterfaceError):
+            except (psycopg.OperationalError, psycopg.InterfaceError) as e:
+                lost = _session_ended(conn, e)       # asked before the connection is closed here
                 await self._discard(conn)
+                if lost:
+                    # A session ended by the server (restart, failover, idle timeout) rarely ends alone, and
+                    # an idle connection only shows it when it is next used. Left in the pool, each dead one
+                    # costs a retry of Db.run, which then gives up while a new connection would have worked.
+                    idle = self._free[:]
+                    self._free.clear()
+                    for c in idle:
+                        await self._discard(c)
                 raise
             except BaseException:
                 # leave no transaction open on a pooled connection

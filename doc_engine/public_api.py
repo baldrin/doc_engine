@@ -21,8 +21,11 @@ import json
 from typing import Any, Awaitable, Callable
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import flows, planner
 from .config import Section
@@ -73,6 +76,33 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
     @app.exception_handler(ApiError)
     async def api_error(_: Request, e: ApiError) -> Response:
         return JSONResponse({"error": e.message, "code": e.code, **e.extra}, status_code=e.status)
+
+    # Two refusals are raised by the framework before or inside a handler, and by default answer {"detail": ...}:
+    # a parameter of the wrong type (a page that is not a number) and a form that cannot be read (no boundary,
+    # too many parts). Under /api/v1 they take the shape every other refusal has. Anywhere else they are
+    # answered exactly as before, because the screens read that shape.
+    def _is_v1(request: Request) -> bool:
+        return request.url.path.startswith("/api/v1/")
+
+    @app.exception_handler(RequestValidationError)
+    async def v1_bad_parameter(request: Request, e: RequestValidationError) -> Response:
+        if not _is_v1(request):
+            return await request_validation_exception_handler(request, e)
+        parts = []
+        for err in e.errors()[:5]:
+            where = ".".join(str(x) for x in (err.get("loc") or ())[1:])
+            parts.append(f"{where}: {err.get('msg', 'not valid')}" if where else str(err.get("msg", "not valid")))
+        return JSONResponse({"error": "The request is not valid. " + "; ".join(parts), "code": "invalid_request"},
+                            status_code=400)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def v1_http_error(request: Request, e: StarletteHTTPException) -> Response:
+        if not _is_v1(request):
+            return await http_exception_handler(request, e)
+        code = {404: "not_found", 405: "method_not_allowed", 411: "length_required",
+                413: "request_too_large"}.get(e.status_code, "invalid_request" if e.status_code < 500 else "server_error")
+        return JSONResponse({"error": str(e.detail), "code": code}, status_code=e.status_code,
+                            headers=getattr(e, "headers", None))
 
     def base_url(request: Request) -> str:
         return str(request.base_url).rstrip("/")
@@ -149,7 +179,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             data, media_type = await page_view(file_id, page)
         except (KeyError, IndexError):
             raise ApiError(404, "page_not_found", f'File "{file_id}" has no page {page}.') from None
-        return Response(data, media_type=media_type, headers={"Cache-Control": "private, max-age=3600",
+        # As on the internal page route: a page may be a page of a medical record, so no copy is kept by a browser.
+        return Response(data, media_type=media_type, headers={"Cache-Control": "no-store",
                                                               "X-Content-Type-Options": "nosniff"})
 
     def _form_size(request: Request, files: int) -> None:
@@ -206,7 +237,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             if isinstance(raw, str):
                 try:
                     raw = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):      # very deep nesting is not a ValueError
                     raise bad('"values" must be a JSON object, such as {"Price tolerance": 10}.') from None
             if not isinstance(raw, dict):
                 raise bad('"values" must be an object of input name to value.')
@@ -238,7 +269,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                 body = json.loads(await read_body(request, "The request", MAX_JSON_BYTES))
             except FileTooLarge:
                 raise ApiError(413, "request_too_large", "The JSON body is larger than 2 MB. Send long content as a file.") from None
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise bad("Send multipart/form-data with the files, or a JSON body with file ids.") from None
             if not isinstance(body, dict):
                 raise bad("The JSON body must be an object.")
@@ -299,9 +330,13 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         job = await db.fetchone(
             """SELECT j.job_id, j.flow_name, j.flow_version, j.state, j.priority, j.label, j.error, j.graph, j.documents,
                       j.document_id, j.document_name, j.pages, j.input_values, j.submitted_at, j.started_at, j.finished_at,
-                      coalesce(s.planned, 0) AS planned, coalesce(s.done, 0) AS done
-               FROM jobs j LEFT JOIN LATERAL (SELECT sum(tasks_total) AS planned, sum(tasks_done) AS done
-                                              FROM job_steps WHERE job_id = j.job_id) s ON true
+                      coalesce(s.planned, 0) AS planned, coalesce(s.done, 0) AS done, s.steps
+               FROM jobs j LEFT JOIN LATERAL (
+                   SELECT sum(tasks_total) AS planned, sum(tasks_done) AS done,
+                          jsonb_agg(jsonb_build_object('node_id', node_id, 'step', title, 'instruction', instruction,
+                                                       'status', state, 'calls_done', tasks_done, 'calls_planned', tasks_total))
+                              FILTER (WHERE node_type = 'step') AS steps
+                   FROM job_steps WHERE job_id = j.job_id) s ON true
                WHERE j.job_id = %s""", (job_id,))
         if job is None:
             raise ApiError(404, "job_not_found", f'No job has the id "{job_id}".')
@@ -310,12 +345,17 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
     def status_of(job: dict, base: str) -> dict:
         nodes = flows.nodes_by_id(job["graph"])
         docs = planner.job_documents(job)
+        # The steps in the order they run. Their number is known from the start, unlike the number of calls.
+        by_id = {s["node_id"]: s for s in (job.get("steps") or [])}
+        steps = [{k: v for k, v in by_id[n].items() if k != "node_id"} for n in flows.topo_order(job["graph"]) if n in by_id]
         return {
             "job_id": job["job_id"], "status": job["state"], "flow": job["flow_name"], "flow_version": job["flow_version"],
             "priority": job["priority"], "label": job["label"],
             "submitted_at": job["submitted_at"], "started_at": job["started_at"], "finished_at": job["finished_at"],
             # Calls are planned as earlier steps finish, so "planned" grows while a job runs.
-            "progress": {"calls_done": int(job["done"]), "calls_planned": int(job["planned"])},
+            "progress": {"calls_done": int(job["done"]), "calls_planned": int(job["planned"]),
+                         "steps_done": sum(1 for s in steps if s["status"] == "done"), "steps_total": len(steps),
+                         "steps": steps},
             "error": job["error"],
             "files": [{"input": flows.node_title(n), "file_id": docs[n["id"]]["document_id"], "name": docs[n["id"]]["name"],
                        "kind": docs[n["id"]].get("kind") or "pdf", "pages": docs[n["id"]]["pages"]}

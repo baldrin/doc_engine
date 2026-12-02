@@ -55,7 +55,10 @@ def system_text(step: dict, multi: bool = False) -> str:
         parts.append(
             "Output contract: reply with one JSON object and nothing else. No preamble, no explanation, "
             "no code fence. The object must match this JSON Schema exactly:\n"
-            + json.dumps(schema, indent=1, sort_keys=True))
+            # In the author's order of fields and columns: a model writes its keys in the order it is shown, so
+            # sorting them would put a "decision" before the "evidence" it rests on. flows.json_schema builds
+            # the schema from the field list alone, so this text (and the cache prefix) is the same every time.
+            + json.dumps(schema, indent=1))
     elif step.get("track_pages", True):
         parts.append(CITE_RULE_MULTI if multi else CITE_RULE)
     return "\n\n".join(parts)
@@ -237,12 +240,24 @@ def request_bytes(params: dict) -> int:
     return len(json.dumps(params, separators=(",", ":")).encode())
 
 
-_FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.I)
+def _unfenced(text: str) -> str:
+    """A reply without the code fence around it. Done with plain string steps: a pattern for the closing fence
+    was tried at every position of a run of whitespace, and a reply that is mostly whitespace then took time
+    that grew with the square of its length, on the event loop."""
+    t = text.strip()
+    if t.startswith("```"):
+        t = t[3:]
+        if t[:4].lower() == "json":
+            t = t[4:]
+        t = t.lstrip()
+    if t.endswith("```"):
+        t = t[:-3].rstrip()
+    return t
 
 
 def extract_json(text: str) -> Any:
     """The JSON object in a reply, tolerating a code fence or a stray sentence around it."""
-    t = _FENCE.sub("", text or "").strip()
+    t = _unfenced(text or "")
     try:
         return json.loads(t)
     except json.JSONDecodeError:

@@ -159,8 +159,28 @@ def took(seconds: float) -> str:
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
-def safe_name(s: str) -> str:
-    return re.sub(r"[^\w.\- ]+", "_", s).strip() or "output"
+def safe_name(s: Any) -> str:
+    """A name that is safe as one file or folder name: no separators, and never ".", ".." or empty."""
+    name = re.sub(r"[^\w.\- ]+", "_", str(s)).strip()
+    return name if name.strip(". ") else "output"
+
+
+def folder_in(out: str, name: Any) -> Path:
+    """The folder `name` under `out`. The name may come from the server (a job id), so it is cleaned first and
+    the result is checked to lie inside `out`."""
+    folder = Path(out) / safe_name(name)
+    if Path(out).resolve() not in folder.resolve().parents:
+        sys.exit(f'refusing to write outside {out}: "{name}" is not a usable folder name')
+    return folder
+
+
+def csv_cell(v: Any) -> Any:
+    """A cell that a spreadsheet would read as a formula gets a leading apostrophe, so it stays text. This is
+    the rule of the engine's own CSV download: text that starts with = + - @, a tab or a carriage return,
+    unless it is a plain number such as -12.5."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") and not re.fullmatch(r"-?\d+([.,]\d+)?", v):
+        return "'" + v
+    return v
 
 
 def parse_pairs(items: list[str], what: str) -> dict[str, str]:
@@ -207,9 +227,9 @@ def save_results(res: dict, folder: Path) -> list[Path]:
         if t and t.get("rows"):
             p = folder / f"{base}.csv"
             with p.open("w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=t["columns"], extrasaction="ignore")
-                w.writeheader()
-                w.writerows(t["rows"])
+                w = csv.writer(f)
+                w.writerow([csv_cell(c) for c in t["columns"]])
+                w.writerows([csv_cell(r.get(c, "")) for c in t["columns"]] for r in t["rows"])
             written.append(p)
     return written
 
@@ -273,7 +293,7 @@ def cmd_run(eng: Engine, args: argparse.Namespace) -> int:
         return 1
     res = eng.results(jid)
     if args.out:
-        for p in save_results(res, Path(args.out) / jid):
+        for p in save_results(res, folder_in(args.out, jid)):     # the job id is the server's: never used as a path as given
             print(f"  wrote {p}")
     else:
         for o in res["outputs"]:
@@ -295,6 +315,16 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
         sys.exit("not a file: " + ", ".join(missing))
     if not paths:
         sys.exit("no files given")
+    # A file named twice (directly and through a pattern, say) is submitted once.
+    seen: set[str] = set()
+    given, paths = paths, []
+    for p in given:
+        key = os.path.normcase(os.path.realpath(p))
+        if key not in seen:
+            seen.add(key)
+            paths.append(p)
+    if len(paths) < len(given):
+        print(f"{clock()}  {len(given) - len(paths)} file(s) were given more than once and are submitted once")
     fixed, values = parse_pairs(args.file, "--file"), parse_values(args.value)
     contract = eng.describe(args.flow)
     inputs = [f["name"] for f in contract.get("files", [])]
@@ -366,10 +396,11 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
     if args.out:
         for p in ok:
             try:
-                save_results(eng.results(jobs[p]["id"]), Path(args.out) / safe_name(Path(p).stem))
+                # One folder per job: files with the same name in different folders must never share one.
+                save_results(eng.results(jobs[p]["id"]), folder_in(args.out, f'{Path(p).stem}_{jobs[p]["id"]}'))
             except Refused as e:
                 print(f"  could not fetch the results of {Path(p).name}: {e}")
-        print(f"{clock()}  results written under {args.out}{os.sep}<file name>{os.sep}")
+        print(f"{clock()}  results written under {args.out}{os.sep}<file name>_<job id>{os.sep}")
 
     print("\n== summary ==")
     width = max(len(Path(p).name) for p in paths)
@@ -394,7 +425,7 @@ def cmd_status(eng: Engine, args: argparse.Namespace) -> int:
 def cmd_results(eng: Engine, args: argparse.Namespace) -> int:
     res = eng.results(args.job_id)
     if args.out:
-        for p in save_results(res, Path(args.out) / args.job_id):
+        for p in save_results(res, folder_in(args.out, args.job_id)):
             print(f"wrote {p}")
     else:
         print(json.dumps(res, indent=2, ensure_ascii=False))

@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useMemo, useState } from "react";
 import { api, fmtSecs, fmtWhen, Job, navigate, pageRanges } from "./lib";
 import { Icon, Link, toast, TopBar } from "./ui";
 
@@ -26,8 +26,11 @@ interface Ref { input: string; page: number }
 interface Output { node_id: string; title: string; state: string; format: string; items: OutItem[]; table: { columns: string[]; rows: Record<string, any>[] } | null }
 interface Outputs { document_id: string; document_name: string; state: string; multi: boolean; inputs: Input[]; outputs: Output[]; values?: { name: string; text: string }[] }
 
-// [p. 12], [pp. 12-14], and with several documents [Invoice p. 2]
-const CITE = /\[(?:([^\[\]]{1,60}?),?\s+)?(?:pp?\.|pages?)\s*([\d,\s\-–to]+)\]/gi;
+// [p. 12], [pp. 12-14], with several files [Invoice p. 2], and more than one in a bracket: [p. 8; p. 22],
+// [Invoice p. 2, Order p. 5].
+const BRACKET = /\[([^\[\]]{1,200})\]/g;
+// One reference inside a bracket: "p. 12", "pp. 12-14", "pages 3 to 5", "p. 8, 22". Whatever stands before it is the file's name.
+const PAGES = /(^|[^A-Za-z])(?:pp?\.|pages?)\s*(\d+(?:\s*(?:,|-|–|to)\s*\d+)*)/gi;
 
 function firstPage(s: string): number | null {
   const m = s.match(/\d+/);
@@ -35,30 +38,55 @@ function firstPage(s: string): number | null {
 }
 
 interface CiteCtx { onCite: (r: Ref) => void; current: Ref | null; inputs: Input[]; fallback: string }
-/** The input a citation names. Unknown or missing names fall back to the item's own input. */
+/** The input a citation names. No name means the item's own input. With several files, a name that matches none of
+ *  them gives nothing: the page is not credited to a file the text did not name. */
 function resolve(name: string | undefined, c: CiteCtx): Input | undefined {
   const want = (name || "").trim().toLowerCase();
-  return (want ? c.inputs.find((i) => i.input.toLowerCase() === want || i.name.toLowerCase() === want) : undefined)
-    || c.inputs.find((i) => i.input === c.fallback) || c.inputs[0];
+  const own = c.inputs.find((i) => i.input === c.fallback) || c.inputs[0];
+  if (!want || c.inputs.length < 2) return own;
+  return c.inputs.find((i) => i.input.toLowerCase() === want || i.name.toLowerCase() === want);
+}
+
+interface Cite { inp: Input | undefined; pages: string; raw: string }
+/** The page references a bracket holds, in order, or null when the bracket is something else. A reference with no
+ *  name that follows another in the same bracket belongs to the same file: [Invoice p. 2; p. 5]. */
+function cites(inner: string, c: CiteCtx): Cite[] | null {
+  const out: Cite[] = [];
+  let at = 0;
+  for (const m of inner.matchAll(PAGES)) {
+    const start = (m.index ?? 0) + m[1].length;
+    const end = (m.index ?? 0) + m[0].length;
+    const name = inner.slice(at, start).replace(out.length ? /^[\s,;]+(?:(?:and|to)\s+|[&–-]\s*)?/i : /^\s+/, "").replace(/[\s,:]+$/, "");
+    if (name.length > 60) return null;
+    const inp = name || !out.length ? resolve(name, c) : out[out.length - 1].inp;
+    out.push({ inp, pages: m[2].trim(), raw: inner.slice(at, end).replace(/^[\s,;]+/, "") });
+    at = end;
+  }
+  return out.length && !inner.slice(at).trim() ? out : null;
 }
 
 function inline(text: string, c: CiteCtx, key: string): ReactNode[] {
-  // [p. 8, p. 22] is one reference to two pages: written as [p. 8, 22] it is read as such.
-  text = text.replace(/\[(pp?\.[^\[\]]*)\]/gi, (_, inner: string) => `[${inner.replace(/,\s*pp?\.\s*/gi, ", ")}]`);
   const multi = c.inputs.length > 1;
   const out: ReactNode[] = [];
   let last = 0;
   let i = 0;
-  for (const m of text.matchAll(CITE)) {
+  for (const m of text.matchAll(BRACKET)) {
+    const refs = cites(m[1], c);
+    // Not a citation, or none of it can be placed in a file: the text stays as the model wrote it.
+    if (!refs || !refs.some((r) => r.inp)) continue;
     const idx = m.index ?? 0;
     if (idx > last) out.push(...bold(text.slice(last, idx), `${key}-t${i}`));
-    const p = firstPage(m[2]);
-    const inp = resolve(m[1], c);
-    const on = p != null && inp && c.current?.page === p && c.current.input === inp.input;
-    out.push(
-      <button key={`${key}-c${i}`} className={"cite" + (on ? " on" : "")} onClick={() => p != null && inp && c.onCite({ input: inp.input, page: p })}
-        title={`Open page ${m[2].trim()}${inp ? ` of ${inp.name}` : ""}`}>{multi && inp ? `${inp.input} ` : ""}p. {m[2].trim().replace(/\s*-\s*/g, "–")}</button>,
-    );
+    refs.forEach((r, j) => {
+      const k = `${key}-c${i}-${j}`;
+      const inp = r.inp;
+      const p = firstPage(r.pages);
+      if (!inp || p == null) { out.push(<span key={k}>[{r.raw}]</span>); return; }
+      const on = c.current?.page === p && c.current.input === inp.input;
+      out.push(
+        <button key={k} className={"cite" + (on ? " on" : "")} onClick={() => c.onCite({ input: inp.input, page: p })}
+          title={`Open page ${r.pages} of ${inp.name}`}>{multi ? `${inp.input} ` : ""}p. {r.pages.replace(/\s*-\s*/g, "–")}</button>,
+      );
+    });
     last = idx + m[0].length;
     i++;
   }
@@ -168,14 +196,29 @@ export default function Results({ jobId }: { jobId: string }) {
   const multi = inputs.length > 1;
   const shownDoc = page ? inputs.find((i) => i.input === page.input) || inputs[0] : undefined;
   // A table's page cell: "2", "1-3", or with several documents "Invoice 2".
-  const cellRef = (v: string): Ref | null => {
+  // The file each table row came from. The server builds the rows item by item, in order: one row for each entry of
+  // an item's lists, or one row for an item with no list. When the counts do not add up, no row is given a file here.
+  const rowInput = useMemo(() => {
+    if (!out?.table) return null;
+    const obj = (v: any) => v !== null && typeof v === "object" && !Array.isArray(v);
+    const owner: (string | null)[] = [];
+    for (const it of out.items) {
+      if (!obj(it.data)) continue;
+      const lists = Object.values(it.data).filter((v) => Array.isArray(v) && v.length > 0 && obj(v[0])) as any[][];
+      const n = lists.length ? lists.reduce((a, v) => a + v.length, 0) : 1;
+      for (let k = 0; k < n; k++) owner.push(it.input);
+    }
+    return owner.length === out.table.rows.length ? owner : null;
+  }, [out]);
+  // `own` is the row's file: a 'page' column of the step's own holds only the number the model wrote, with no name.
+  const cellRef = (v: string, own?: string | null): Ref | null => {
     const s = String(v).trim();
     // The input's name first, longest first: a name may itself end in a number ("File 2 3" is page 3 of File 2).
     const named = [...inputs].sort((a, b) => b.input.length - a.input.length).find((i) => s.startsWith(i.input + " "));
     const rest = named ? s.slice(named.input.length).trim() : s;
     if (!/^\d[\d,\s\-–]*$/.test(rest)) return null;
     const p = firstPage(rest);
-    const inp = named || inputs[0];
+    const inp = named || (own ? inputs.find((i) => i.input === own) : undefined) || inputs[0];
     return p != null && inp ? { input: inp.input, page: p } : null;
   };
   const download = (name: string, body: string, type: string) => {
@@ -236,7 +279,7 @@ export default function Results({ jobId }: { jobId: string }) {
                         <tr key={i}>
                           {out.table!.columns.map((c) => (
                             <td key={c}>{c === "page" ? (() => {
-                              const ref = cellRef(String(r[c]));
+                              const ref = cellRef(String(r[c]), rowInput?.[i]);
                               return <button className={"cite" + (ref && page?.page === ref.page && page.input === ref.input ? " on" : "")} onClick={() => setPage(ref)}>{multi && ref ? `${ref.input} ` : ""}p. {ref ? String(r[c]).replace(ref.input, "").trim() : r[c]}</button>;
                             })() : String(r[c] ?? "")}</td>
                           ))}

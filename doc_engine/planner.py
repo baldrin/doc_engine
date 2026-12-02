@@ -185,6 +185,27 @@ async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, targe
                       {n: list(rows[n]["items"] or []) for n in needed[1:]})
 
 
+# What a later step is sent of an earlier call is its text (or its data, when it has no text): see
+# prompts.items_text. The length is taken in the database so the texts themselves are not fetched.
+_FORWARDED_SQL = (
+    "SELECT task_id, output_tokens AS billed, "
+    "CASE WHEN output_text ~ '[^[:space:]]' THEN char_length(output_text) "
+    "ELSE coalesce(char_length(output_data::text), 0) END AS chars "
+    "FROM tasks WHERE task_id = ANY(%s)")
+
+
+def forwarded_tokens(chars: int | None, billed: int | None) -> float:
+    """Input tokens an earlier call's output costs the step that reads it.
+
+    The billed output of a call includes its thinking, which is never passed on, so sizing by it can refuse
+    (CallTooLarge) or hold back a call whose real input fits. The text is sized instead. The billed figure
+    stays as a ceiling: the text was part of it, so the text cannot be more."""
+    est = int(chars or 0) / 3.6      # as flows.text_tokens counts
+    if billed and billed > 0:
+        est = min(est, float(billed))
+    return est
+
+
 async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, src: dict, edge: dict, target: dict,
                       items: list[dict], ref_items: dict[str, list[dict]]) -> None:
     job_id = job["job_id"]
@@ -289,8 +310,8 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
     if ed["consume"] in ("outputs", "both"):
         ids = [it["task_id"] for it in items if it.get("task_id")]
         if ids:
-            cur = await conn.execute("SELECT task_id, coalesce(output_tokens, 0) AS t FROM tasks WHERE task_id = ANY(%s)", (ids,))
-            upstream_tokens = {r["task_id"]: r["t"] for r in await cur.fetchall()}
+            cur = await conn.execute(_FORWARDED_SQL, (ids,))
+            upstream_tokens = {r["task_id"]: forwarded_tokens(r["chars"], r["billed"]) for r in await cur.fetchall()}
 
     # References: sent whole with every call of this step.
     refs: list[dict] = []
@@ -306,8 +327,8 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
             ids = [it["task_id"] for it in ref_items.get(rn["id"], []) if it.get("task_id")]
             refs.append({"kind": "step", "node_id": rn["id"], "label": flows.node_title(rn), "task_ids": ids})
             if ids:
-                cur = await conn.execute("SELECT coalesce(sum(output_tokens), 0) AS t FROM tasks WHERE task_id = ANY(%s)", (ids,))
-                ref_tokens += float((await cur.fetchone())["t"])
+                cur = await conn.execute(_FORWARDED_SQL, (ids,))
+                ref_tokens += sum(forwarded_tokens(r["chars"], r["billed"]) for r in await cur.fetchall())
 
     seq0 = await _take_seq(conn, job_id, n)
     stream = n <= 2

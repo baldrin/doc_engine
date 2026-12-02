@@ -45,7 +45,8 @@ python docengine_client.py run "Medical record summary" --file "Patient record=r
   of a path it takes the id of a file the engine already holds.
 - `--value "Name=value"` gives a value input. Repeat it for several.
 - `--priority bulk` puts the job behind interactive work. `--label` names it on the Activity screen.
-- `--out FOLDER` writes the results under `FOLDER/<job id>/`. Without it the outputs are printed.
+- `--out FOLDER` writes the results under `FOLDER/<job id>/`. Without it the outputs are printed. Characters in
+  the job id that cannot be part of a folder name are replaced, so nothing is written outside `FOLDER`.
 
 ## Many files
 
@@ -60,7 +61,9 @@ when a job ends, and a summary at the end gives each job's time and the best, me
 - For a flow with several file inputs, say which one takes the files with `--input "Invoice"` and give the
   others with `--file`.
 - A file the engine refuses is reported and the rest carry on.
-- With `--out FOLDER`, each file's results go under `FOLDER/<file name>/`.
+- With `--out FOLDER`, each file's results go under `FOLDER/<file name>_<job id>/`: one folder per job, so two
+  files with the same name never share a folder, and a second run does not write into the first run's folders.
+- A file given more than once (directly and through a pattern, say) is submitted once.
 - Ctrl+C stops the watching, not the jobs. Their ids are printed so they can be followed with `status`.
 
 The command ends with exit code 0 when every job is done, and 1 otherwise.
@@ -71,5 +74,5 @@ The command ends with exit code 0 when every job is done, and 1 otherwise.
 |---|---|
 | `results.json` | The whole reply of the results address. |
 | `<output name>.md` | The text of each output that has text. |
-| `<output name>.csv` | The table of each output fed by a step with a schema. |
+| `<output name>.csv` | The table of each output fed by a step with a schema. A cell a spreadsheet would read as a formula (text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, and is not a plain number) gets a leading apostrophe, so it stays text. `results.json` holds the values unchanged. |
 | `all-sections.md` | When a flow returns several text outputs: all of them, one after another in the flow's order. A flow can return a document as one output per section; joining them is the caller's job, and this file is that join. |

@@ -304,6 +304,7 @@ function RunInner({ jobId }: { jobId: string }) {
   const [quota, setQuota] = useState<Quota | null>(null);
   const [replay, setReplay] = useState<null | { clock: number; playing: boolean; speed: number }>(null);
   const [now, setNow] = useState(Date.now() / 1000);
+  const [settling, setSettling] = useState(false);   // calls are still finishing after a failure or a cancel
   const titles = useRef<Record<string, string>>({});
   const allEvents = useRef<EngineEvent[]>([]);
   const lastSched = useRef(0);
@@ -333,11 +334,27 @@ function RunInner({ jobId }: { jobId: string }) {
     return () => { closed = true; es?.close(); };
   }, [jobId]);
 
-  // the final cost is known only once the job has ended
+  // The final cost is known only once the job has ended. After a failure or a cancel, the calls then in flight
+  // still finish and are paid for, so the cost is read again until none is left (for 15 minutes at most).
   useEffect(() => {
-    if (st?.job === "done" || st?.job === "failed" || st?.job === "cancelled") {
-      api<Job>(`/api/jobs/${jobId}?events=false`).then((j) => setJob((cur) => (cur ? { ...cur, cost: j.cost, state: j.state } : cur))).catch(() => {});
-    }
+    setSettling(false);
+    const end = st?.job;
+    if (end !== "done" && end !== "failed" && end !== "cancelled") return;
+    let stopped = false;
+    let t: number | undefined;
+    const until = Date.now() + 15 * 60_000;
+    const again = () => { if (!stopped && end !== "done" && Date.now() < until) t = window.setTimeout(load, 4000); };
+    const load = () => {
+      api<Job>(`/api/jobs/${jobId}?events=false`).then((j) => {
+        if (stopped) return;
+        const open = end !== "done" && j.in_flight > 0;
+        setJob((cur) => (cur ? { ...cur, cost: j.cost, state: j.state } : cur));
+        setSettling(open);
+        if (open) again();
+      }).catch(again);
+    };
+    load();
+    return () => { stopped = true; clearTimeout(t); };
   }, [st?.job, jobId]);
 
   useEffect(() => {
@@ -473,7 +490,7 @@ function RunInner({ jobId }: { jobId: string }) {
                   )}
                   <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 auto", minWidth: 0 }}>
                     <h3>{complete ? "Run complete" : view === "failed" ? "Run failed" : "Run cancelled"}</h3>
-                    <p>{fmtInt(shown.calls)} calls · {shown.rejections} rejections · {fmtClock(clock)}{job.cost != null && !replay ? ` · $${job.cost.toFixed(2)}` : ""}</p>
+                    <p>{fmtInt(shown.calls)} calls · {shown.rejections} rejections · {fmtClock(clock)}{job.cost != null && !replay ? ` · $${job.cost.toFixed(2)}${settling ? " so far" : ""}` : ""}</p>
                     <p>{complete ? `${outputs} output${outputs === 1 ? "" : "s"} ready` : shown.error}</p>
                   </div>
                   {complete && !replay ? <button className="btn primary" onClick={() => navigate(`/runs/${jobId}/results`)}>Results</button> : null}

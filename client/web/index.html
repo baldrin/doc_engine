@@ -217,7 +217,7 @@ body.viewing main { margin-right: min(560px, 46vw); max-width: none; }
     <h2 id="workTitle">Sending the record</h2>
     <div class="sub" id="workSub"></div>
     <div class="stages"><span class="stage" id="st1">Queued</span><span class="stage" id="st2">Reading pages</span><span class="stage" id="st3">Writing the summary</span></div>
-    <div class="stats"><div><b id="sCalls">0</b>steps done</div><div><b id="sPlanned">0</b>steps planned</div><div><b id="sTime">0:00</b>elapsed</div></div>
+    <div class="stats"><div><b id="sCalls">0</b>calls done</div><div><b id="sPlanned">0</b>planned so far</div><div><b id="sTime">0:00</b>elapsed</div></div>
     <button class="btn" id="cancelBtn">Cancel</button>
   </section>
 
@@ -266,15 +266,25 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
 
-let flow = null, picked = null, jobId = null, timer = null, started = 0, status = null, viewPage = 0;
+let flow = null, picked = null, jobId = null, timer = null, clockTimer = null, watching = 0, started = 0, status = null, viewPage = 0;
 
+/** One request to the engine. An error from the engine carries its HTTP status (e.status); a request that got
+    no answer has none. `timeout` (milliseconds) gives up on a request that hangs. */
 async function call(path, opts) {
-  opts = { ...(opts || {}), headers: { ...((opts && opts.headers) || {}), "X-Record-Review": "1" } };
-  const r = await fetch(API + path, opts);
-  const type = r.headers.get("content-type") || "";
-  const body = type.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) throw new Error((body && body.error) || `The request failed (${r.status}).`);
-  return body;
+  const { timeout, ...rest } = opts || {};
+  const ctl = timeout ? new AbortController() : null;
+  const giveUp = ctl ? setTimeout(() => ctl.abort(), timeout) : null;
+  try {
+    const r = await fetch(API + path, { ...rest, headers: { ...(rest.headers || {}), "X-Record-Review": "1" }, signal: ctl ? ctl.signal : undefined });
+    const type = r.headers.get("content-type") || "";
+    const body = type.includes("json") ? await r.json() : await r.text();
+    if (!r.ok) { const e = new Error((body && body.error) || `The request failed (${r.status}).`); e.status = r.status; throw e; }
+    return body;
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("The server took too long to answer.");
+    if (e instanceof TypeError) throw new Error("The server could not be reached.");      // fetch reports a failed connection this way
+    throw e;
+  } finally { clearTimeout(giveUp); }
 }
 
 // ---------------------------------------------------------------- start
@@ -333,43 +343,82 @@ function go(view) {
 function clock(s) { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
 function setProgress(st) {
   const p = st.progress || { calls_done: 0, calls_planned: 0 };
-  // Steps are planned as earlier ones finish, so the total grows during a run. The ring never goes backwards.
-  const frac = st.status === "done" ? 1 : p.calls_planned ? Math.min(0.97, p.calls_done / Math.max(p.calls_planned, 12)) : 0;
+  // The engine names every step of the flow with its state. The number of steps is known from the start (the
+  // number of calls is not: later steps are planned as earlier ones finish), so the ring counts steps, with a
+  // running step counted by the share of its calls that are done. It reaches 100% only when the job is done.
+  const steps = p.steps || [];
+  const part = (s) => s.status === "done" ? 1 : s.status === "running" && s.calls_planned ? 0.95 * s.calls_done / s.calls_planned : 0;
+  const frac = st.status === "done" ? 1 : steps.length ? Math.min(0.97, steps.reduce((a, s) => a + part(s), 0) / steps.length)
+    : p.calls_planned ? 0.8 * Math.min(1, p.calls_done / Math.max(p.calls_planned, 12)) : 0;
+  // Steps that go through the pages a few at a time are the reading; whatever follows them is the writing.
+  const reading = steps.some((s) => s.instruction === "map" && s.status !== "done");
+  const now = steps.filter((s) => s.status === "running").map((s) => s.step);
   setProgress.best = st.status === "sending" ? 0 : Math.max(setProgress.best || 0, frac);
   $("ringFill").style.strokeDashoffset = String(402.1 * (1 - setProgress.best));
   $("pct").textContent = Math.round(setProgress.best * 100) + "%";
   $("sCalls").textContent = p.calls_done; $("sPlanned").textContent = p.calls_planned;
-  const stage = st.status === "sending" || st.status === "queued" ? 1 : setProgress.best < 0.72 ? 2 : 3;
+  const stage = st.status === "sending" || st.status === "queued" ? 1 : st.status === "done" ? 4 : !steps.length || reading ? 2 : 3;
   [1, 2, 3].forEach((n) => { $("st" + n).className = "stage" + (n < stage ? " done" : n === stage ? " on" : ""); });
-  $("workTitle").textContent = { 1: st.status === "sending" ? "Sending the record" : "Waiting for a free slot", 2: "Reading the record", 3: "Writing the summary" }[stage];
-  $("workSub").textContent = (st.files && st.files[0]) ? `${st.files[0].name} · ${st.files[0].pages} pages` : (picked ? picked.name : "");
+  $("workTitle").textContent = { 1: st.status === "sending" ? "Sending the record" : "Waiting for a free slot",
+    2: steps.length ? "Reading the record" : "Working on the record", 3: "Writing the summary", 4: "Loading the summary" }[stage];
+  const file = (st.files && st.files[0]) ? `${st.files[0].name} · ${st.files[0].pages} pages` : (picked ? picked.name : "");
+  $("workSub").textContent = now.length ? `${file} · now: ${now.slice(0, 3).join(", ")}${now.length > 3 ? ` and ${now.length - 3} more` : ""}` : file;
 }
+const POLL_MS = 1200, POLL_MAX_MS = 30000, POLL_TRIES = 8;
+function stopWatching() { watching++; clearTimeout(timer); clearInterval(clockTimer); timer = clockTimer = null; }
+/** Follows a job: one request at a time, the next one only after the last has been answered. A failed request
+    is tried again with a growing pause; after POLL_TRIES failures in a row, or an answer that will not change
+    (the job is not there), the page stops and says why. */
 function watch(id) {
+  stopWatching();
+  const mine = watching, current = () => mine === watching;
   jobId = id; started = Date.now(); location.hash = "job=" + id; setProgress.best = 0;
-  clearInterval(timer);
+  let fails = 0, ready = false;
+  const showClock = () => { $("sTime").textContent = clock((Date.now() - started) / 1000); };
+  // Stops and returns to the start. keepJob leaves the job in the address, so a reload looks at it again.
+  const stop = (msg, keepJob) => { stopWatching(); jobId = null; if (!keepJob) location.hash = ""; go("start"); fail(msg); };
   const tick = async () => {
-    $("sTime").textContent = clock((Date.now() - started) / 1000);
+    let res;
     try {
-      status = await call(`/jobs/${id}`);
-      if (status.submitted_at) started = Math.min(started, Date.parse(status.submitted_at));
-      setProgress(status);
-      if (status.status === "done") { clearInterval(timer); render(await call(`/jobs/${id}/results`)); }
-      else if (status.status === "failed" || status.status === "cancelled") {
-        clearInterval(timer); location.hash = ""; go("start");
-        fail(status.status === "cancelled" ? "The summary was cancelled." : `The record could not be summarised. ${status.error || ""}`);
-      }
-    } catch (e) { /* a missed poll is tried again */ }
+      const st = await call(`/jobs/${id}`, { timeout: 30000 });
+      if (!current()) return;
+      status = st; ready = st.status === "done";
+      if (st.submitted_at) started = Math.min(started, Date.parse(st.submitted_at));
+      showClock(); setProgress(st);
+      if (st.status === "failed" || st.status === "cancelled")
+        return stop(st.status === "cancelled" ? "The summary was cancelled." : `The record could not be summarised. ${st.error || ""}`);
+      if (ready) { res = await call(`/jobs/${id}/results`, { timeout: 120000 }); if (!current()) return; }
+      fails = 0;
+    } catch (e) {
+      if (!current()) return;
+      fails++;
+      const why = String(e.message || "The request failed").trim().replace(/[.\s]*$/, ".");
+      if (e.status === 404 || e.status === 410) return stop("This summary can no longer be found. It may have been removed. Upload the record again to make a new one.");
+      if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) return stop(why);
+      if (fails >= POLL_TRIES)
+        return stop(ready ? `The summary is ready but could not be loaded after ${fails} tries. ${why} Reload this page to try again.`
+                          : `The progress of this summary could not be checked after ${fails} tries. ${why} The summary may still be in progress: reload this page to look again.`, true);
+      $("workSub").textContent = `${why} Trying again.`;
+      timer = setTimeout(tick, Math.min(POLL_MAX_MS, POLL_MS * 2 ** fails));
+      return;
+    }
+    if (!ready) { timer = setTimeout(tick, POLL_MS); return; }
+    stopWatching();
+    try { render(res); }
+    catch (e) { go("start"); fail(`The summary is ready but could not be shown (${e.message}). Reload this page to try again.`); }
   };
-  tick(); timer = setInterval(tick, 1200);
+  showClock(); clockTimer = setInterval(showClock, 1000);
+  tick();
 }
 $("cancelBtn").onclick = async () => { if (jobId) { try { await call(`/jobs/${jobId}/cancel`, { method: "POST" }); } catch (e) { /* shown by the next poll */ } } };
-$("newBtn").onclick = () => { clearInterval(timer); jobId = null; status = null; location.hash = ""; $("file").value = ""; pick(null); go("start"); };
+$("newBtn").onclick = () => { stopWatching(); jobId = null; status = null; location.hash = ""; $("file").value = ""; pick(null); go("start"); };
 
 // ---------------------------------------------------------------- text with page references
 const PAGES = /\[\s*(?:[^\[\]]{0,60}?\s)?pp?\.\s*([\d,\s\-–.pand]+?)\s*\]|\(\s*pp?\.\s*([\d,\s\-–]+?)\s*\)/gi;
 const firstPage = (s) => { const m = String(s).match(/\d+/); return m ? Number(m[0]) : null; };
 function cite(label) {
   const clean = label.replace(/pp?\./gi, "").replace(/\s*-\s*/g, "–").replace(/\s+/g, " ").trim();
+  if (firstPage(clean) == null) return document.createTextNode(label);     // no page number: plain text, not a button that does nothing
   const b = el("button", "cite", "p. " + clean);
   b.dataset.page = firstPage(clean);
   b.title = "Show page " + clean + " of the record";
@@ -474,18 +523,27 @@ function render(res) {
 
   // identity findings and pages that belong to someone else, straight from the structured case facts
   const alerts = $("hAlerts"); alerts.replaceChildren();
-  const others = String(f.pages_of_another_patient || "").trim();
-  const findings = facts ? facts.table.rows.filter((r) => r.what_differs && !/^minimal/i.test(String(r.minimal_or_substantive || ""))) : [];
-  if (others || findings.length) {
-    const a = el("div", "alert " + (others ? "bad" : "warn"));
-    a.append(el("h3", null, others ? "Check who this record belongs to" : "Identity details differ within the record"));
+  // The list arrives joined with commas. Only entries with a page number count: "none" or "n/a" is no page.
+  const others = String(f.pages_of_another_patient || "").split(/\s*[,;]\s*/).filter((x) => /\d/.test(x));
+  // The findings list every version of the identity, the patient's own included, so it is not a list of
+  // differences by itself. It is shown as one only when the identity status says the differences matter;
+  // then the rows marked substantive are shown, or, if none is marked so, every row not marked minimal.
+  let findings = [];
+  if (facts && idStatus && idStatus !== "single" && !idStatus.startsWith("minimal")) {
+    const rows = facts.table.rows.filter((r) => r.what_differs), mark = (r) => String(r.minimal_or_substantive || "").trim();
+    findings = rows.filter((r) => /^substantive/i.test(mark(r)));
+    if (!findings.length) findings = rows.filter((r) => !/^minimal/i.test(mark(r)));
+  }
+  if (others.length || findings.length) {
+    const a = el("div", "alert " + (others.length ? "bad" : "warn"));
+    a.append(el("h3", null, others.length ? "Check who this record belongs to" : "Identity details differ within the record"));
     const ul = el("ul");
-    if (others) { const li = el("li"); li.append(document.createTextNode("Belongs to another patient and was left out: ")); others.split(/[,\s]+/).filter(Boolean).forEach((p) => li.append(cite(p))); ul.append(li); }
+    if (others.length) { const li = el("li"); li.append(document.createTextNode("Belongs to another patient and was left out: ")); others.forEach((p) => li.append(cite(p))); ul.append(li); }
     findings.forEach((r) => { const li = el("li"); li.append(document.createTextNode(String(r.what_differs) + " ")); String(r.pages || "").split(/,\s*/).filter((x) => /\d/.test(x)).slice(0, 6).forEach((p) => li.append(cite(p))); ul.append(li); });
     a.append(ul); alerts.append(a);
   }
   const took = status && status.finished_at ? (Date.parse(status.finished_at) - Date.parse(status.submitted_at)) / 1000 : (Date.now() - started) / 1000;
-  const steps = status ? status.progress.calls_done : 0;
+  const steps = status && status.progress ? status.progress.calls_done : 0;
   $("hRun").textContent = `Prepared in ${clock(took)}${steps ? ` from ${steps} model steps` : ""}. This summary presents what the record states and makes no recommendation. Verify against the source pages.`;
 
   const nav = $("nav"), main = $("sections"); nav.replaceChildren(el("div", "cap", "Sections")); main.replaceChildren();
@@ -517,7 +575,8 @@ function render(res) {
 }
 // The address keeps the job (#job=...), so a reload returns to this summary: section links scroll without changing it.
 function jump(e) { e.preventDefault(); const t = document.querySelector(e.currentTarget.getAttribute("href")); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); }
-function csv(t) { const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`; return [t.columns.map(q).join(","), ...t.rows.map((r) => t.columns.map((c) => q(r[c])).join(","))].join("\n"); }
+// A cell that a spreadsheet would read as a formula gets a leading apostrophe, so it stays text (the rule of the engine's own CSV download).
+function csv(t) { const q = (v) => { const s = String(v ?? ""); return `"${(/^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; }; return [t.columns.map(q).join(","), ...t.rows.map((r) => t.columns.map((c) => q(r[c])).join(","))].join("\n"); }
 function save(name, body, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([body], { type })); a.download = name; a.click(); URL.revokeObjectURL(a.href); }
 $("dlBtn").onclick = () => { const r = render.last; if (r) save(`${($("hName").textContent || "summary").replace(/[^\w .-]+/g, "_")} - summary.md`, r.sections.map((o) => `# ${pretty(o.name)}\n\n${o.text.trim()}`).join("\n\n") + "\n", "text/markdown"); };
 $("printBtn").onclick = () => window.print();
@@ -530,20 +589,29 @@ function spy() {
 // ---------------------------------------------------------------- source page
 function openViewer(page) {
   const file = render.last && render.last.file;
-  if (!file || !file.file_id || !page) return;
-  viewPage = Math.max(1, Math.min(page, file.pages || page));
-  $("vTitle").textContent = "Page " + viewPage; $("vOf").textContent = file.pages ? `of ${file.pages}` : "";
+  if (!file || !file.file_id || !Number.isFinite(page)) return;
+  // A reference to a page the file does not have shows no page at all: another page must never stand in for it.
+  const missing = page < 1 || (!!file.pages && page > file.pages);
+  viewPage = page < 1 ? 0 : missing ? file.pages + 1 : page;        // Previous and Next lead from here to the nearest real page
+  $("vTitle").textContent = "Page " + page;
+  $("vOf").textContent = missing ? "is not in this file" : file.pages ? `of ${file.pages}` : "";
   $("vPrev").disabled = viewPage <= 1; $("vNext").disabled = !!file.pages && viewPage >= file.pages;
-  const url = `${API}/files/${encodeURIComponent(file.file_id)}/pages/${viewPage}`;
   const pane = $("vPane"); pane.replaceChildren();
-  if (file.kind === "image") { const i = el("img"); i.src = url; i.alt = "Page " + viewPage; pane.append(i); }
-  else { const f = el("iframe"); f.title = "Page " + viewPage; f.src = url + "#toolbar=0&view=FitH"; pane.append(f); }
+  if (missing) {
+    const has = page < 1 || !file.pages ? "pages are numbered from 1" : `${file.name || "this file"} has ${file.pages === 1 ? "1 page" : file.pages + " pages"}`;
+    const note = el("p", null, `The summary refers to page ${page}, but ${has}. That page does not exist, so no page is shown for this reference.`);
+    note.style.padding = "22px"; note.style.margin = "0"; pane.append(note);
+  } else {
+    const url = `${API}/files/${encodeURIComponent(file.file_id)}/pages/${viewPage}`;
+    if (file.kind === "image") { const i = el("img"); i.src = url; i.alt = "Page " + viewPage; pane.append(i); }
+    else { const f = el("iframe"); f.title = "Page " + viewPage; f.src = url + "#toolbar=0&view=FitH"; pane.append(f); }
+  }
   $("viewer").classList.add("open"); document.body.classList.add("viewing");
-  document.querySelectorAll(".cite").forEach((c) => c.classList.toggle("on", Number(c.dataset.page) === viewPage));
+  document.querySelectorAll(".cite").forEach((c) => c.classList.toggle("on", Number(c.dataset.page) === page));
 }
 function closeViewer() { $("viewer").classList.remove("open"); document.body.classList.remove("viewing"); document.querySelectorAll(".cite.on").forEach((c) => c.classList.remove("on")); }
 $("vClose").onclick = closeViewer; $("vPrev").onclick = () => openViewer(viewPage - 1); $("vNext").onclick = () => openViewer(viewPage + 1);
-document.addEventListener("keydown", (e) => { if (!$("viewer").classList.contains("open")) return; if (e.key === "Escape") closeViewer(); if (e.key === "ArrowLeft") openViewer(viewPage - 1); if (e.key === "ArrowRight") openViewer(viewPage + 1); });
+document.addEventListener("keydown", (e) => { if (!$("viewer").classList.contains("open")) return; if (e.key === "Escape") closeViewer(); if (e.key === "ArrowLeft" && !$("vPrev").disabled) openViewer(viewPage - 1); if (e.key === "ArrowRight" && !$("vNext").disabled) openViewer(viewPage + 1); });
 
 // ---------------------------------------------------------------- begin
 loadFlow().then(() => { const m = location.hash.match(/job=([\w-]+)/); if (m) { go("work"); setProgress({ status: "queued" }); watch(m[1]); } });

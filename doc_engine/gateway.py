@@ -28,12 +28,15 @@ def make_client(cfg: Section) -> AsyncAnthropic:
     max_conn = int(cfg.gateway.get("max_connections", 512))
     timeout = float(cfg.gateway.get("request_timeout_s", 600))
     limits = httpx2.Limits(max_connections=max_conn, max_keepalive_connections=max_conn, keepalive_expiry=30.0)
-    http_client = DefaultAsyncHttpxClient(limits=limits, timeout=httpx2.Timeout(timeout, connect=30.0))
+    # The SDK puts its own timeout on every request, and that replaces the http client's. Given the plain
+    # number it made the connect timeout as long as the whole request, so both get the same object.
+    limit = httpx2.Timeout(timeout, connect=30.0)
+    http_client = DefaultAsyncHttpxClient(limits=limits, timeout=limit)
     client = AsyncAnthropic(
         base_url=cfg.gateway.base_url,
         auth_token="resolved-per-request",  # replaced on every request by auth_headers()
         max_retries=0,
-        timeout=timeout,
+        timeout=limit,
         http_client=http_client,
     )
     log.info("gateway client: base_url=%s max_retries=0 timeout=%ss http max_connections=%d",
@@ -175,7 +178,19 @@ async def execute_call(client: AsyncAnthropic, cfg: Section, params: dict, *, st
                         if on_progress is not None and now - last_report >= 1.0:
                             last_report = now
                             await on_progress(int(chars / 3.6))
-                msg = await stream.get_final_message()
+                try:
+                    msg = await stream.get_final_message()
+                except AssertionError:
+                    # The SDK asserts that a message was started. A body that closed before any event (an
+                    # empty or non-stream answer from a proxy) has none.
+                    msg = None
+            if msg is None:
+                # Nothing of a reply arrived, which says nothing about the request: it is sent again.
+                res.outcome = "transient"
+                res.error = {"message": "the streamed reply ended before any message was received"}
+                res.done_at = _now()
+                res.duration_s = time.monotonic() - t0
+                return res
             if getattr(msg, "stop_reason", None) is None:
                 # The stream closed before the reply said how it ended: part of a reply, not a reply.
                 res.outcome = "transient"

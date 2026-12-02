@@ -14,6 +14,7 @@ Rules kept from the POC:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import os
@@ -185,7 +186,11 @@ class Worker:
                 if row and row["n"]:
                     log.warning("returned %d task(s) to the queue after a lost worker or lease", row["n"])
                     self.nudge()
-                await self._fail_lost_too_often()      # every round, so one left by a stopped process is picked up
+                # de_reap cancels a call whose job has ended and releases nothing behind it. Every round, so
+                # calls left waiting by a worker that died half way are picked up too.
+                if await self.db.execute(_RELEASE_BEHIND_CANCELLED):
+                    self.nudge()
+                await self._fail_lost_too_often()     # every round, so one left by a stopped process is picked up
                 await self.db.execute("DELETE FROM workers WHERE heartbeat_at < clock_timestamp() - interval '10 minutes'")
             except Exception as e:
                 log.warning("reaper failed: %s", e)
@@ -305,8 +310,11 @@ class Worker:
 
     async def _run(self, task: dict, reservation_id: int) -> None:
         tid = task["task_id"]
+        answered: CallResult | None = None
+        label: str | None = None
         try:
             res, parsed, thinking = await self._call(task)
+            answered, label = res, thinking
             await self._record_in_lane(task, reservation_id, res, parsed, thinking)
         except asyncio.CancelledError:
             await asyncio.shield(self._return_to_queue(task, reservation_id, "cancelled"))
@@ -318,11 +326,19 @@ class Worker:
             await self._return_to_queue(task, reservation_id, "error")
         except Exception as e:
             log.exception("task %s failed inside the worker", tid)
-            res = CallResult(outcome="permanent", error={"message": f"worker error: {type(e).__name__}: {e}"})
-            from datetime import datetime, timezone
-            res.sent_at = res.done_at = datetime.now(timezone.utc)
+            note = f"worker error: {type(e).__name__}: {e}"
+            if answered is not None:
+                # The call was made and answered; it was recording the answer that failed, and that
+                # transaction was rolled back. The call is still failed, but with its own times, tokens and
+                # request id, so its cost is stored and the ledger is charged what the gateway charged.
+                res = dataclasses.replace(answered, outcome="permanent",
+                                          error={"message": note, "call_outcome": answered.outcome})
+            else:
+                res = CallResult(outcome="permanent", error={"message": note})
+                from datetime import datetime, timezone
+                res.sent_at = res.done_at = datetime.now(timezone.utc)
             try:
-                await self._record(task, reservation_id, res, None, None)
+                await self._record(task, reservation_id, res, None, label)
             except Exception:
                 log.exception("could not record the failure of task %s", tid)
                 await self._return_to_queue(task, reservation_id, "error")
@@ -423,11 +439,14 @@ class Worker:
         res = await execute_call(self.client, self.cfg, params, streaming=streaming, is_warmup=is_warmup,
                                  on_progress=progress if streaming else None)
         res.request_bytes = size
+        # Postgres stores no NUL character, in text or in jsonb. A reply that holds one (the model can write
+        # the JSON escape \u0000) could not be recorded at all, so the character is dropped.
+        res.text = _no_nul(res.text)
 
         parsed = None
         if res.outcome == "ok" and not is_warmup and step["output"]["type"] == "schema":
             try:
-                parsed = prompts.extract_json(res.text)
+                parsed = _no_nul(prompts.extract_json(res.text))
                 jsonschema.validate(parsed, flows.json_schema(step["output"]["fields"]))
             except Exception as e:
                 res.outcome = "invalid"
@@ -475,8 +494,11 @@ class Worker:
             # kept (the call was paid for) and nothing else changes.
             cur = await conn.execute("SELECT state, reservation_id FROM tasks WHERE task_id = %s FOR UPDATE", (tid,))
             now = await cur.fetchone()
-            actual_out: float | None = float(res.output_tokens) if res.outcome in ("ok", "invalid", "empty", "refusal") else 0.0
-            counted_in: float | None = float(res.counted_input) if res.outcome in ("ok", "invalid", "empty", "refusal") else 0.0
+            # A reply that arrived and could then not be recorded is stored as 'permanent' with the tokens it
+            # used (see _run). No other 'permanent', '429' or 'transient' result carries any.
+            used = res.outcome in ("ok", "invalid", "empty", "refusal") or bool(res.output_tokens or res.counted_input)
+            actual_out: float | None = float(res.output_tokens) if used else 0.0
+            counted_in: float | None = float(res.counted_input) if used else 0.0
             if now is None or now["state"] != "running" or now["reservation_id"] != reservation_id:
                 await planner.emit(conn, "task_late_reply", job_id=job_id, node_id=nid, task_id=tid, model=model,
                                    data={"outcome": res.outcome, "output_tokens": res.output_tokens})
@@ -581,6 +603,9 @@ class Worker:
                 "WHERE j.job_id = t.job_id AND j.state IN ('queued', 'running')) THEN 'cancelled' ELSE 'ready' END, "
                 "lease_owner = NULL, lease_expires_at = NULL, reservation_id = NULL "
                 "WHERE t.task_id = %s AND t.state = 'running' AND t.lease_owner = %s", (task["task_id"], self.worker_id))
+            # Calls of other jobs can be waiting for this one as the first of a wave. If it was just cancelled,
+            # its reply will never be recorded, so they are released here. No result is read (see Db.tx).
+            await conn.execute(_RELEASE_BEHIND_CANCELLED + " AND g.task_id = %s", (task["task_id"],))
             # The cancelled call may still complete at the gateway, so keep its expected output in the level.
             cur = await conn.execute("SELECT counted_output, counted_input FROM reservations WHERE reservation_id = %s",
                                      (reservation_id,))
@@ -612,6 +637,25 @@ class Worker:
                 "loop_lag_ms": dist(self.loop_lag_ms),
                 "process_cpu_percent": {"last_5s": round(self.cpu_recent), "peak": round(self.cpu_peak)},
                 "checks": dict(self.stats)}
+
+
+# Calls still waiting for a call that was cancelled become ready: a cancelled call never finishes, so nothing
+# else would release them. Warm-ups are left out; they are never cancelled while in flight, and ending one
+# takes planner.warm_lock.
+_RELEASE_BEHIND_CANCELLED = (
+    "UPDATE tasks w SET state = 'ready', gate_task_id = NULL FROM tasks g "
+    "WHERE w.state = 'waiting' AND w.gate_task_id = g.task_id AND g.state = 'cancelled' AND g.kind <> 'warmup'")
+
+
+def _no_nul(value: Any) -> Any:
+    """The value without NUL characters: in a string, and in every string and key of lists and objects."""
+    if isinstance(value, str):
+        return value.replace("\x00", "") if "\x00" in value else value
+    if isinstance(value, list):
+        return [_no_nul(v) for v in value]
+    if isinstance(value, dict):
+        return {_no_nul(k): _no_nul(v) for k, v in value.items()}
+    return value
 
 
 def _retry_delay(cfg: Section, attempts_so_far: int) -> float:

@@ -107,20 +107,34 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._reply(status, data, {k: got[k] for k in got.keys() if k.lower() in PASS_BACK})
 
-    def do_GET(self) -> None:
+    def _plain(self, path: str) -> bool:
+        """Whether a path can only mean what it says. The path is forwarded as it came, and a hop in front of
+        the engine may resolve dot segments or decode an encoded slash. A path that could then leave /api/v1/
+        is refused here: dot segments, empty segments, backslashes, and the encoded forms of ".", "/", "\\"
+        and "%" itself."""
+        low = path.lower()
+        return not ("\\" in path or "//" in path or ".." in path or "." in path.split("/")
+                    or any(code in low for code in ("%2e", "%2f", "%5c", "%25")))
+
+    def _api(self) -> bool:
+        """True for a request under /api/v1/ that may be forwarded. Other requests are answered here."""
         path = self.path.split("?")[0]
-        if path.startswith("/api/v1/"):
-            self._forward("GET")
-        elif path in ("/", "/index.html"):
+        if path.startswith("/api/v1/") and self._plain(path):
+            return True
+        if self.command != "GET":
+            self.close_connection = True              # the body, if any, is not read
+        self._reply(404, b"not found", {"Content-Type": "text/plain"})
+        return False
+
+    def do_GET(self) -> None:
+        if self.path.split("?")[0] in ("/", "/index.html"):
             self._page()
-        else:
-            self._reply(404, b"not found", {"Content-Type": "text/plain"})
+        elif self._api():
+            self._forward("GET")
 
     def do_POST(self) -> None:
-        if self.path.split("?")[0].startswith("/api/v1/"):
+        if self._api():
             self._forward("POST")
-        else:
-            self._reply(404, b"not found", {"Content-Type": "text/plain"})
 
 
 def main() -> int:

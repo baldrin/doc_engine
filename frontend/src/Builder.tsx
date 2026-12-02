@@ -94,7 +94,7 @@ const nodeTypes = { source: FlowNode, step: FlowNode, output: FlowNode };
 
 function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd, target }: EdgeProps<FEdge>) {
   const { estimate, selectedEdge } = useContext(BuilderCtx);
-  const { setEdges } = useReactFlow();
+  const { setEdges, setNodes } = useReactFlow();
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   const ref = data?.role === "reference";
   const ins = ref ? undefined : data?.instruction;
@@ -115,7 +115,12 @@ function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     const v = data?.rule?.value ? String(data.rule.value) : ruleText(data?.rule);
     sub = per ? `${v} · ${fmtInt(per.items_in)} → ${per.learned || !estimate?.assumed_filter_ratio ? "" : "~"}${fmtInt(per.items_kept)}` : v;
   }
-  const select = () => setEdges((es) => es.map((e) => ({ ...e, selected: e.id === id })));
+  // The chip is not part of the line's own click area, so selecting it must also let go of a selected block:
+  // otherwise Delete would remove that block too, and the panel would stay on it.
+  const select = () => {
+    setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
+    setEdges((es) => es.map((e) => ({ ...e, selected: e.id === id })));
+  };
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd}
@@ -386,7 +391,7 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
           <div className="field">
             <label htmlFor="m-exp">Expected output tokens per call</label>
             <input id="m-exp" className="input" type="number" min={1} placeholder={`${Math.round(0.6 * d.max_tokens)} (60% of max)`}
-              value={d.expected_output ?? ""} onChange={(e) => update({ expected_output: e.target.value ? Number(e.target.value) : null })} />
+              value={d.expected_output ?? ""} onChange={(e) => { const v = Number(e.target.value); update({ expected_output: e.target.value && Number.isFinite(v) && v >= 1 ? v : null }); }} />
             <p className="hint">The scheduler counts each call in flight at this size until it has seen three real calls of this step.
               {per?.learned ? ` Learned so far: about ${fmtInt(per.out_per)} tokens.` : ""}</p>
           </div>
@@ -549,6 +554,10 @@ function DocPicker({ docs, value, onChange, onUploaded, label = "File" }: { docs
 
 // ---------------------------------------------------------------- the builder
 
+// Browsers refuse a keepalive request when the bodies of all such requests in flight pass 64 KiB (65,536 bytes).
+const KEEPALIVE_MAX = 60_000;
+const draftBytes = (name: string, graph: unknown, revision?: number): number => new Blob([JSON.stringify({ name, graph, revision })]).size;
+
 function BuilderInner({ flowId }: { flowId: string }) {
   const cfg = useConfig();
   const rf = useReactFlow();
@@ -640,7 +649,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const unusedInputs = useMemo(() => {
     const used = new Set<string>();
     graph.nodes.forEach((n) => [n.data?.system, n.data?.instructions].forEach((t) => placeholdersIn(t).forEach((k) => used.add(k))));
-    graph.edges.forEach((e) => { const v = e.data?.rule?.value; (Array.isArray(v) ? v : [v]).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k))); });
+    graph.edges.forEach((e) => { if (e.data?.instruction !== "filter") return; const v = e.data?.rule?.value; (Array.isArray(v) ? v : [v]).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k))); });
     return new Set(inputs.filter((i) => !used.has(valueKey(i.name))).map((i) => i.name));
   }, [graph, inputs]);
   const renameInput = useCallback((from: string, to: string) => {
@@ -696,10 +705,25 @@ function BuilderInner({ flowId }: { flowId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphKey, posKey, name, ready]);
   // An edit made just before leaving the builder, or closing the tab, is saved on the way out.
+  // Leaving the builder inside the app is an ordinary save: the page lives on. Only a page that is going away
+  // needs keepalive, and a browser refuses that for a large flow (see putDraft), so then it asks before leaving.
+  const latest = useRef({ name, graph });
+  latest.current = { name, graph };
   useEffect(() => {
-    const flush = () => { const s = pendingSave.current; if (s) s(true); };
-    window.addEventListener("pagehide", flush);
-    return () => { window.removeEventListener("pagehide", flush); flush(); };
+    const hide = () => { const s = pendingSave.current; if (s) s(true); };
+    const warn = (e: BeforeUnloadEvent) => {
+      if (!pendingSave.current || draftBytes(latest.current.name, latest.current.graph) <= KEEPALIVE_MAX) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("beforeunload", warn);
+      const s = pendingSave.current;
+      if (s) s();
+    };
   }, []);
   // Backspace and Delete remove the selected block only while the canvas has the focus, not from a button
   // or a tab in the panel beside it.
@@ -867,6 +891,8 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const putDraft = (n: string, g: unknown, keepalive = false): Promise<void> => {
     const revision = inFlight.current ? undefined : rev.current ?? undefined;
     inFlight.current++;
+    // A browser refuses a keepalive request above 64 KiB, so a large draft goes out as an ordinary request.
+    if (keepalive && draftBytes(n, g, revision) > KEEPALIVE_MAX) keepalive = false;
     return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: { name: n, graph: g, revision }, keepalive })
       .then((f) => { rev.current = f.revision ?? rev.current; })
       .finally(() => { inFlight.current--; });
