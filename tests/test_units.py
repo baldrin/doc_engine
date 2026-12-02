@@ -522,8 +522,13 @@ def test_fictional_prior_authorization_record():
     from pypdf import PdfReader
     from doc_engine import sample_pa_record as pa
 
+    import random
     name, pdf = pa.build()
-    assert name.endswith(".pdf") and pdf == pa.build()[1]
+    assert name.endswith(".pdf")
+    # The pages are the same every time. (The PDF file itself carries the time it was written.)
+    first = pa.pages()[0]
+    assert (pa.render(random.Random("42:pa:0"), 1, 30, first).tobytes()
+            == pa.render(random.Random("42:pa:0"), 1, 30, first).tobytes())
     assert len(PdfReader(io.BytesIO(pdf)).pages) == len(pa.pages()) == pa.ANSWERS["pages"] == 30
     cited = [p for v in pa.ANSWERS["visits"] for p in v["pages"]] + [x["page"] for x in pa.ANSWERS["identity"]["variants"]]
     assert all(1 <= p <= 30 for p in cited)
