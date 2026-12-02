@@ -470,3 +470,13 @@ pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono
 .api-row { display: flex; flex-direction: column; font-size: 13px; overflow-wrap: anywhere; }
 .api-row span { color: var(--muted); font-size: 12px; }
 @media (max-width: 720px) { .api-needs { grid-template-columns: 1fr; } }
+
+/* Markdown written by a model, shown on the Results screen */
+.doc ol { margin: 0 0 10px; padding-left: 24px; }
+.doc hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
+.doc code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); border-radius: 4px; padding: 1px 5px; }
+.doc p.kv { margin: 0 0 5px; }
+.doc p.kv strong { font-size: 12px; letter-spacing: 0.04em; color: var(--muted-2); margin-right: 4px; }
+.doc .tbl-wrap.md { margin: 8px 0 18px; border-radius: 10px; }
+.doc .tbl-wrap.md .table td { vertical-align: top; line-height: 1.45; }
+.doc .tbl-wrap.md .table th { white-space: normal; }

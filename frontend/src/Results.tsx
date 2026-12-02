@@ -43,6 +43,8 @@ function resolve(name: string | undefined, c: CiteCtx): Input | undefined {
 }
 
 function inline(text: string, c: CiteCtx, key: string): ReactNode[] {
+  // [p. 8, p. 22] is one reference to two pages: written as [p. 8, 22] it is read as such.
+  text = text.replace(/\[(pp?\.[^\[\]]*)\]/gi, (_, inner: string) => `[${inner.replace(/,\s*pp?\.\s*/gi, ", ")}]`);
   const multi = c.inputs.length > 1;
   const out: ReactNode[] = [];
   let last = 0;
@@ -64,25 +66,77 @@ function inline(text: string, c: CiteCtx, key: string): ReactNode[] {
   return out;
 }
 function bold(text: string, key: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") ? <strong key={`${key}-${i}`}>{part.slice(2, -2)}</strong> : <span key={`${key}-${i}`}>{part}</span>);
+  // **bold**, *italic* or _italic_, and `code`
+  return text.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\b_[^_\s][^_]*_\b|`[^`]+`)/g).map((part, i) => {
+    const k = `${key}-${i}`;
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return <strong key={k}>{part.slice(2, -2)}</strong>;
+    if (part.length > 2 && ((part.startsWith("*") && part.endsWith("*")) || (part.startsWith("_") && part.endsWith("_")))) return <em key={k}>{part.slice(1, -1)}</em>;
+    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return <code key={k}>{part.slice(1, -1)}</code>;
+    return <span key={k}>{part}</span>;
+  });
 }
 
-/** A small renderer for the headings, bullets and paragraphs models write. */
+const tableRow = (line: string): string[] | null => {
+  const t = line.trim();
+  if (!t.startsWith("|") || t.length < 3) return null;
+  return t.replace(/^\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim());
+};
+const isRule = (cells: string[]) => cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+
+/** Renders the Markdown that models write: headings, lists, tables, labelled lines, bold and italic.
+ *  Page references stay links. Nothing is inserted as HTML. */
 function Rendered({ text, c }: { text: string; c: CiteCtx }) {
   const blocks: ReactNode[] = [];
   let list: ReactNode[] = [];
-  const flush = () => { if (list.length) { blocks.push(<ul key={`ul${blocks.length}`}>{list}</ul>); list = []; } };
+  let ordered = false;
+  let table: string[][] = [];
+  const flushList = () => {
+    if (!list.length) return;
+    blocks.push(ordered ? <ol key={`l${blocks.length}`}>{list}</ol> : <ul key={`l${blocks.length}`}>{list}</ul>);
+    list = [];
+  };
+  const flushTable = () => {
+    if (!table.length) return;
+    const k = `t${blocks.length}`;
+    const hasHead = table.length > 1 && isRule(table[1]);
+    const head = hasHead ? table[0] : null;
+    const rows = (hasHead ? table.slice(2) : table).filter((r) => !isRule(r));
+    blocks.push(
+      <div className="tbl-wrap md" key={k}>
+        <table className="table">
+          {head ? <thead><tr>{head.map((h, i) => <th key={i}>{inline(h, c, `${k}h${i}`)}</th>)}</tr></thead> : null}
+          <tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((cell, ci) => <td key={ci}>{inline(cell, c, `${k}r${ri}c${ci}`)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>);
+    table = [];
+  };
+  const flush = () => { flushList(); flushTable(); };
   text.split("\n").forEach((raw, i) => {
     const line = raw.trimEnd();
     const k = `l${i}`;
-    if (!line.trim()) { flush(); return; }
-    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    const cells = tableRow(line);
+    if (cells) { flushList(); table.push(cells); return; }
+    flushTable();
+    if (!line.trim()) { flushList(); return; }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flush(); blocks.push(<hr key={k} />); return; }
+    const h = line.match(/^(#{1,5})\s+(.*)$/);
     if (h) { flush(); blocks.push(h[1].length <= 2 ? <h2 key={k}>{inline(h[2], c, k)}</h2> : <h3 key={k}>{inline(h[2], c, k)}</h3>); return; }
-    const b = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
-    if (b) { list.push(<li key={k}>{inline(b[1], c, k)}</li>); return; }
-    if (/^[A-Z][A-Za-z ,&/]{2,40}:?$/.test(line.trim()) && line.trim().split(" ").length <= 5) { flush(); blocks.push(<h3 key={k}>{line.trim().replace(/:$/, "")}</h3>); return; }
-    flush();
+    const num = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const bul = line.match(/^\s*[-*•]\s+(.*)$/);
+    if (num || bul) {
+      if (list.length && ordered !== !!num) flushList();
+      ordered = !!num;
+      list.push(<li key={k}>{inline((num || bul)![1], c, k)}</li>);
+      return;
+    }
+    // A line that is only a short title, or only a label in capitals, reads as a heading.
+    if (/^[A-Z][A-Za-z0-9 ,&/()'-]{2,60}:?$/.test(line.trim()) && (line.trim().split(" ").length <= 6 || line.trim() === line.trim().toUpperCase())) {
+      flush(); blocks.push(<h3 key={k}>{line.trim().replace(/:$/, "")}</h3>); return;
+    }
+    flushList();
+    // LABEL: value  ->  the label stands out, as on a form
+    const lab = line.match(/^\s*((?:\*\*)?[A-Z][A-Z0-9 /&()'-]{1,44}(?:\*\*)?):\s+(.+)$/);
+    if (lab) { blocks.push(<p key={k} className="kv"><strong>{lab[1].replace(/\*\*/g, "")}:</strong> {inline(lab[2], c, k)}</p>); return; }
     blocks.push(<p key={k}>{inline(line, c, k)}</p>);
   });
   flush();
