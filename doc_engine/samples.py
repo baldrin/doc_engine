@@ -741,6 +741,14 @@ SAMPLE_FLOWS = [
      "Three documents: reads the order and the delivery note, then checks each invoice page against both.",
      three_way_flow),
 ]
+def _pa_summary_flow() -> dict:
+    from . import medical_summary_flow       # imported here to keep this module's imports simple
+    return medical_summary_flow.flow()
+
+
+SAMPLE_FLOWS.append(("flow_sample_pa_summary", "Medical record summary for prior authorization",
+                     "Four focused extractors, then one section per step, assembled into one cited summary. "
+                     "Runs on the fictional prior authorization record.", _pa_summary_flow))
 SAMPLE_DOCS = [("medical", 150), ("medical", 24), ("contract", 60)]
 
 
