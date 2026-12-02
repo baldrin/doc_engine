@@ -184,10 +184,19 @@ def parse_values(items: list[str]) -> dict[str, Any]:
 
 
 def save_results(res: dict, folder: Path) -> list[Path]:
-    """Writes results.json, one .md per output with text, and one .csv per output with a table."""
+    """Writes results.json, one .md per output with text, one .csv per output with a table, and, when a flow
+    returns several text outputs, all-sections.md with them joined in order."""
     folder.mkdir(parents=True, exist_ok=True)
     written = [folder / "results.json"]
     written[0].write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+    # A flow may return its document as several outputs, one per section, in reading order. Putting them one
+    # after another is the caller's job, and this is all it takes.
+    parts = [f'# {o.get("name") or "Output"}\n\n{o["text"].strip()}' for o in res.get("outputs", [])
+             if o.get("format") == "text" and (o.get("text") or "").strip()]
+    if len(parts) > 1:
+        p = folder / "all-sections.md"
+        p.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+        written.append(p)
     for o in res.get("outputs", []):
         base = safe_name(o.get("name") or "output")
         if o.get("text"):

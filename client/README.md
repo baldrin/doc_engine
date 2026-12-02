@@ -72,3 +72,4 @@ The command ends with exit code 0 when every job is done, and 1 otherwise.
 | `results.json` | The whole reply of the results address. |
 | `<output name>.md` | The text of each output that has text. |
 | `<output name>.csv` | The table of each output fed by a step with a schema. |
+| `all-sections.md` | When a flow returns several text outputs: all of them, one after another in the flow's order. A flow can return a document as one output per section; joining them is the caller's job, and this file is that join. |

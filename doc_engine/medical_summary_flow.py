@@ -10,14 +10,15 @@ pages and one very long prompt at the end. First version, agreed with the owner 
 
 Shape: four extractors read every group of pages and return records with page numbers; one step settles the
 facts every section depends on (who the patient is, which dates can be trusted, what is being requested);
-five steps write one section each, side by side; one step writes the flags; one assembles the document.
+five steps write one section each, side by side; one step writes the flags. Each section is an output of its
+own: no step retypes them into one document (the first run did, and that step alone overran 12,000 tokens).
 """
 from __future__ import annotations
 
 FLOW_ID = "flow_sample_pa_summary"
 FLOW_NAME = "Medical record summary for prior authorization"
 FLOW_DESCRIPTION = ("Four focused extractors, then one section per step: demographics, clinical picture, results, "
-                    "medications, plan of care and documentation flags, assembled into one cited summary.")
+                    "medications, plan of care and documentation flags, each returned as its own cited output.")
 
 # Shared by every step. It carries the rules of the existing application's system prompt that still apply.
 RULES = """You work on medical records sent with a prior authorization request for a medication. A pharmacy nurse will read the result and decide. You extract, organise and flag. You never recommend, never interpret, and never say whether anything is adequate, sufficient, concerning or likely.
@@ -33,6 +34,13 @@ Rules that always apply:
 PAGES = """Page numbers: each page you are shown has a strip along its top edge reading [ORIGINAL DOCUMENT PAGE N]. That is the page number to record, and the only one. Ignore every other number on the page: fax page counts, "Page 2 of 3" in a corner, printed page numbers."""
 
 RECORDS = """You are given the records that earlier steps extracted from every group of pages. Neighbouring groups overlap by one page, so the same fact can appear twice: report it once, with its page. Each record carries the page it came from; cite pages from those values only."""
+
+# The whole summary is meant to stay near 3,500 words. Each section gets a share of that.
+def _brief(words: int) -> str:
+    return (f"\n\nLength: this part must not exceed about {words} words, and shorter is better. State each fact once. "
+            "No sentence longer than 30 words. Keep every clinical term, value, date and code, and drop connecting prose. "
+            "A table cell holds a few words or one sentence, never a paragraph.")
+
 
 # ---------------------------------------------------------------- extractors
 
@@ -131,10 +139,12 @@ S_DEMOGRAPHICS = RULES + "\n\n" + RECORDS + """
 
 Your task: write SECTION 1, PATIENT DEMOGRAPHICS. The material is the patient and request records. The reference is the case facts.
 
-Write these lines, one item per line, each with its page citation:
+Begin with two lines taken from the case facts: REQUESTED MEDICATION (name in bold, with dose and frequency) and PRESCRIBER.
+
+Then write these lines, one item per line, each with its page citation:
 NAME, DATE OF BIRTH, AGE (from the case facts, with the as-of date in brackets), MEMBER ID, IDENTITY (the status from the case facts, and when it is not "single", one line per version saying what differs and on which pages), ALLERGIES, ADVERSE DRUG REACTIONS, CLINICAL ALERTS, TRANSPLANT STATUS, INSURANCE.
 
-If allergies or reactions are stated differently in different places, give each version with its page. Leave out anything from a page that the case facts say belongs to another patient. Write NOT DOCUMENTED for an item the record does not give."""
+If allergies or reactions are stated differently in different places, give each version with its page. Leave out anything from a page that the case facts say belongs to another patient. Write NOT DOCUMENTED for an item the record does not give.""" + _brief(250)
 
 S_CLINICAL = RULES + "\n\n" + RECORDS + """
 
@@ -165,7 +175,7 @@ Past Medical History: a table with the columns Condition, ICD-10, Source, Pages.
 
 Additional Clinical Conditions: conditions mentioned only in a note, not in any list. Same columns.
 
-Past Surgical History: a table with the columns Procedure, Year, Pages."""
+Past Surgical History: a table with the columns Procedure, Year, Pages.""" + _brief(1300)
 
 S_RESULTS = RULES + "\n\n" + RECORDS + """
 
@@ -183,7 +193,7 @@ Imaging Results: a table with the columns Study, Date, Impression, Read by, Page
 
 Procedures and Pathology: a table with the columns Study, Date, Findings, Signed by, Pages.
 
-Omit a table, heading included, when there is nothing for it."""
+Omit a table, heading included, when there is nothing for it.""" + _brief(700)
 
 S_MEDS = RULES + "\n\n" + RECORDS + """
 
@@ -195,7 +205,7 @@ Previously Tried Medications: a table with the columns Medication, Dose, Start, 
 
 Pharmacy Fill History: one line naming the pharmacy and the period, then a table with the columns Medication, Fill date, Days supply, Quantity, Prescriber, Pages. Newest first.
 
-Write the requested medication's name in bold wherever it appears. Omit a table, heading included, when there is nothing for it."""
+Write the requested medication's name in bold wherever it appears. Omit a table, heading included, when there is nothing for it.""" + _brief(600)
 
 S_PLAN = RULES + "\n\n" + RECORDS + """
 
@@ -204,7 +214,7 @@ Your task: write SECTION 4, PLAN OF CARE. The material is the clinical records. 
 Use the plan from the most recent visit to a physician only. Write these lines, each with its page citation:
 PHYSICIAN, DATE, TREATMENT PLAN (at most five short points), CLINICAL RATIONALE (at most two sentences), EXPECTED OUTCOMES (at most two sentences), FOLLOW-UP PLAN (at most two sentences).
 
-Write NOT DOCUMENTED for a line the visit does not give. Write the requested medication's name in bold."""
+Write NOT DOCUMENTED for a line the visit does not give. Write the requested medication's name in bold.""" + _brief(200)
 
 S_FLAGS = RULES + "\n\n" + RECORDS + """
 
@@ -218,22 +228,7 @@ Patient Identity Alerts: omit when the identity status is "single". Otherwise on
 
 Contradictions: numbered. Compare the records with each other: allergies, medication dates and reasons, tobacco and other history, doses, diagnoses, dates. For each contradiction give VERSION 1 and VERSION 2, each with its page. Do not say which is right. A value that changes from one date to a later date is a change over time, not a contradiction.
 
-Report only what the records show. Do not list as a gap something that is simply not part of a medical record."""
-
-ASSEMBLE = """You assemble a finished document from sections that other steps wrote. You do not rewrite, shorten, correct or reorder anything inside a section.
-
-Write the document in this order:
-1. The line: MEDICAL RECORD SUMMARY
-2. A notice in italics: This summary was prepared by software from the submitted records. It presents what the records state and makes no recommendation. Verify against the source pages before relying on it.
-3. REQUESTED MEDICATION and PRESCRIBER, one line each, from the case facts.
-4. SECTION 1: PATIENT DEMOGRAPHICS
-5. SECTION 2: CLINICAL PICTURE, followed by the labs, imaging and diagnostic results as its last part
-6. SECTION 3: MEDICATION HISTORY
-7. SECTION 4: PLAN OF CARE
-8. DOCUMENTATION FLAGS
-
-Copy each section exactly as given, including every page citation and every table. Add the section headings above if a section does not already begin with one. Leave out a section that is empty. Add nothing else: no introduction, no closing remark, no commentary."""
-
+Report only what the records show. Do not list as a gap something that is simply not part of a medical record.""" + _brief(500)
 
 def _node(nid: str, typ: str, x: int, y: int, data: dict) -> dict:
     return {"id": nid, "type": typ, "position": {"x": x, "y": y}, "data": data}
@@ -346,12 +341,17 @@ def flow() -> dict:
         _writer("s_meds", 1120, 550, "Section 3: Medication history", S_MEDS, 4000, 1400),
         _writer("s_plan", 1120, 720, "Section 4: Plan of care", S_PLAN, 1500, 450),
         _writer("s_flags", 1120, 890, "Documentation flags", S_FLAGS, 4000, 1300, thinking="low"),
-        _writer("assemble", 1520, 380, "Assemble the summary", ASSEMBLE, 12000, 7500,
-                instructions="Assemble the document."),
-        _node("out_summary", "output", 1840, 390, {"title": "Medical record summary", "format": "text"}),
-        _node("out_facts", "output", 1120, -120, {"title": "Case facts", "format": "table"}),
-        _node("out_labs", "output", 320, 1010, {"title": "Results as extracted", "format": "table"}),
-        _node("out_meds", "output", 320, 860, {"title": "Medications as extracted", "format": "table"}),
+        # No step retypes the sections into one document: each section is an output of its own, and whoever
+        # asked for the summary reads them in this order (outputs are returned top to bottom).
+        _node("out_demo", "output", 1460, 50, {"title": "1. Patient demographics", "format": "text"}),
+        _node("out_clinical", "output", 1460, 220, {"title": "2. Clinical picture", "format": "text"}),
+        _node("out_results", "output", 1460, 390, {"title": "2b. Labs, imaging and diagnostics", "format": "text"}),
+        _node("out_medhist", "output", 1460, 560, {"title": "3. Medication history", "format": "text"}),
+        _node("out_plan", "output", 1460, 730, {"title": "4. Plan of care", "format": "text"}),
+        _node("out_flags", "output", 1460, 900, {"title": "5. Documentation flags", "format": "text"}),
+        _node("out_facts", "output", 1460, 1070, {"title": "Case facts", "format": "table"}),
+        _node("out_labs", "output", 1460, 1390, {"title": "Results as extracted", "format": "table"}),
+        _node("out_meds", "output", 1460, 1230, {"title": "Medications as extracted", "format": "table"}),
     ]
     window = {"instruction": "map", "window": 4, "overlap": 1}
     ref = {"role": "reference"}
@@ -371,11 +371,9 @@ def flow() -> dict:
         # flags last: they compare everything
         _edge("g1", "x_patient", "s_flags", {"instruction": "reduce"}), _edge("g2", "facts", "s_flags", ref),
         _edge("g3", "x_clinical", "s_flags", ref), _edge("g4", "x_meds", "s_flags", ref), _edge("g5", "x_results", "s_flags", ref),
-        # assemble
-        _edge("a1", "s_demo", "assemble", {"instruction": "reduce"}), _edge("a2", "facts", "assemble", ref),
-        _edge("a3", "s_clinical", "assemble", ref), _edge("a4", "s_results", "assemble", ref),
-        _edge("a5", "s_meds", "assemble", ref), _edge("a6", "s_plan", "assemble", ref), _edge("a7", "s_flags", "assemble", ref),
-        _edge("o1", "assemble", "out_summary"), _edge("o2", "facts", "out_facts"),
+        _edge("o1", "s_demo", "out_demo"), _edge("o5", "s_clinical", "out_clinical"), _edge("o6", "s_results", "out_results"),
+        _edge("o7", "s_meds", "out_medhist"), _edge("o8", "s_plan", "out_plan"), _edge("o9", "s_flags", "out_flags"),
+        _edge("o2", "facts", "out_facts"),
         _edge("o3", "x_results", "out_labs"), _edge("o4", "x_meds", "out_meds"),
     ]
     return {"nodes": nodes, "edges": edges}
