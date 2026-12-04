@@ -264,6 +264,15 @@ def main() -> int:
             check(job["state"] == "done" and job["rejections"] == 0 and a.steps_exact(ids) and n_out > 0,
                   f"{name}: done, no rejections, every step complete, has outputs",
                   f"state {job['state']}, error {job.get('error')}, rejections {job['rejections']}, outputs {n_out}")
+            # The request of every call, rebuilt from what the job keeps, is the size that was recorded when the
+            # call was sent. This is what lets the Run screen show "what was sent" and say that it matches.
+            off = []
+            for (tid,) in a.sql("SELECT task_id FROM tasks WHERE job_id = %s ORDER BY seq", ids[0]):
+                r = a.http.get(f"/api/jobs/{ids[0]}/tasks/{tid}/request")
+                d = r.json() if r.status_code == 200 else {}
+                if d.get("matches") is not True:
+                    off.append((tid, r.status_code, d.get("bytes_rebuilt"), d.get("bytes_sent")))
+            check(not off, f"{name}: every call's rebuilt request matches what was sent", f"{len(off)} differ: {off[:3]}")
 
         # ---------------------------------------------------------------- ten jobs at once
         print("ten jobs at once")

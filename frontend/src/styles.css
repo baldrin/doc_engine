@@ -483,3 +483,16 @@ pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono
 .doc .tbl-wrap.md { margin: 8px 0 18px; border-radius: 10px; }
 .doc .tbl-wrap.md .table td { vertical-align: top; line-height: 1.45; }
 .doc .tbl-wrap.md .table th { white-space: normal; }
+
+/* What a call was sent */
+.sent { display: flex; flex-direction: column; gap: 6px; }
+.sent-h { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-2); margin-top: 6px; }
+.sent-file { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; border: 1px dashed var(--line, #2a3442); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
+.sent-pages { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.sent-pages a { color: var(--blue); text-decoration: none; }
+.sent-pages a:hover { text-decoration: underline; }
+.sent-ok { color: #3dd68c; font-weight: 600; }
+.sent-bad { color: #ff6b6b; font-weight: 600; }
+
+.seg.small { width: 150px; }
+.seg.small button { height: 26px; font-size: 12px; }

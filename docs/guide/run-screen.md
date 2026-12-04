@@ -105,7 +105,10 @@ started is grey, and one that is finished is dimmed. Dotted reference lines do n
 
 Below the flow, a legend gives the colours: blue for **Map**, teal for **Reduce**, orange for **Filter**, and a
 glowing dot for **Items in motion**. It also reads **Select a step to see its outputs**: selecting a step lists every call that step made in this
-run, with its pages and its reply. During a replay the right-hand end reads **Replay of a recorded run.**
+run, with its pages and its reply. **Sent** beside **Reply** shows the request that call was sent: the system
+text, then each part of the message in order, with files named by their pages. The engine does not store
+requests; it rebuilds this one from what the job keeps and compares its size with the size recorded when the
+call went out, and says **Matches what was sent** or **Differs from what was sent**. During a replay the right-hand end reads **Replay of a recorded run.**
 
 ## The end-of-run card
 

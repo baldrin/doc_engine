@@ -268,6 +268,48 @@ const edgeTypes = { run: RunEdge };
 
 // ---------------------------------------------------------------- gauges
 
+/** The request one call was sent: rebuilt by the engine from what the job keeps, and checked against the size
+    recorded when the call went out. Files are named with their pages, not shown in place. */
+function SentRequest({ jobId, taskId }: { jobId: string; taskId: number }) {
+  const [r, setR] = useState<any | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    setR(null); setErr("");
+    api(`/api/jobs/${jobId}/tasks/${taskId}/request`).then(setR).catch((e: any) => setErr(e.message || "Could not be loaded."));
+  }, [jobId, taskId]);
+  if (err) return <p className="empty">{err}</p>;
+  if (!r) return <p className="empty">Loading…</p>;
+  const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const part = (p: any, i: number) => p.type === "text" ? (
+    <div key={i}>
+      {p.cached ? <div className="hint" style={{ marginBottom: 2 }}>Cached from here up</div> : null}
+      <pre className="raw">{p.text}</pre>
+    </div>
+  ) : (
+    <div key={i} className="sent-file">
+      <strong>{p.form === "image" ? "Image" : "PDF"}</strong>
+      <span>{p.name || p.title || "file"}{p.page_ranges ? ` · page${p.pages.length === 1 ? "" : "s"} ${p.page_ranges}` : ""} · {kb(p.bytes)}{p.stamped ? " · pages marked with their numbers" : ""}</span>
+      {p.file_id && p.pages?.length ? <span className="sent-pages">{p.pages.slice(0, 12).map((n: number) => (
+        <a key={n} href={`/api/documents/${p.file_id}/pages/${n}`} target="_blank" rel="noreferrer">p. {n}</a>))}{p.pages.length > 12 ? <span>…</span> : null}</span> : null}
+    </div>
+  );
+  return (
+    <div className="sent">
+      <div className="hint">
+        {r.matches === true ? <span className="sent-ok">Matches what was sent</span>
+          : r.matches === false ? <span className="sent-bad">Differs from what was sent</span> : <span>Not sent yet</span>}
+        {" · "}{fmtInt(r.bytes_rebuilt)} bytes{r.matches === false ? ` here, ${fmtInt(r.bytes_sent)} sent` : ""}
+        {" · "}{Object.entries(r.settings || {}).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ")}
+      </div>
+      <div className="sent-h">System</div>
+      {(r.system || []).map(part)}
+      {(r.messages || []).map((m: any, i: number) => (
+        <div key={i}><div className="sent-h">{m.role === "user" ? "Message" : m.role}</div>{(m.parts || []).map(part)}</div>
+      ))}
+    </div>
+  );
+}
+
 /** What one step produced in one run: every call of the step, in order, with its pages and its reply. */
 function StepOutputs({ jobId, nodeId, title, onClose }: { jobId: string; nodeId: string; title?: string; onClose: () => void }) {
   const [tasks, setTasks] = useState<any[] | null>(null);
@@ -276,6 +318,7 @@ function StepOutputs({ jobId, nodeId, title, onClose }: { jobId: string; nodeId:
     api<any[]>(`/api/jobs/${jobId}/tasks?node_id=${encodeURIComponent(nodeId)}`).then(setTasks).catch(() => setTasks([]));
   }, [jobId, nodeId]);
   const done = (tasks || []).filter((t) => t.state === "done").length;
+  const [sent, setSent] = useState<Record<string, boolean>>({});
   return (
     <Modal title={`Outputs of ${title || "this step"} in this run`} onClose={onClose} wide>
       {!tasks ? <p className="empty">Loading…</p> : !tasks.length ? <p className="empty">This step has made no calls in this run.</p> : (
@@ -288,7 +331,12 @@ function StepOutputs({ jobId, nodeId, title, onClose }: { jobId: string; nodeId:
                 {t.duration_s != null && t.state === "done" ? ` · ${fmtSecs(Number(t.duration_s))}` : ""}{t.stop_reason === "max_tokens" ? " · cut off at max output" : ""}
                 {t.attempts > 1 ? ` · ${t.attempts} attempts` : ""}
               </div>
-              {t.state === "done" ? <pre className="raw">{t.output_data ? JSON.stringify(t.output_data, null, 1) : t.output_text}</pre>
+              <div className="seg small" role="group" aria-label="What to show for this call" style={{ marginBottom: 6 }}>
+                <button aria-pressed={!sent[t.task_id]} onClick={() => setSent((m) => ({ ...m, [t.task_id]: false }))}>Reply</button>
+                <button aria-pressed={!!sent[t.task_id]} onClick={() => setSent((m) => ({ ...m, [t.task_id]: true }))}>Sent</button>
+              </div>
+              {sent[t.task_id] ? <SentRequest jobId={jobId} taskId={t.task_id} />
+                : t.state === "done" ? <pre className="raw">{t.output_data ? JSON.stringify(t.output_data, null, 1) : t.output_text}</pre>
                 : t.error ? <pre className="raw">{typeof t.error === "string" ? t.error : t.error.message || JSON.stringify(t.error)}</pre> : null}
             </div>
           ))}
