@@ -398,7 +398,7 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
             try:
                 # One folder per job: files with the same name in different folders must never share one.
                 save_results(eng.results(jobs[p]["id"]), folder_in(args.out, f'{Path(p).stem}_{jobs[p]["id"]}'))
-            except Refused as e:
+            except (Refused, OSError) as e:        # OSError: a name too long for the disk, a full disk
                 print(f"  could not fetch the results of {Path(p).name}: {e}")
         print(f"{clock()}  results written under {args.out}{os.sep}<file name>_<job id>{os.sep}")
 

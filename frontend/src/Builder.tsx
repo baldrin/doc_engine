@@ -690,7 +690,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
       pendingSave.current = null;
       const send = () => (mine !== editSeq.current && !keepalive ? Promise.resolve() : putDraft(name, graph, keepalive).then(() => { if (mine === editSeq.current) setSaved("saved"); }))
         .catch((e) => {
-          if (e instanceof ApiError && e.status === 409) { setSaved("conflict"); return; }
+          if (e instanceof ApiError && e.body?.code === "changed_elsewhere") { setSaved("conflict"); return; }
           if (mine !== editSeq.current) return;
           // Not saved: say so, and keep trying while this is still the latest edit and the builder is open.
           setSaved("error");
@@ -893,18 +893,43 @@ function BuilderInner({ flowId }: { flowId: string }) {
     inFlight.current++;
     // A browser refuses a keepalive request above 64 KiB, so a large draft goes out as an ordinary request.
     if (keepalive && draftBytes(n, g, revision) > KEEPALIVE_MAX) keepalive = false;
-    return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: { name: n, graph: g, revision }, keepalive })
+    return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: { name: n, graph: g, revision, clear: true }, keepalive })
       .then((f) => { rev.current = f.revision ?? rev.current; })
       .finally(() => { inFlight.current--; });
+  };
+  // Saves the draft now, ahead of an action that needs it stored (a version, a publish, a test run). It takes the
+  // place of a waiting autosave. If it fails, the edit is kept for another try, so it is never silently dropped.
+  const saveNow = async (): Promise<void> => {
+    const mine = ++editSeq.current;
+    pendingSave.current = null;
+    await sending.current.catch(() => {});
+    const n = name, g = graph;
+    try {
+      await putDraft(n, g);
+      if (mine === editSeq.current) setSaved("saved");
+    } catch (e: any) {
+      if (e instanceof ApiError && e.body?.code === "changed_elsewhere") setSaved("conflict");
+      else if (mine === editSeq.current) {
+        setSaved("error");
+        const retry = (keepalive = false): void => {
+          if (mine !== editSeq.current) return;
+          pendingSave.current = null;
+          putDraft(n, g, keepalive).then(() => { if (mine === editSeq.current) setSaved("saved"); })
+            .catch((e2) => {
+              if (e2 instanceof ApiError && e2.body?.code === "changed_elsewhere") { setSaved("conflict"); return; }
+              if (mine === editSeq.current && !keepalive) { pendingSave.current = retry; window.setTimeout(retry, 5000); }
+            });
+        };
+        pendingSave.current = retry;
+        window.setTimeout(retry, 5000);
+      }
+      throw e;
+    }
   };
   const saveVersion = async (publish: boolean) => {
     if (!ready || !flow) return;                    // nothing is loaded, so there is nothing to save
     try {
-      editSeq.current++;                            // this save carries the latest edit; a waiting autosave is dropped
-      pendingSave.current = null;
-      await sending.current.catch(() => {});
-      await putDraft(name, graph);
-      setSaved("saved");
+      await saveNow();
       const f = await api<Flow>(`/api/flows/${flowId}/${publish ? "publish" : "versions"}`, { method: "POST" });
       setFlow(f);
       setDirty(false);
@@ -912,7 +937,6 @@ function BuilderInner({ flowId }: { flowId: string }) {
       toast(publish ? (same ? `v${f.version} is already published. Nothing has changed since.` : `Published as v${f.version}`)
         : same ? `Nothing has changed since v${f.version}. No new version was saved.` : `Saved as v${f.version}`);
     } catch (e: any) {
-      if (e instanceof ApiError && e.body?.code === "changed_elsewhere") setSaved("conflict");
       if (e instanceof ApiError && e.body?.problems) { setProblems(e.body.problems); setShowProblems(true); }
       toast(e.message, true);
     }
@@ -1141,7 +1165,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
           </Modal>
         ) : null}
         {dialog?.kind === "run" && flow ? (
-          <RunDialog flow={flow} graph={graph} name={name} docs={docs} docBy={docBy} setDoc={setDoc} addDoc={addDoc} only={dialog.only}
+          <RunDialog flow={flow} graph={graph} saveDraft={saveNow} docs={docs} docBy={docBy} setDoc={setDoc} addDoc={addDoc} only={dialog.only}
             onlyTitle={dialog.only ? nodes.find((n) => n.id === dialog.only)?.data.title : undefined} cfg={cfg} onClose={() => setDialog(null)} />
         ) : null}
         {dialog?.kind === "api" && flow ? <ApiPanel flow={flow} dirty={dirty} onClose={() => setDialog(null)} onUnpublished={setFlow} /> : null}
@@ -1151,8 +1175,8 @@ function BuilderInner({ flowId }: { flowId: string }) {
   );
 }
 
-function RunDialog({ flow, graph, name, docs, docBy, setDoc, addDoc, only, onlyTitle, cfg, onClose }: {
-  flow: Flow; graph: Graph; name: string; docs: Doc[]; docBy: Record<string, string>; setDoc: (sourceId: string, documentId: string) => void;
+function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, onlyTitle, cfg, onClose }: {
+  flow: Flow; graph: Graph; saveDraft: () => Promise<void>; docs: Doc[]; docBy: Record<string, string>; setDoc: (sourceId: string, documentId: string) => void;
   addDoc: (d: Doc) => void; only?: string; onlyTitle?: string; cfg: AppConfig | null; onClose: () => void;
 }) {
   const [priority, setPriority] = useState("interactive");
@@ -1189,7 +1213,7 @@ function RunDialog({ flow, graph, name, docs, docBy, setDoc, addDoc, only, onlyT
   const start = async () => {
     setBusy(true);
     try {
-      await api(`/api/flows/${flow.flow_id}`, { method: "PUT", json: { name, graph } });
+      await saveDraft();          // the builder's own save, so it knows the draft was saved and by which save
       saveValues(flow.flow_id, values);
       const r = await api<{ job_ids: string[] }>("/api/jobs", {
         // One test run is never a saturating submission, whatever server.saturating_jobs says.

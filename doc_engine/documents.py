@@ -383,8 +383,23 @@ class DocumentCache:
             w = PdfWriter()
             for p in pages:
                 # Links and article threads are left behind: copying them would bring along every page they
-                # point to, so a one-page window could hold most of the file.
-                page = w.add_page(d["reader"].pages[p - 1], excluded_keys=("/Annots", "/B"))
+                # point to, so a one-page window could hold most of the file. Everything else drawn over a page
+                # is kept, because on a form filled in on a computer the typed values, the ticks, the stamps
+                # and the signatures are annotations and are nowhere in the page itself.
+                src = d["reader"].pages[p - 1]
+                page = w.add_page(src, excluded_keys=("/Annots", "/B"))
+                kept = ArrayObject()
+                for a in src.get("/Annots") or []:
+                    try:
+                        a = a.get_object()
+                        if a.get("/Subtype") == "/Link":
+                            continue
+                        # Without the fields that point at other pages or at the form's tree of fields.
+                        kept.append(a.clone(w, ignore_fields=("/P", "/Parent", "/Dest", "/A", "/Popup", "/IRT")).indirect_reference)
+                    except Exception:                   # a damaged annotation is left out, not fatal
+                        continue
+                if kept:
+                    page[NameObject("/Annots")] = kept
                 if stamp:
                     stamp_page(w, page, page_stamp(p))
             w.write(buf)

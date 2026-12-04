@@ -235,6 +235,16 @@ missing sign-in (issues 15 and 26) was excluded on purpose.
 - `doc_engine/documents.py:197` No limit on pages per file or calls per job: a 10 MB PDF of 99,000 blank pages becomes 99,000 paid calls per step
 - `doc_engine/api.py:448` Nothing is ever deleted from events, calls, tasks, reservations or caller-sent files, and the Files list scans every job each time
 
+## Review of 2026-12-04
+
+A review of everything changed since the review of 2026-12-02 (commits `fb16a41` to `d8f0ca3`: the 54 fixes of that review
+and a few small features). Twelve reviewers (Claude Opus 5.5), one per area of the change, two of them cutting across
+it (Python 3.11 compatibility, and a walk through one job end to end), then a second reviewer per finding. Nobody changed
+code. 17 findings were reported, 9 after removing repeats; all 9 were confirmed, none was rated high, and all 9 had been
+introduced by the changes under review. All 9 were fixed the same day. Two were the same defect seen from the server and from the screen, so they are listed under [Fixed](#fixed) as eight rows, R126 to R133.
+Areas with no findings: the worker, the database and gateway code, the public endpoint, the Run and Results screens,
+Python 3.11 compatibility.
+
 ## Feature ideas, not started
 
 Not issues. Kept here so they are not lost. None is to be started until the engine works end to end on the
@@ -480,3 +490,16 @@ Rows R63 and above are findings of the [review of 2026-12-02](#review-of-2026-12
 | R117 | fmtSecs can show '60 s' as the seconds part ('1 min 60 s', or '60 s' for 59.6 s). (`frontend/src/lib.ts:358`) | Seconds are rounded before minutes are split off. Checked on the function. |
 | R121 | The Lakebase check app runs its destructive checks on every page load, so overlapping runs break each other and give a wrong report. (`tools/lakebase_check/app.py:163`) | The check app runs one check at a time; a request that arrives during a run waits and gets that run's report. |
 | R122 | `run --out` builds the output path from the job_id the server returns. (`client/docengine_client.py:276`) | A name from the server is cleaned before it is used in a path, and the folder must lie inside `--out`. |
+
+Rows R126 and above are findings of the [review of 2026-12-04](#review-of-2026-12-04), fixed that day.
+
+| # | Issue | What changed |
+|---|---|---|
+| R126 | The fix for R68 removed every annotation from a cut-out page, so a form filled in on a computer lost its typed values, ticks, stamps and signatures. (`doc_engine/documents.py`) | Only links and article threads are left behind. Other annotations are copied without the fields that point at other pages. Unit test with a form field and a link. |
+| R127 | The builder's Test run saved the draft without naming the save it followed, so the builder's next save was refused as changed elsewhere. (`frontend/src/Builder.tsx`) | Test run uses the builder's own save. Checked in a browser: a test run started from the builder runs. The refused-run case was not staged. |
+| R128 | Save version or Publish dropped a waiting autosave; if their own save failed, the edit was not retried and the screen stayed on Saving. (`frontend/src/Builder.tsx`) | One shared "save now" that keeps the edit for another try when it fails. Not staged in a browser. |
+| R129 | The medical summary's results step no longer dropped a report naming a clearly different person when that report had no date of birth. (`doc_engine/medical_summary_flow.py`) | The results step again removes a report whose name is clearly another person's; spelling variants stay. Not yet run on a real gateway. |
+| R130 | Deleting every block of a flow was refused as an empty save and shown as changed elsewhere, after which nothing was saved. (`doc_engine/api.py`, `frontend/src/Builder.tsx`; reported twice) | A save from a screen that has loaded the flow may be empty, and only a refusal that says the draft changed elsewhere counts as a conflict. Checked with direct requests. |
+| R131 | `samples --force` after a sample had been renamed published the new name, so callers using the old name got "not found". (`doc_engine/samples.py`) | A changed name counts as an unsaved edit: the sample is left alone and named. |
+| R132 | Record Review's `--allowed-host` never matched when given with a port or a scheme. (`client/web/server.py`) | The value is reduced to the host name, as the request's Host header is. Checked on the function. |
+| R133 | The client's `batch --out` stopped with an error on a very long file name. (`client/docengine_client.py`) | That file is reported and the batch goes on. |

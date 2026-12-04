@@ -148,7 +148,8 @@ def main() -> int:
     args = ap.parse_args()
     Handler.engine = args.engine.rstrip("/")
     Handler.token = os.environ.get("DOC_ENGINE_TOKEN") or None
-    Handler.hosts = Handler.hosts | {h.strip().lower() for h in args.allowed_host if h.strip()}
+    # Given as a name, an address, or either with a port or a scheme: only the name is compared.
+    Handler.hosts = Handler.hosts | {Handler._name(None, h) for h in args.allowed_host if h.strip()}
     print(f"Record Review on http://localhost:{args.port}   (Document Engine at {Handler.engine})")
     try:
         ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

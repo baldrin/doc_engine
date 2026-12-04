@@ -364,7 +364,10 @@ def create_app(cfg: Section) -> FastAPI:
             raise HTTPException(400, "The request body must be a JSON object.")
         graph = checked_graph(body["graph"]) if body.get("graph") is not None else row["graph"]
         # A screen that never finished loading holds an empty canvas. It must not replace a draft that has blocks.
-        if not (graph.get("nodes") or []) and (row["graph"].get("nodes") or []) and not body.get("clear"):
+        # A screen that has loaded the flow says so by naming the save it follows; deleting every block there is
+        # the user's own doing and is saved.
+        loaded = isinstance(body.get("revision"), int) and not isinstance(body.get("revision"), bool)
+        if not (graph.get("nodes") or []) and (row["graph"].get("nodes") or []) and not body.get("clear") and not loaded:
             raise HTTPException(409, "This save holds an empty flow and the stored draft is not empty, so nothing was saved. Reload the page.")
         # The screen says which save of the draft it started from. If the draft has been saved since, by another
         # tab or another person, this save would undo that work, so it is refused.

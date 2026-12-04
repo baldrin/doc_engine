@@ -183,7 +183,7 @@ S_RESULTS = RULES + "\n\n" + RECORDS + """
 
 Your task: write the LABS, IMAGING AND DIAGNOSTIC RESULTS part of the clinical picture. The material is the result records. The reference is the case facts.
 
-First remove every result from a page that the case facts list as belonging to another patient. Those are not this patient's results and must not appear. Remove nothing else on account of the name printed on a report: the case facts decide whose a page is, and a report with a misspelt name or a differing date of birth that the case facts count as this patient's stays in.
+First remove every result from a page that the case facts list as belonging to another patient, and every result whose report prints a patient name that is clearly a different person (a different first name, or a surname that differs by more than a letter or two). Those are not this patient's results and must not appear. A report whose name is only a spelling variant of the patient's name, or whose date of birth differs, stays in unless the case facts list its page as another patient's.
 
 Lab Results: a table with the columns Test, Most recent result, Units, Reference range, Date, Trend, Earlier results, Pages.
 - One row per test. When a test was measured more than once in the same units, the row shows the most recent result, and Earlier results lists the others with their dates, newest first.
