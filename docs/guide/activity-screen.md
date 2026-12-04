@@ -191,8 +191,7 @@ start them straight away. A dialog titled **Start a saturating run?** appears in
 > **Screenshot to add:** `images/activity-screen-saturation-confirmation.png`. The dialog "Start a saturating run?" after submitting 10 jobs, showing the warning, the gateway line, and the Cancel and "Start 10 jobs" buttons.
 
 The dialog says how many jobs you asked for, and warns that this many **at once can saturate the endpoint and
-slow other applications in the workspace**. Below that it names the gateway the calls go to and reminds you
-that they cost real money.
+slow other applications in the workspace**. Below that it names the gateway the calls go to and says that they are billed.
 
 | Button | Effect |
 |---|---|

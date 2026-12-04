@@ -539,7 +539,7 @@ function RunInner({ jobId }: { jobId: string }) {
               <span><i style={{ background: C.orange }} />Filter</span>
               <span><b style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--blue)", boxShadow: "0 0 8px var(--blue)", display: "block" }} />Items in motion</span>
               <span>Select a step to see its outputs</span>
-              <span style={{ marginLeft: "auto" }}>{replay ? "Replay of a recorded run. Times and counts are the real ones." : "Live from the engine's event log."}</span>
+              {replay ? <span style={{ marginLeft: "auto" }}>Replay of a recorded run.</span> : null}
             </div>
           </main>
 

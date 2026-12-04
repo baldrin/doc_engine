@@ -27,7 +27,7 @@ export function InputsEditor({ inputs, onChange, onRename, unused }: {
   return (
     <div className="field">
       <span className="label">Inputs</span>
-      <p className="hint">Values a caller sends with the files, such as a number, a choice or a short text. Write <code>{"{{Name}}"}</code> in a prompt or a filter rule to use one.</p>
+      <p className="hint">Sent with each run. Use as <code>{"{{Name}}"}</code> in a prompt or a filter rule.</p>
       {inputs.map((inp, i) => (
         <div className="vin" key={i}>
           <div className="vin-head">

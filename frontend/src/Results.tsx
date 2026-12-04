@@ -299,7 +299,7 @@ export default function Results({ jobId }: { jobId: string }) {
                   ))}
                 </div>
               ) : null}
-              <p className="hint">Select a page reference to see that page of {multi ? "its file" : "the file"} beside the text.</p>
+              <p className="hint">Select a page reference to view the page.</p>
             </>
           ) : null}
         </div>

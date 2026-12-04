@@ -59,7 +59,7 @@ export default function Files() {
           </div>
         </div>
         {docs === null ? <p className="empty">Loading files…</p> : null}
-        {docs && docs.length === 0 ? <p className="empty">No files yet. Upload one to get started.</p> : null}
+        {docs && docs.length === 0 ? <p className="empty">No files yet.</p> : null}
         {docs && docs.length ? (
           <table className="table">
             <thead><tr><th>Name</th><th>Type</th><th>Pages</th><th>Size</th><th>Uploaded</th><th>Used in</th><th /></tr></thead>
@@ -83,7 +83,6 @@ export default function Files() {
             </tbody>
           </table>
         ) : null}
-        {docs && docs.length && !uploaded ? <p className="empty" style={{ marginTop: 16 }}>Only the sample files so far. Files you upload appear here.</p> : null}
       </div>
     </div>
   );

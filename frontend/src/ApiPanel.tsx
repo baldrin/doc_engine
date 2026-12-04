@@ -81,8 +81,7 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
         <Code label="1. Start a job. The reply holds the job id." text={submit} />
         <Code label="2. Check its status until it is done." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID`)}`} />
         <Code label="3. Fetch the results." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID/results`)}`} />
-        <p className="hint">Replace the file names with your own files and JOB_ID with the id from step 1. A file already stored can be
-          sent by its id instead. The full reference is in <code>docs/api</code> in the repository.</p>
+        <p className="hint">Replace the file names and JOB_ID.</p>
         <div style={{ display: "flex", justifyContent: "flex-end" }}>
           <button className="btn danger" onClick={unpublish}>Unpublish</button>
         </div>

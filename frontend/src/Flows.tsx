@@ -43,7 +43,7 @@ export default function Flows() {
           </div>
         </div>
         {flows === null ? <p className="empty">Loading flows…</p> : null}
-        {flows && flows.length === 0 ? <p className="empty">No flows yet. Create one to get started.</p> : null}
+        {flows && flows.length === 0 ? <p className="empty">No flows yet.</p> : null}
         <div className="cards">
           {(flows || []).map((f) => (
             <div key={f.flow_id} className="card" role="button" tabIndex={0}

@@ -205,7 +205,7 @@ function Library({ onAdd, onInstruction, activeIns, canSetIns }: {
         {ins("filter", "filter", "Filter", "Keep items that match a rule")}
       </div>
       <div className="lib-group"><span className="caps">Output</span>{item("output", "flag", "Output")}</div>
-      <p className="hint">Drag a block onto the canvas, or press <kbd>/</kbd> to quick add. Drag from one block's dot to another to connect them.</p>
+      <p className="hint">Drag a block onto the canvas, or press <kbd>/</kbd> to add one.</p>
     </aside>
   );
 }
@@ -386,13 +386,13 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
                 <button key={t} aria-pressed={(d.thinking || "off") === t} onClick={() => update({ thinking: t })}>{t[0].toUpperCase() + t.slice(1)}</button>
               ))}
             </div>
-            <p className="hint">Thinking counts against max output and the output quota. {offNote}</p>
+            <p className="hint">Counts against max output and the output quota. {offNote}</p>
           </div>
           <div className="field">
             <label htmlFor="m-exp">Expected output tokens per call</label>
             <input id="m-exp" className="input" type="number" min={1} placeholder={`${Math.round(0.6 * d.max_tokens)} (60% of max)`}
               value={d.expected_output ?? ""} onChange={(e) => { const v = Number(e.target.value); update({ expected_output: e.target.value && Number.isFinite(v) && v >= 1 ? v : null }); }} />
-            <p className="hint">The scheduler counts each call in flight at this size until it has seen three real calls of this step.
+            <p className="hint">Used until three calls of this step have run.
               {per?.learned ? ` Learned so far: about ${fmtInt(per.out_per)} tokens.` : ""}</p>
           </div>
           {model ? (
@@ -404,7 +404,7 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
 
       {tab === "Input" ? (
         <>
-        {!inEdge ? <p className="empty">{refs.length ? "This step has references but nothing to work through. Choose one below as its input, or connect another block." : "Connect something to this step first. Drag from another block's right dot to this block's left dot."}</p> : (
+        {!inEdge ? <p className="empty">{refs.length ? "Choose one of the references below as this step's input." : "Connect an input to this step."}</p> : (
           <>
             <div className="ref-row">
               <span className="who"><Icon name={fromSource ? "doc" : "step"} size={15} />{upstream?.data.title || "Input"}</span>
@@ -432,7 +432,7 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
               </div>
             ) : null}
             {ins === "map" && fromSource && per && per.items_in <= (ed.window ?? 1) && (ed.window ?? 1) > 1 ? (
-              <p className="hint">The file chosen now has {fmtInt(per.items_in)} page{per.items_in === 1 ? "" : "s"}, so it fits in one call and these two settings change nothing for it. They apply when the flow runs on a longer file.</p>
+              <p className="hint">This file fits in one call. These settings apply to longer files.</p>
             ) : null}
             {ins === "filter" ? (
               <div className="field">
@@ -478,7 +478,7 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
                   <button aria-pressed={consume === "both"} onClick={() => updateEdge({ consume: "both" })}>Both</button>
                 </div>
               </div>
-            ) : <p className="hint">This step reads pages straight from the file.</p>}
+            ) : null}
             {per ? <p className="hint">For this file: {fmtInt(per.items_in)} items in, {fmtInt(per.calls)} calls, about {fmtK(per.output_tokens)} output tokens.</p> : null}
           </>
         )}
@@ -505,9 +505,9 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
             <div className="field">
               <span className="label">Fields</span>
               <SchemaEditor fields={d.output.fields || []} cfg={cfg} onChange={(fields) => update({ output: { ...d.output, fields } })} />
-              <p className="hint">The reply must be one JSON object with these fields. A reply that does not match is retried.</p>
+              <p className="hint">Replies are checked against these fields.</p>
             </div>
-          ) : <p className="hint">The step returns plain text. Choose Schema to get named fields that a filter or a table can use.</p>}
+          ) : <p className="hint">Plain text. Choose Schema for named fields.</p>}
           {track}
           <button className="btn small" style={{ alignSelf: "flex-start" }} onClick={onViewOutputs}><Icon name="doc" />View last outputs</button>
         </>
@@ -1052,10 +1052,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
                     value={focusNode.data.title} onChange={(e) => updateNode(focusNode.id, { title: e.target.value })} />
                   <span className="sub">{multi ? "The name of this input. Page references use it." : "Every page of the file becomes one item. An image is one page."}</span></div>
                 <DocPicker label="File" docs={docs} value={docBy[focusNode.id] || ""} onChange={(id) => setDoc(focusNode.id, id)} onUploaded={(d) => { addDoc(d); setDoc(focusNode.id, d.document_id); }} />
-                <p className="hint">Choose a file from the list, or use <strong>Upload file</strong> to add your own: a PDF, an image (PNG, JPEG and others) or a text file.</p>
-                <p className="hint">The file chosen here is used for the estimate and for test runs. A published flow can be run on any file.</p>
-                <p className="hint"><Link to="/files">Manage files</Link> to see every uploaded file or remove one.</p>
-                {multi ? <p className="hint">Every page becomes one item for the step this source feeds. Connected to a step that already has an input, the whole file becomes a reference for that step.</p> : null}
+                <p className="hint">PDF, image or text file.</p>
+                <p className="hint">Used for the estimate and for test runs.</p>
+                <p className="hint"><Link to="/files">Manage files</Link></p>
               </>
             ) : focusNode?.type === "output" ? (
               <>
@@ -1093,9 +1092,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
                     </table>
                   </div>
                 ) : null}
-                {estimate?.assumed_filter_ratio ? <p className="hint">A filter's share is assumed to be 25% until the flow has run once.</p> : null}
-                {estimate?.warmups ? <p className="hint">Plus {estimate.warmups} small warm-up call{estimate.warmups === 1 ? "" : "s"} that store{estimate.warmups === 1 ? "s" : ""} a long prompt for reuse. Skipped when another run has just done it.</p> : null}
-                <p className="hint">Right click a block for more actions. <kbd>Del</kbd> removes the selection, <kbd>F2</kbd> renames, <kbd>{DUP_KEY}</kbd> duplicates.</p>
+                {estimate?.assumed_filter_ratio ? <p className="hint">Filters are estimated at 25% until the flow has run.</p> : null}
+                {estimate?.warmups ? <p className="hint">Plus {estimate.warmups} cache warm-up call{estimate.warmups === 1 ? "" : "s"}.</p> : null}
+                <p className="hint" title={`Del removes the selection, F2 renames, ${DUP_KEY} duplicates`}>Right-click a block for actions.</p>
               </>
             )}
           </aside>
@@ -1201,7 +1200,7 @@ function RunDialog({ flow, graph, name, docs, docBy, setDoc, addDoc, only, onlyT
   };
   return (
     <Modal title={only ? `Test "${onlyTitle}"` : "Test run"} onClose={onClose}>
-      <p className="hint">{only ? "Runs the flow up to and including this step, then stops." : sources.length > 1 ? "Runs the whole flow through the scheduler, with live progress. Choose one file for each source." : "Runs the whole flow on one file through the scheduler, with live progress."}</p>
+      {only ? <p className="hint">Runs the flow up to this step.</p> : sources.length > 1 ? <p className="hint">Choose one file for each source.</p> : null}
       {sources.map((n) => (
         <DocPicker key={n.id} label={sources.length > 1 ? n.data.title : "File"} docs={docs} value={docBy[n.id] || ""} onChange={(id) => setDoc(n.id, id)}
           onUploaded={(d) => { addDoc(d); setDoc(n.id, d.document_id); }} />
@@ -1212,7 +1211,7 @@ function RunDialog({ flow, graph, name, docs, docBy, setDoc, addDoc, only, onlyT
           <button aria-pressed={priority === "interactive"} onClick={() => setPriority("interactive")}>Interactive</button>
           <button aria-pressed={priority === "bulk"} onClick={() => setPriority("bulk")}>Bulk</button>
         </div>
-        <p className="hint">Interactive jobs go ahead of bulk jobs when the quota is busy.</p>
+        <p className="hint">Interactive jobs run ahead of bulk jobs.</p>
       </div>
       <div className="estimate" style={{ alignSelf: "flex-start" }}>
         <Icon name="chart" color="var(--text-2)" /><span>This run:</span>
@@ -1220,7 +1219,7 @@ function RunDialog({ flow, graph, name, docs, docBy, setDoc, addDoc, only, onlyT
         <strong>{est ? `~${fmtK(est.output_tokens)} output tokens` : "…"}</strong><span className="dot">·</span>
         <strong>{est ? `about ${fmtCost(est.cost)}` : "…"}</strong>
       </div>
-      <p className="hint">Calls go to {cfg?.gateway || "the gateway"} and cost real money.</p>
+      <p className="hint">Calls to {cfg?.gateway || "the gateway"} are billed.</p>
       <div className="foot">
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn primary" disabled={busy || !ready || missing.length > 0} title={missing.length ? `Give a value for ${missing.join(", ")}` : ""} onClick={start}><Icon name="play" color="#fff" />{busy ? "Starting…" : "Start"}</button>
@@ -1234,7 +1233,7 @@ function LastOutputs({ flowId, nodeId, title, onClose }: { flowId: string; nodeI
   useEffect(() => { api(`/api/flows/${flowId}/last-outputs?node_id=${encodeURIComponent(nodeId)}`).then(setData).catch(() => setData({ job_id: null, tasks: [] })); }, [flowId, nodeId]);
   return (
     <Modal title={`Last outputs of ${title || "this step"}`} onClose={onClose} wide>
-      {!data ? <p className="empty">Loading…</p> : !data.tasks.length ? <p className="empty">This step has not run yet. Start a test run to see its outputs here.</p> : (
+      {!data ? <p className="empty">Loading…</p> : !data.tasks.length ? <p className="empty">This step has not run yet.</p> : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <p className="hint">Showing {data.tasks.length} outputs from the latest run. <Link to={`/runs/${data.job_id}`}>Open that run</Link></p>
           {data.tasks.map((t) => (

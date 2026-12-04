@@ -104,8 +104,8 @@ started is grey, and one that is finished is dimmed. Dotted reference lines do n
 ### The legend
 
 Below the flow, a legend gives the colours: blue for **Map**, teal for **Reduce**, orange for **Filter**, and a
-glowing dot for **Items in motion**. At the right it reads **Live from the engine's event log.** During a
-replay it reads **Replay of a recorded run. Times and counts are the real ones.**
+glowing dot for **Items in motion**. It also reads **Select a step to see its outputs**: selecting a step lists every call that step made in this
+run, with its pages and its reply. During a replay the right-hand end reads **Replay of a recorded run.**
 
 ## The end-of-run card
 

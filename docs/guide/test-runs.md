@@ -127,7 +127,7 @@ It is an estimate, not a quote. A filter's share of pages is not known before th
 step is predicted from what the step is set to expect or has produced before.
 [Estimates](../how-it-works/estimates.md) explains how each figure is reached.
 
-Under the estimate, the dialog names the gateway the calls go to and reminds you that they **cost real money**.
+Under the estimate, the dialog names the gateway the calls go to and says that they **are billed**.
 
 ## Start the run
 

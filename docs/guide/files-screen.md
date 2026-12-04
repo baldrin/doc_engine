@@ -43,9 +43,7 @@ Your own files come first, the newest at the top. The sample files follow.
 Other messages you may see:
 
 - **Loading files…** while the list loads.
-- **No files yet. Upload one to get started.** when Document Engine holds no files at all.
-- **Only the sample files so far. Files you upload appear here.** below the table, when nothing has been
-  uploaded yet.
+- **No files yet.** when Document Engine holds no files at all.
 
 The list is read when the screen opens and again after each upload or removal. It also refreshes by itself
 every few seconds, and when the browser window regains focus. A **Remove** button therefore becomes available

@@ -185,7 +185,7 @@ export default function Activity() {
               <div className="field"><label htmlFor="a-bulk">Bulk jobs</label>
                 <input id="a-bulk" className="input" type="number" min={0} max={50} value={nBulk} onChange={(e) => setNBulk(Math.max(0, Number(e.target.value)))} /></div>
             </div>
-            <p className="hint">All jobs are submitted at the same moment. Interactive jobs go first; within a class, the job submitted earlier goes first.</p>
+            <p className="hint">Interactive jobs run first, then in order of submission.</p>
             <button className="btn primary" style={{ justifyContent: "center" }} disabled={busy || nInt + nBulk < 1 || !flowId || !chosen} onClick={() => submit(false)}>
               <Icon name="play" color="#fff" />Submit {nInt + nBulk} job{nInt + nBulk === 1 ? "" : "s"}
             </button>
@@ -202,7 +202,7 @@ export default function Activity() {
       {confirm ? (
         <Modal title="Start a saturating run?" onClose={() => setConfirm(null)}>
           <div className="notice">{confirm}</div>
-          <p className="hint">Calls go to {cfg?.gateway} and cost real money.</p>
+          <p className="hint">Calls to {cfg?.gateway} are billed.</p>
           <div className="foot">
             <button className="btn" onClick={() => setConfirm(null)}>Cancel</button>
             <button className="btn primary" disabled={busy} onClick={() => submit(true)}>Start {nInt + nBulk} jobs</button>
