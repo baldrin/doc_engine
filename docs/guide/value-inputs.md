@@ -85,7 +85,7 @@ Where a value is asked for, each input is marked with its default, as **Default:
 
 ## Using an input in a prompt
 
-Write the input's name in double braces in a step's **System** or **Instructions** block:
+Write the input's name in double braces in a step's **System** or **Task** block:
 
 ```text
 Treat a unit price as agreeing with the order when it differs by no more than {{Price tolerance}}.
@@ -119,7 +119,7 @@ A JSON input that holds a list can be the value of an `in` rule: `page_type` `in
 
 ## Renaming and removing
 
-**Renaming.** When you rename an input in the **Inputs** editor, the builder renames it everywhere it is written: in the **System** and **Instructions** blocks of every step and in filter rule values. You do not need to edit the prompts by hand. Callers of the API send values by name, so after renaming an input of a published flow and publishing again, they must use the new name.
+**Renaming.** When you rename an input in the **Inputs** editor, the builder renames it everywhere it is written: in the **System** and **Task** blocks of every step and in filter rule values. You do not need to edit the prompts by hand. Callers of the API send values by name, so after renaming an input of a published flow and publishing again, they must use the new name.
 
 **Removing.** The cross beside an input's name removes it. Placeholders that used it are left in the prompts, and are then reported as problems until you remove them or declare the input again.
 
@@ -169,7 +169,7 @@ The last case catches misspelled names: a value sent under the wrong name is not
 | Limit | Value |
 |---|---|
 | Length of a text or JSON value | 20,000 characters (the setting `worker.max_value_chars`) |
-| Where a placeholder works | A step's **System** and **Instructions** blocks, and the value of a filter rule. Not in block names or field descriptions. |
+| Where a placeholder works | A step's **System** and **Task** blocks, and the value of a filter rule. Not in block names or field descriptions. |
 | Characters in a name | No braces. |
 | Types | Text, Number, Choice, Yes / no, JSON. |
 

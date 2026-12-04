@@ -26,7 +26,7 @@ Select a step on the canvas. The right-hand panel shows its name and four tabs:
 
 | Tab | Settings |
 |---|---|
-| **Prompt** | **System**, **Instructions**, inserting flow inputs; and, for convenience, **Output contract** and **Cite pages in the text**. |
+| **Prompt** | **System**, **Task**, inserting flow inputs; and, for convenience, **Output contract** and **Cite pages in the text**. |
 | **Model** | **Model**, **Max output tokens**, **Thinking**, **Expected output tokens per call**. |
 | **Input** | The [instruction](instructions.md) and the step's [references](several-files.md#references). These belong to the connections into the step, and are explained on those pages. |
 | **Output** | **Output contract**, the schema **Fields**, **Cite pages in the text**, and the **View last outputs** button. |
@@ -44,9 +44,9 @@ The prompt has two blocks, both on the **Prompt** tab.
 | Block | What to write | Placeholder shown |
 |---|---|---|
 | **System** | Who the model is and how it should work: its role, its reader, the rules it must keep. | Who the model is and how it should work |
-| **Instructions** | What to do with each input: the task itself, usually one or two sentences. | What to do with each input |
+| **Task** | What to do with each input, usually one or two sentences. (Called Instructions before December 2026; in a flow's stored data the field is still named `instructions`.) | What to do with each input |
 
-Both blocks are marked **Static**: they are the same for every call of the step. The engine sends them together, the system text first and the instructions after it, as one fixed opening for every call. A step needs something in at least one of the two blocks; a step with neither is reported as **needs a prompt**.
+Both blocks are marked **Static**: they are the same for every call of the step. The engine sends them together, the system text first and the task after it, as one fixed opening for every call. A step needs something in at least one of the two blocks; a step with neither is reported as **needs a prompt**.
 
 You do not paste the pages or the earlier outputs into the prompt. The engine attaches them to each call. The line under the blocks that begins **Inserted from** says what is attached: **pages**, **outputs** or both, as set by [What each call receives](instructions.md#what-each-call-receives). If the step has references, a second line lists them under **References, whole on every call:**.
 
@@ -65,7 +65,7 @@ Each call is built from your prompt and from material the engine supplies. Knowi
 **The fixed opening**, identical for every call of the step:
 
 1. Your **System** text.
-2. Your **Instructions** text.
+2. Your **Task** text.
 3. One of the following:
    - for a schema output, the output contract: an instruction to reply with one JSON object and nothing else, followed by the schema built from your fields;
    - for a text output with **Cite pages in the text** on, the citation rule: an instruction to cite the page or pages behind each statement in square brackets;
@@ -87,9 +87,9 @@ Two consequences:
 
 ## Inserting flow inputs
 
-A [value input](value-inputs.md) is a value sent with each run. To use one in a prompt, write its name in double braces, `{{Name}}`, in **System** or **Instructions**.
+A [value input](value-inputs.md) is a value sent with each run. To use one in a prompt, write its name in double braces, `{{Name}}`, in **System** or **Task**.
 
-Under the two blocks, the row **Insert a flow input:** has a button for each input the flow declares. Clicking a button inserts `{{Name}}` at the cursor of the block you last worked in. If you have not clicked into a block yet, it is added at the end of **Instructions**.
+Under the two blocks, the row **Insert a flow input:** has a button for each input the flow declares. Clicking a button inserts `{{Name}}` at the cursor of the block you last worked in. If you have not clicked into a block yet, it is added at the end of **Task**.
 
 - **Manage inputs** shows the flow panel, where inputs are declared.
 - When the flow has no inputs, the row reads **No flow inputs yet.** and offers **Add one**, which also shows the flow panel.

@@ -4,10 +4,10 @@ import {
   Position, ReactFlow, ReactFlowProvider,
 } from "@xyflow/react";
 import {
-  api, AppConfig, EngineEvent, fmtClock, fmtInt, fmtK, INSTRUCTION_COLOR, Job, modelLabel, navigate, pageRanges, Quota,
+  api, AppConfig, EngineEvent, fmtClock, fmtInt, fmtK, fmtSecs, INSTRUCTION_COLOR, Job, modelLabel, navigate, pageRanges, Quota,
   QuotaModel, useConfig,
 } from "./lib";
-import { Icon, Link, toast, TopBar } from "./ui";
+import { Icon, Link, Modal, toast, TopBar } from "./ui";
 
 // ---------------------------------------------------------------- state built from events
 
@@ -268,6 +268,36 @@ const edgeTypes = { run: RunEdge };
 
 // ---------------------------------------------------------------- gauges
 
+/** What one step produced in one run: every call of the step, in order, with its pages and its reply. */
+function StepOutputs({ jobId, nodeId, title, onClose }: { jobId: string; nodeId: string; title?: string; onClose: () => void }) {
+  const [tasks, setTasks] = useState<any[] | null>(null);
+  useEffect(() => {
+    setTasks(null);
+    api<any[]>(`/api/jobs/${jobId}/tasks?node_id=${encodeURIComponent(nodeId)}`).then(setTasks).catch(() => setTasks([]));
+  }, [jobId, nodeId]);
+  const done = (tasks || []).filter((t) => t.state === "done").length;
+  return (
+    <Modal title={`Outputs of ${title || "this step"} in this run`} onClose={onClose} wide>
+      {!tasks ? <p className="empty">Loading…</p> : !tasks.length ? <p className="empty">This step has made no calls in this run.</p> : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <p className="hint">{done} of {tasks.length} call{tasks.length === 1 ? "" : "s"} done{tasks.length >= 200 ? " (the first 200 are shown)" : ""}</p>
+          {tasks.map((t) => (
+            <div key={t.task_id}>
+              <div className="hint" style={{ marginBottom: 4 }}>
+                {(t.pages || []).length ? `Pages ${t.pages.join(", ")} · ` : ""}{t.state === "done" ? `${t.output_tokens ?? 0} tokens` : t.state}
+                {t.duration_s != null && t.state === "done" ? ` · ${fmtSecs(Number(t.duration_s))}` : ""}{t.stop_reason === "max_tokens" ? " · cut off at max output" : ""}
+                {t.attempts > 1 ? ` · ${t.attempts} attempts` : ""}
+              </div>
+              {t.state === "done" ? <pre className="raw">{t.output_data ? JSON.stringify(t.output_data, null, 1) : t.output_text}</pre>
+                : t.error ? <pre className="raw">{typeof t.error === "string" ? t.error : t.error.message || JSON.stringify(t.error)}</pre> : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 export function Gauge({ name, value, pct, from, to, mark }: { name: string; value: string; pct: number; from: string; to: string; mark?: number }) {
   return (
     <div className="gauge">
@@ -303,6 +333,10 @@ function RunInner({ jobId }: { jobId: string }) {
   const [st, setSt] = useState<RState | null>(null);
   const [quota, setQuota] = useState<Quota | null>(null);
   const [replay, setReplay] = useState<null | { clock: number; playing: boolean; speed: number }>(null);
+  // A step's outputs in this run, and the end-of-run card moved aside so the steps behind it can be selected.
+  const [outputsOf, setOutputsOf] = useState<string | null>(null);
+  const [cardAside, setCardAside] = useState(false);
+  useEffect(() => { setCardAside(false); setOutputsOf(null); }, [jobId]);
   const [now, setNow] = useState(Date.now() / 1000);
   const [settling, setSettling] = useState(false);   // calls are still finishing after a failure or a cancel
   const titles = useRef<Record<string, string>>({});
@@ -480,11 +514,13 @@ function RunInner({ jobId }: { jobId: string }) {
             <div className="run-flow">
               <ReactFlow nodes={rfNodes} edges={rfEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.1, maxZoom: 1.15 }}
                 nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} zoomOnDoubleClick={false} minZoom={0.3} maxZoom={1.6}
+                onNodeClick={(_, n) => { if (n.type === "step") setOutputsOf(n.id); }}
                 proOptions={{ hideAttribution: true }}>
                 <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="rgba(140,160,190,0.22)" />
               </ReactFlow>
-              {complete || bad ? (
+              {(complete || bad) && !cardAside ? (
                 <div className={"done-card fadein" + (bad ? " bad" : "")}>
+                  <button className="done-x" title="Hide this card to see the steps behind it" aria-label="Hide this card" onClick={() => setCardAside(true)}>×</button>
                   {bad ? <Icon name="warn" size={36} color={C.red} /> : (
                     <svg className="pop" aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M7.5 12.5l3 3L17 9" /></svg>
                   )}
@@ -502,6 +538,7 @@ function RunInner({ jobId }: { jobId: string }) {
               <span><i style={{ background: C.teal }} />Reduce</span>
               <span><i style={{ background: C.orange }} />Filter</span>
               <span><b style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--blue)", boxShadow: "0 0 8px var(--blue)", display: "block" }} />Items in motion</span>
+              <span>Select a step to see its outputs</span>
               <span style={{ marginLeft: "auto" }}>{replay ? "Replay of a recorded run. Times and counts are the real ones." : "Live from the engine's event log."}</span>
             </div>
           </main>
@@ -548,6 +585,7 @@ function RunInner({ jobId }: { jobId: string }) {
           </aside>
         </div>
       </div>
+      {outputsOf ? <StepOutputs jobId={jobId} nodeId={outputsOf} title={(job.graph?.nodes || []).find((n: any) => n.id === outputsOf)?.data?.title} onClose={() => setOutputsOf(null)} /> : null}
     </RunCtx.Provider>
   );
 }

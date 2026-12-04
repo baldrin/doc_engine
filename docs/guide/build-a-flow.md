@@ -73,7 +73,7 @@ The file you choose here is used for the estimate and for test runs only. When t
    dates exact. Do not add anything the pages do not say.
    ```
 
-4. In the **Instructions** block, write what to do with each input. For example:
+4. In the **Task** block, write what to do with each input. For example:
 
    ```text
    Write notes on the pages you were given.
@@ -121,7 +121,7 @@ The 24 pages become 8 calls, and each call produces one [item](../glossary.md#it
    remove repetition, and keep numbers and dates exact.
    ```
 
-   and in **Instructions**:
+   and in **Task**:
 
    ```text
    Write the summary in under 400 words.
@@ -195,7 +195,7 @@ A [value input](value-inputs.md) is a small value that is sent with each run, so
 
    The note under the input reads **Used when a run does not supply it.** followed by **Not used by any step yet.**
 
-4. Click the step **Overall summary** and open its **Prompt** tab. Click at the end of the **Instructions** block and type ` Write for `, then, under the blocks, beside **Insert a flow input:**, click **Audience**.
+4. Click the step **Overall summary** and open its **Prompt** tab. Click at the end of the **Task** block and type ` Write for `, then, under the blocks, beside **Insert a flow input:**, click **Audience**.
 
    The text `{{Audience}}` is inserted where the cursor is. The instructions now read: `Write the summary in under 400 words. Write for {{Audience}}`.
 
@@ -217,7 +217,7 @@ A [Filter](instructions.md#filter) lets a step run only on the items that match 
 
    The connection starts as **Map 4 / 1**. This step classifies single pages, so on the **Input** tab set **Overlap** to 0, then **Window size** to 1. The label becomes **Map 1 / 0** with **24 → 24 items**: one call per page.
 
-3. Add a **Blank step** and name it `Describe the reports`. Give it a prompt, for example in **System**: `You are given one page of a patient record that holds a report. State what kind of report it is, its date, and its main findings, exactly as printed.` and in **Instructions**: `Describe this report.`
+3. Add a **Blank step** and name it `Describe the reports`. Give it a prompt, for example in **System**: `You are given one page of a patient record that holds a report. State what kind of report it is, its date, and its main findings, exactly as printed.` and in **Task**: `Describe this report.`
 
 4. Drag from the right dot of **Classify page type** to the left dot of **Describe the reports**. The connection starts as **Reduce**.
 

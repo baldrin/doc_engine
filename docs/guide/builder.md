@@ -285,7 +285,7 @@ The settings are on four tabs. [Steps](steps.md) explains each setting in depth;
 
 | Tab | What is on it |
 |---|---|
-| **Prompt** | **Prompt blocks**: **System** and **Instructions**, with a tag that reads **Cache ready** or **Too short to cache**. The row **Insert a flow input:** with one button per value input, and **Manage inputs** (or **Add one**), which shows the flow panel. A line saying what is inserted from the input: **pages**, **outputs** or both. A line listing the step's references. Then **Output contract** (**Text** or **Schema**) and, for a Text output, **Cite pages in the text**. |
+| **Prompt** | **Prompt blocks**: **System** and **Task**, with a tag that reads **Cache ready** or **Too short to cache**. The row **Insert a flow input:** with one button per value input, and **Manage inputs** (or **Add one**), which shows the flow panel. A line saying what is inserted from the input: **pages**, **outputs** or both. A line listing the step's references. Then **Output contract** (**Text** or **Schema**) and, for a Text output, **Cite pages in the text**. |
 | **Model** | **Model**, **Max output tokens**, **Thinking** (**Off**, **Low**, **Medium**, **High**), **Expected output tokens per call**, and a line with the model's limits per minute and its prices. |
 | **Input** | The block the step works through, the **Instruction** (**Map**, **Reduce**, **Filter**) and its settings, **What each call receives**, the figures for the chosen file, and the step's **References**. See below. |
 | **Output** | **Output contract**, the **Fields** of a schema output with **+ Add field**, **Cite pages in the text** for a Text output, and the **View last outputs** button. |
@@ -342,7 +342,7 @@ What the builder checks:
 |---|---|
 | The flow | It has at least one source, one step and one output, and no connection loops back to an earlier block. Every block is of a kind the builder knows. |
 | Sources | Each is connected to a step. When there are several, each has its own name, with at least one letter or digit. Names that differ only in upper and lower case, spacing or punctuation count as the same name. |
-| Steps | Each has an input, and exactly one connection it works through. It has a prompt (something in **System** or **Instructions**), a configured model, **Max output tokens** above zero and a known thinking setting. No two connections come from the same block. No step is fed by an output block. |
+| Steps | Each has an input, and exactly one connection it works through. It has a prompt (something in **System** or **Task**), a configured model, **Max output tokens** above zero and a known thinking setting. No two connections come from the same block. No step is fed by an output block. |
 | Schema outputs | At least one named field, no two fields with the same name, and allowed values for every `one of` field. |
 | Map | **Window size** is at least 1 and **Overlap** is smaller than the window. |
 | Filter | The earlier step has a schema output; the rule names one of its fields; the rule has a value, unless the comparison is `is true` or `is false`. |

@@ -346,8 +346,8 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
               <textarea id="p-sys" ref={sysRef} onFocus={() => { lastBlock.current = "system"; touched.current.add("system"); }} rows={5} value={d.system} placeholder="Who the model is and how it should work" onChange={(e) => update({ system: e.target.value })} />
             </div>
             <div className="block">
-              <div className="bh"><strong>Instructions</strong><span>Static</span></div>
-              <label className="sr" htmlFor="p-ins">Instructions</label>
+              <div className="bh"><strong>Task</strong><span>Static</span></div>
+              <label className="sr" htmlFor="p-ins">Task</label>
               <textarea id="p-ins" ref={insRef} onFocus={() => { lastBlock.current = "instructions"; touched.current.add("instructions"); }} rows={3} value={d.instructions} placeholder="What to do with each input" onChange={(e) => update({ instructions: e.target.value })} />
             </div>
             <div className="insert-row">
