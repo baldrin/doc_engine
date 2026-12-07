@@ -108,7 +108,7 @@ installation. `reset` only to start again from nothing.
 python -m doc_engine samples [--force]
 ```
 
-Creates the four sample flows and the ten fictional sample files if they are missing. The tables must exist:
+Creates the sample flows and the fictional sample files if they are missing. The tables must exist:
 without them it prints ``the database is not set up. Run `python -m doc_engine db init` first.`` and exits
 with code 1.
 

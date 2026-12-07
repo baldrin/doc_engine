@@ -749,6 +749,16 @@ def _pa_summary_flow() -> dict:
 SAMPLE_FLOWS.append(("flow_sample_pa_summary", "Medical record summary for prior authorization",
                      "Four focused extractors, then one section per step, each returned as its own cited output. "
                      "Runs on the fictional prior authorization record.", _pa_summary_flow))
+
+
+def _fax_urgency_flow() -> dict:
+    from . import fax_urgency_flow
+    return fax_urgency_flow.flow()
+
+
+SAMPLE_FLOWS.append(("flow_sample_fax_urgency", "Fax urgency",
+                     "Checks every page of a faxed prior authorization request for a request for urgent handling "
+                     "and for the drugs asked for, then gives one routing decision.", _fax_urgency_flow))
 SAMPLE_DOCS = [("medical", 150), ("medical", 24), ("contract", 60)]
 
 
