@@ -394,8 +394,10 @@ class DocumentCache:
                         a = a.get_object()
                         if a.get("/Subtype") == "/Link":
                             continue
-                        # Without the fields that point at other pages or at the form's tree of fields.
-                        kept.append(a.clone(w, ignore_fields=("/P", "/Parent", "/Dest", "/A", "/Popup", "/IRT")).indirect_reference)
+                        # Without the fields that point at other pages, at the form's tree of fields, or (through
+                        # a signature's /Reference /Data) at the whole file.
+                        kept.append(a.clone(w, ignore_fields=("/P", "/Parent", "/Dest", "/A", "/AA", "/Popup", "/IRT",
+                                                              "/Reference")).indirect_reference)
                     except Exception:                   # a damaged annotation is left out, not fatal
                         continue
                 if kept:

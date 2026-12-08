@@ -766,10 +766,11 @@ def create_app(cfg: Section) -> FastAPI:
     async def task_request(job_id: str, task_id: int) -> Response:
         """What this call was sent, rebuilt from what the job keeps, with a check against the size recorded
         when it was sent. See sent.py."""
+        from pypdf.errors import PyPdfError
         from . import sent
         try:
             out = await sent.request_of(cfg, db, docs, job_id, task_id)
-        except (KeyError, IndexError, ValueError, StopIteration) as e:
+        except (KeyError, IndexError, ValueError, RuntimeError, PyPdfError) as e:
             # A file removed since the run, or a job from before a change in how jobs are stored.
             return J({"error": f"This request can no longer be rebuilt: {e}"}, 409)
         if out is None:

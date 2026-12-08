@@ -270,7 +270,7 @@ const edgeTypes = { run: RunEdge };
 
 /** The request one call was sent: rebuilt by the engine from what the job keeps, and checked against the size
     recorded when the call went out. Files are named with their pages, not shown in place. */
-function SentRequest({ jobId, taskId }: { jobId: string; taskId: number }) {
+function SentRequest({ jobId, taskId, state }: { jobId: string; taskId: number; state?: string }) {
   const [r, setR] = useState<any | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -297,7 +297,8 @@ function SentRequest({ jobId, taskId }: { jobId: string; taskId: number }) {
     <div className="sent">
       <div className="hint">
         {r.matches === true ? <span className="sent-ok">Matches what was sent</span>
-          : r.matches === false ? <span className="sent-bad">Differs from what was sent</span> : <span>Not sent yet</span>}
+          : r.matches === false ? <span className="sent-bad">Differs from what was sent</span>
+          : <span>{state === "running" ? "Sent; the size is checked once the reply is recorded" : state === "cancelled" || state === "failed" ? "No size recorded for this call" : "Not sent yet"}</span>}
         {" · "}{fmtInt(r.bytes_rebuilt)} bytes{r.matches === false ? ` here, ${fmtInt(r.bytes_sent)} sent` : ""}
         {" · "}{Object.entries(r.settings || {}).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ")}
       </div>
@@ -335,7 +336,7 @@ function StepOutputs({ jobId, nodeId, title, onClose }: { jobId: string; nodeId:
                 <button aria-pressed={!sent[t.task_id]} onClick={() => setSent((m) => ({ ...m, [t.task_id]: false }))}>Reply</button>
                 <button aria-pressed={!!sent[t.task_id]} onClick={() => setSent((m) => ({ ...m, [t.task_id]: true }))}>Sent</button>
               </div>
-              {sent[t.task_id] ? <SentRequest jobId={jobId} taskId={t.task_id} />
+              {sent[t.task_id] ? <SentRequest jobId={jobId} taskId={t.task_id} state={t.state} />
                 : t.state === "done" ? <pre className="raw">{t.output_data ? JSON.stringify(t.output_data, null, 1) : t.output_text}</pre>
                 : t.error ? <pre className="raw">{typeof t.error === "string" ? t.error : t.error.message || JSON.stringify(t.error)}</pre> : null}
             </div>

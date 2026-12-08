@@ -644,3 +644,33 @@ def test_a_window_keeps_filled_form_fields_and_drops_links():
         assert kinds == ["/Widget"], (stamp, kinds)
         assert b"FIELDVALUE_TAVENER" in page["/Annots"][0].get_object()["/AP"]["/N"].get_data()
         assert b"BODYMARK_1" in out and b"BODYMARK_3" not in out
+
+
+def test_a_window_of_a_signed_page_does_not_carry_the_whole_file():
+    """A signature's value can point at the file's catalog, and through it at every page."""
+    import io
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject
+    w = PdfWriter()
+    made = []
+    for i in range(3):
+        page = w.add_blank_page(width=612, height=792)
+        body = DecodedStreamObject()
+        body.set_data(f"BT (BODYMARK_{i + 1}) Tj ET".encode())
+        page[NameObject("/Contents")] = w._add_object(body)
+        made.append(page)
+    look = DecodedStreamObject()
+    look.set_data(b"BT (SIGNED_BY_BRANDVOLD) Tj ET")
+    sigref = DictionaryObject({NameObject("/Type"): NameObject("/SigRef"), NameObject("/TransformMethod"): NameObject("/DocMDP"),
+                               NameObject("/Data"): w._root_object.indirect_reference})
+    value = DictionaryObject({NameObject("/Type"): NameObject("/Sig"), NameObject("/Reference"): ArrayObject([sigref])})
+    widget = DictionaryObject({NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Widget"),
+                               NameObject("/FT"): NameObject("/Sig"), NameObject("/Rect"): ArrayObject(FloatObject(v) for v in (50, 50, 250, 90)),
+                               NameObject("/V"): w._add_object(value), NameObject("/AP"): DictionaryObject({NameObject("/N"): w._add_object(look)})})
+    made[0][NameObject("/Annots")] = ArrayObject([w._add_object(widget)])
+    buf = io.BytesIO()
+    w.write(buf)
+    for stamp in (False, True):
+        out = _window(buf.getvalue(), [1], stamp)
+        assert b"BODYMARK_1" in out and b"SIGNED_BY_BRANDVOLD" in out
+        assert b"BODYMARK_2" not in out and b"BODYMARK_3" not in out, stamp

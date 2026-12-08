@@ -90,7 +90,7 @@ REASONING
 - Mention any page whose confidence was LOW, with its page number.
 - Use only what the page results say. Add nothing from general knowledge.
 
-List in urgent_pages the page numbers that were URGENT. Where a value is missing, return an empty string, never null."""
+List in urgent_pages the page numbers that were URGENT, and in upside_down_pages those marked DOC_UPSIDE_DOWN. Write each page number as a string, for example ["3", "12"]; use [] when there are none. Where a value is missing, return an empty string, never null."""
 
 DRUG_COLUMNS = ["raw", "normalized", "validated", "validation_confidence", "validation_detail", "match_name"]
 
@@ -123,8 +123,8 @@ def flow() -> dict:
         {"name": "reasoning", "type": "string", "description": "Which pages and what they showed"},
         {"name": "member_id", "type": "string", "description": "From the earliest page that has one, or empty"},
         {"name": "patient_name", "type": "string", "description": "From the earliest page that has one, or empty"},
-        {"name": "urgent_pages", "type": "list", "description": "Page numbers found urgent"},
-        {"name": "upside_down_pages", "type": "list", "description": "Page numbers that could not be read"},
+        {"name": "urgent_pages", "type": "list", "description": "Page numbers found urgent, as strings, for example [\"3\"]"},
+        {"name": "upside_down_pages", "type": "list", "description": "Page numbers that could not be read, as strings, for example [\"12\"]"},
         drugs,
     ]
     return {"nodes": [

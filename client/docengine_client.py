@@ -393,14 +393,20 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
 
     total = time.monotonic() - started
     ok = [p for p in paths if jobs[p]["status"] == "done"]
+    unsaved = 0
     if args.out:
         for p in ok:
             try:
                 # One folder per job: files with the same name in different folders must never share one.
                 save_results(eng.results(jobs[p]["id"]), folder_in(args.out, f'{Path(p).stem}_{jobs[p]["id"]}'))
-            except (Refused, OSError) as e:        # OSError: a name too long for the disk, a full disk
+            except Refused as e:
+                unsaved += 1
                 print(f"  could not fetch the results of {Path(p).name}: {e}")
-        print(f"{clock()}  results written under {args.out}{os.sep}<file name>_<job id>{os.sep}")
+            except OSError as e:        # a name too long for the disk, a full disk, a read timeout
+                unsaved += 1
+                print(f"  could not fetch or save the results of {Path(p).name}: {e}")
+        print(f"{clock()}  results written under {args.out}{os.sep}<file name>_<job id>{os.sep}"
+              + (f" ({unsaved} not saved)" if unsaved else ""))
 
     print("\n== summary ==")
     width = max(len(Path(p).name) for p in paths)
@@ -414,7 +420,7 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
     print(f"\n  {len(ok)} of {len(paths)} done in {took(total)} overall"
           + (f"; a job took {took(times[0])} at best, {took(times[len(times) // 2])} at the median, "
              f"{took(times[-1])} at worst" if times else ""))
-    return 0 if len(ok) == len(paths) else 1
+    return 0 if len(ok) == len(paths) and not unsaved else 1
 
 
 def cmd_status(eng: Engine, args: argparse.Namespace) -> int:
