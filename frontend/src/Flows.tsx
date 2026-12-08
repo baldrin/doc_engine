@@ -14,6 +14,17 @@ export default function Flows() {
       navigate(`/flows/${f.flow_id}`);
     } catch (e: any) { toast(e.message, true); }
   };
+  // A file made by Export in the builder: a name, a description and a graph. It becomes a new draft.
+  const importFlow = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const d = JSON.parse(await file.text());
+      if (!d || typeof d !== "object" || !d.graph || typeof d.graph !== "object") throw new Error("This file does not hold a flow.");
+      const f = await api<Flow>("/api/flows", { json: { name: String(d.name || file.name.replace(/(\.flow)?\.json$/i, "") || "Imported flow"), description: String(d.description || ""), graph: d.graph } });
+      toast(`${f.name} imported as a draft`);
+      navigate(`/flows/${f.flow_id}`);
+    } catch (e: any) { toast(e instanceof SyntaxError ? "This file is not valid JSON." : e.message, true); }
+  };
   const duplicate = async (id: string) => {
     try {
       const f = await api<Flow>(`/api/flows/${id}/duplicate`, { method: "POST" });
@@ -32,6 +43,10 @@ export default function Flows() {
   return (
     <div className="screen">
       <TopBar crumbs={<span>Document Engine</span>} title={<h1>Flows</h1>}>
+        <label className="btn" style={{ cursor: "pointer" }} title="Create a flow from an exported file">
+          <Icon name="doc" />Import
+          <input type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(e) => { importFlow(e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
         <button className="btn primary" onClick={create}><Icon name="plus" />New flow</button>
       </TopBar>
       <div className="page">

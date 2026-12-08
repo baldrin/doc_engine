@@ -349,8 +349,9 @@ export function fmtWhen(iso: string | null | undefined): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "-";
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-  if (d.toDateString() === new Date().toDateString()) return time;
-  return `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+  // Always with the date: a list that mixes "14:02:11" and "3 Dec, 14:02:11" is harder to read than one that does not.
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return `${d.toLocaleDateString([], sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" })}, ${time}`;
 }
 export function fmtSecs(sec: number | null | undefined): string {
   if (sec == null) return "-";

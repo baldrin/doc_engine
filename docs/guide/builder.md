@@ -353,6 +353,19 @@ What the builder checks:
 
 > **Screenshot to add:** `images/builder-problems-list.png`. A flow with two problems: the bar under the canvas showing "2 problems" and the first message, the problem list open over the canvas, and the two blocks concerned carrying warning signs.
 
+## The flow's description, Export, and Discard changes
+
+With nothing selected, the panel on the right shows the flow itself.
+
+- **Description** is one or two sentences about what the flow does. It is shown on the flow's card on the
+  **Flows** screen, and it is saved with each version.
+- **Export** saves the flow as a file named after it, ending in `.flow.json`. The file holds the name, the
+  description and the whole graph: every block, connection, prompt, schema and input. **Import** on the
+  **Flows** screen creates a new draft from such a file. A file chosen for a source is not carried over to
+  another installation; choose one again there.
+- **Discard changes** appears when the draft differs from the latest saved version. It puts the draft back to
+  that version, after asking, and cannot be undone.
+
 ## See also
 
 - [Build a flow](build-a-flow.md): the same controls used in order, on a worked example.

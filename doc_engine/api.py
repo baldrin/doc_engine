@@ -317,9 +317,10 @@ def create_app(cfg: Section) -> FastAPI:
         # Whether the draft has changed since the latest saved version.
         row["draft_differs"] = False
         if row["version"]:
-            v = await db.fetchone("SELECT name, graph FROM flow_versions WHERE flow_id = %s AND version = %s",
+            v = await db.fetchone("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
                                   (flow_id, row["version"]))
             row["draft_differs"] = (v is None or v["name"] != row["name"]
+                                    or (v["description"] is not None and v["description"] != (row["description"] or ""))
                                     or flows.meaning(v["graph"]) != flows.meaning(row["graph"]))
         return row
 
@@ -395,6 +396,31 @@ def create_app(cfg: Section) -> FastAPI:
         await db.execute("INSERT INTO flows (flow_id, name, description, graph) VALUES (%s,%s,%s,%s)",
                          (fid, row["name"] + " (copy)", row["description"], Jsonb(row["graph"])))
         return J(await flow_row(fid))
+
+    @app.post("/api/flows/{flow_id}/discard")
+    async def discard_draft(flow_id: str, request: Request) -> Response:
+        """Puts the draft back to the latest saved version: its name, its description and its graph."""
+        row = await flow_row(flow_id)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        v = await db.fetchone("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
+                              (flow_id, row["version"])) if row["version"] else None
+        if v is None:
+            return J({"error": "This flow has no saved version to go back to."}, 400)
+        sql = ("UPDATE flows SET name = %s, description = %s, graph = %s, updated_at = now(), revision = revision + 1 "
+               "WHERE flow_id = %s")
+        params: list = [v["name"], v["description"] if v["description"] is not None else row["description"],
+                        Jsonb(v["graph"]), flow_id]
+        seen = body.get("revision") if isinstance(body, dict) else None
+        if isinstance(seen, int) and not isinstance(seen, bool):
+            sql += " AND revision = %s"
+            params.append(seen)
+        if await db.fetchone(sql + " RETURNING flow_id", params) is None:
+            return J({"error": "This flow was changed somewhere else after this page loaded it. Reload the page to see "
+                               "the current flow.", "code": "changed_elsewhere"}, 409)
+        return J(await flow_row(flow_id))
 
     @app.post("/api/flows/{flow_id}/versions")
     async def save_version(flow_id: str) -> Response:

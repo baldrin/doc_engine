@@ -564,6 +564,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const { zoom } = useViewport();
   const [flow, setFlow] = useState<Flow | null>(null);
   const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const descRef = useRef("");
+  descRef.current = desc;
   const [nodes, setNodes, onNodesChange] = useNodesState<FNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<FEdge>([]);
   const [inputs, setInputs] = useState<ValueInput[]>([]);                // the flow's value inputs
@@ -597,6 +600,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
       setFlow(f);
       rev.current = (f as Flow & { revision?: number }).revision ?? null;
       setName(f.name);
+      setDesc(f.description || "");
       const r = toRF(f.graph);
       setNodes(r.nodes);
       setEdges(r.edges);
@@ -703,7 +707,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
     const t = window.setTimeout(() => save(), 700);
     return () => { stopped = true; clearTimeout(t); clearTimeout(again); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphKey, posKey, name, ready]);
+  }, [graphKey, posKey, name, desc, ready]);
   // An edit made just before leaving the builder, or closing the tab, is saved on the way out.
   // Leaving the builder inside the app is an ordinary save: the page lives on. Only a page that is going away
   // needs keepalive, and a browser refuses that for a large flow (see putDraft), so then it asks before leaving.
@@ -741,7 +745,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
     if (!ready) return;
     if (skip.current.dirty) { skip.current.dirty = false; return; }
     setDirty(true);
-  }, [graphKey, name, ready]);
+  }, [graphKey, name, desc, ready]);
 
   const selNode = nodes.find((n) => n.selected) || null;
   const selEdge = edges.find((e) => e.selected) || null;
@@ -893,7 +897,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
     inFlight.current++;
     // A browser refuses a keepalive request above 64 KiB, so a large draft goes out as an ordinary request.
     if (keepalive && draftBytes(n, g, revision) > KEEPALIVE_MAX) keepalive = false;
-    return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: { name: n, graph: g, revision, clear: true }, keepalive })
+    return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: { name: n, description: descRef.current, graph: g, revision, clear: true }, keepalive })
       .then((f) => { rev.current = f.revision ?? rev.current; })
       .finally(() => { inFlight.current--; });
   };
@@ -938,6 +942,44 @@ function BuilderInner({ flowId }: { flowId: string }) {
         : same ? `Nothing has changed since v${f.version}. No new version was saved.` : `Saved as v${f.version}`);
     } catch (e: any) {
       if (e instanceof ApiError && e.body?.problems) { setProblems(e.body.problems); setShowProblems(true); }
+      toast(e.message, true);
+    }
+  };
+  // The flow as a file: its name, its description and its graph. The same file creates a flow under Import.
+  const exportFlow = () => {
+    const body = JSON.stringify({ name, description: desc, graph }, null, 1);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([body], { type: "application/json" }));
+    a.download = `${(name || "flow").replace(/[^\w .-]+/g, "_").trim() || "flow"}.flow.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  // Back to the latest saved version. What the draft held since then is gone, so it asks first.
+  const discardChanges = async () => {
+    if (!ready || !flow || !flow.version) return;
+    if (!window.confirm(`Discard every change since v${flow.version}? This cannot be undone.`)) return;
+    try {
+      editSeq.current++;                            // a waiting autosave would put the changes back
+      pendingSave.current = null;
+      await sending.current.catch(() => {});
+      const f = await api<Flow & { revision?: number }>(`/api/flows/${flowId}/discard`, { json: { revision: rev.current ?? undefined } });
+      skip.current = { save: true, dirty: true };   // loading the saved version is not an edit
+      // If the draft already said the same as that version, nothing changes on screen and the two marks above
+      // would wait for the next real edit and swallow it. They are cleared once this load has settled.
+      window.setTimeout(() => { skip.current = { save: false, dirty: false }; }, 400);
+      rev.current = f.revision ?? rev.current;
+      setFlow(f);
+      setName(f.name);
+      setDesc(f.description || "");
+      const r = toRF(f.graph);
+      setNodes(r.nodes);
+      setEdges(r.edges);
+      setInputs(f.graph.inputs || []);
+      setDirty(false);
+      setSaved("saved");
+      toast(`Back to v${f.version}`);
+    } catch (e: any) {
+      if (e instanceof ApiError && e.body?.code === "changed_elsewhere") setSaved("conflict");
       toast(e.message, true);
     }
   };
@@ -1098,6 +1140,15 @@ function BuilderInner({ flowId }: { flowId: string }) {
               <>
                 <div><span className="caps">Flow</span><h2 style={{ marginTop: 4 }}>{name || "Untitled flow"}</h2>
                   <span className="sub">Select a block or a connection to edit it.</span></div>
+                <div className="field">
+                  <label htmlFor="flow-desc">Description</label>
+                  <textarea id="flow-desc" className="textarea" rows={3} maxLength={400} value={desc} placeholder="What this flow does, in a sentence or two"
+                    onChange={(e) => setDesc(e.target.value)} />
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn small" onClick={exportFlow} title="Save this flow as a file"><Icon name="doc" />Export</button>
+                  {flow?.version && dirty ? <button className="btn small" onClick={discardChanges} title={`Go back to v${flow.version}`}>Discard changes</button> : null}
+                </div>
                 <InputsEditor inputs={inputs} onChange={setInputs} onRename={renameInput} unused={unusedInputs} />
                 {estimate ? (
                   <div className="block">
