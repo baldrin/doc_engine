@@ -766,7 +766,7 @@ async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
     """Creates the sample flows and documents if they are missing. Safe to run again."""
     made = {"flows": 0, "documents": 0, "updated": [], "kept": []}
     for flow_id, name, desc, fn in SAMPLE_FLOWS:
-        row = await db.fetchone("SELECT name, graph, version, published_version FROM flows WHERE flow_id = %s", (flow_id,))
+        row = await db.fetchone("SELECT name, description, graph, version, published_version FROM flows WHERE flow_id = %s", (flow_id,))
         if row and not force:
             continue
         graph = fn()
@@ -784,8 +784,9 @@ async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
                 continue
             new = (row["version"] or 0) + 1
             async def write(conn, flow_id=flow_id, row=row, graph=graph, new=new):
-                await conn.execute("INSERT INTO flow_versions (flow_id, version, name, graph) VALUES (%s,%s,%s,%s)",
-                                   (flow_id, new, row["name"], Jsonb(graph)))
+                await conn.execute(
+                    "INSERT INTO flow_versions (flow_id, version, name, graph, description) VALUES (%s,%s,%s,%s,%s)",
+                    (flow_id, new, row["name"], Jsonb(graph), row["description"] or ""))
                 # Callers follow along only if they were on the latest version already.
                 await conn.execute(
                     """UPDATE flows SET graph = %s, version = %s, updated_at = now(), revision = revision + 1,
@@ -800,8 +801,8 @@ async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
                VALUES (%s,%s,%s,%s,1,1,true)
                ON CONFLICT (flow_id) DO NOTHING""", (flow_id, name, desc, Jsonb(graph)))
         await db.execute(
-            "INSERT INTO flow_versions (flow_id, version, name, graph) VALUES (%s,1,%s,%s) "
-            "ON CONFLICT (flow_id, version) DO NOTHING", (flow_id, name, Jsonb(graph)))
+            "INSERT INTO flow_versions (flow_id, version, name, graph, description) VALUES (%s,1,%s,%s,%s) "
+            "ON CONFLICT (flow_id, version) DO NOTHING", (flow_id, name, Jsonb(graph), desc))
         made["flows"] += 1
     for kind, pages in SAMPLE_DOCS:
         base = "Patient record" if kind == "medical" else "Vendor contract file"

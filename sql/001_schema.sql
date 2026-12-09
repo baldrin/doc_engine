@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS flow_versions (
 );
 -- The description as it was when the version was saved, so callers see the published one, not the draft.
 ALTER TABLE flow_versions ADD COLUMN IF NOT EXISTS description text;
+-- Versions saved before that column existed, and sample versions, had no description of their own, so a change to
+-- the description alone could not be told from the saved version. They take the flow's description, once: after
+-- the first run this touches no rows.
+UPDATE flow_versions v SET description = coalesce(f.description, '') FROM flows f
+    WHERE v.flow_id = f.flow_id AND v.description IS NULL;
 -- Counts the saves of the draft. A screen sends the number it loaded; a save from a screen that is behind is refused.
 ALTER TABLE flows ADD COLUMN IF NOT EXISTS revision int NOT NULL DEFAULT 0;
 
