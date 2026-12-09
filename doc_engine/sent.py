@@ -84,6 +84,9 @@ async def request_of(cfg: Section, db: Db, docs: DocumentCache, job_id: str, tas
                                        instruction=payload.get("instruction"), max_tokens=task["max_tokens"])
 
     rebuilt = prompts.request_bytes(params)
+    # A request above this size is refused by the worker before it is sent (worker.Worker._call), though its size
+    # is recorded. It must not be reported as sent.
+    refused = rebuilt > float(cfg.gateway.get("max_request_mb", 16)) * 1024 * 1024
     call = await db.fetchone(
         "SELECT request_bytes, outcome, sent_at FROM calls WHERE task_id = %s AND request_bytes IS NOT NULL "
         "ORDER BY (outcome = 'ok') DESC, call_id DESC LIMIT 1", (task_id,))
@@ -96,8 +99,9 @@ async def request_of(cfg: Section, db: Db, docs: DocumentCache, job_id: str, tas
         "messages": [{"role": m.get("role"), "parts": _parts(m.get("content"), attached)} for m in params.get("messages") or []],
         "bytes_rebuilt": rebuilt, "bytes_sent": sent,
         # None: nothing was recorded to compare with (the call has not been sent yet).
-        "matches": None if sent is None else sent == rebuilt,
-        "sent_at": call["sent_at"] if call else None,
+        "matches": None if sent is None or refused else sent == rebuilt,
+        "refused_as_too_large": refused,
+        "sent_at": call["sent_at"] if call and not refused else None,
     }
 
 

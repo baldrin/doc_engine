@@ -298,7 +298,7 @@ function SentRequest({ jobId, taskId, state }: { jobId: string; taskId: number; 
       <div className="hint">
         {r.matches === true ? <span className="sent-ok">Matches what was sent</span>
           : r.matches === false ? <span className="sent-bad">Differs from what was sent</span>
-          : <span>{state === "running" ? "Sent; the size is checked once the reply is recorded" : state === "cancelled" || state === "failed" ? "No size recorded for this call" : "Not sent yet"}</span>}
+          : <span>{r.refused_as_too_large ? "Not sent: larger than the gateway accepts" : state === "running" ? "Sent; the size is checked once the reply is recorded" : state === "cancelled" || state === "failed" ? "No size recorded for this call" : "Not sent yet"}</span>}
         {" · "}{fmtInt(r.bytes_rebuilt)} bytes{r.matches === false ? ` here, ${fmtInt(r.bytes_sent)} sent` : ""}
         {" · "}{Object.entries(r.settings || {}).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ")}
       </div>

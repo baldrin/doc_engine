@@ -35,7 +35,8 @@ type FEdge = Edge<EdgeData>;
 
 function toRF(graph: Graph): { nodes: FNode[]; edges: FEdge[] } {
   return {
-    nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data || {} })),
+    // A graph written by hand or by a script may leave a block's place out. Such a block is put at the corner.
+    nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, position: n.position && Number.isFinite(n.position.x) && Number.isFinite(n.position.y) ? n.position : { x: 0, y: 0 }, data: n.data || {} })),
     edges: graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, type: "flow", data: e.data || {} })),
   };
 }
@@ -556,7 +557,7 @@ function DocPicker({ docs, value, onChange, onUploaded, label = "File" }: { docs
 
 // Browsers refuse a keepalive request when the bodies of all such requests in flight pass 64 KiB (65,536 bytes).
 const KEEPALIVE_MAX = 60_000;
-const draftBytes = (name: string, graph: unknown, revision?: number): number => new Blob([JSON.stringify({ name, graph, revision })]).size;
+const draftBytes = (body: unknown): number => new Blob([JSON.stringify(body)]).size;
 
 function BuilderInner({ flowId }: { flowId: string }) {
   const cfg = useConfig();
@@ -711,12 +712,15 @@ function BuilderInner({ flowId }: { flowId: string }) {
   // An edit made just before leaving the builder, or closing the tab, is saved on the way out.
   // Leaving the builder inside the app is an ordinary save: the page lives on. Only a page that is going away
   // needs keepalive, and a browser refuses that for a large flow (see putDraft), so then it asks before leaving.
-  const latest = useRef({ name, graph });
-  latest.current = { name, graph };
+  const latest = useRef({ name, desc, graph });
+  latest.current = { name, desc, graph };
+  // False once the builder has closed: a retry that was waiting on a timer must not send then.
+  const alive = useRef(true);
   useEffect(() => {
+    alive.current = true;
     const hide = () => { const s = pendingSave.current; if (s) s(true); };
     const warn = (e: BeforeUnloadEvent) => {
-      if (!pendingSave.current || draftBytes(latest.current.name, latest.current.graph) <= KEEPALIVE_MAX) return;
+      if (!pendingSave.current || draftBytes({ name: latest.current.name, description: latest.current.desc, graph: latest.current.graph, revision: rev.current ?? undefined, clear: true }) <= KEEPALIVE_MAX) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -725,6 +729,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
     return () => {
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("beforeunload", warn);
+      alive.current = false;
       const s = pendingSave.current;
       if (s) s();
     };
@@ -896,8 +901,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
     const revision = inFlight.current ? undefined : rev.current ?? undefined;
     inFlight.current++;
     // A browser refuses a keepalive request above 64 KiB, so a large draft goes out as an ordinary request.
-    if (keepalive && draftBytes(n, g, revision) > KEEPALIVE_MAX) keepalive = false;
-    return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: { name: n, description: descRef.current, graph: g, revision, clear: true }, keepalive })
+    const body = { name: n, description: descRef.current, graph: g, revision, clear: true };
+    if (keepalive && draftBytes(body) > KEEPALIVE_MAX) keepalive = false;      // the size of what is really sent
+    return api<Flow & { revision?: number }>(`/api/flows/${flowId}`, { method: "PUT", json: body, keepalive })
       .then((f) => { rev.current = f.revision ?? rev.current; })
       .finally(() => { inFlight.current--; });
   };
@@ -921,11 +927,11 @@ function BuilderInner({ flowId }: { flowId: string }) {
           putDraft(n, g, keepalive).then(() => { if (mine === editSeq.current) setSaved("saved"); })
             .catch((e2) => {
               if (e2 instanceof ApiError && e2.body?.code === "changed_elsewhere") { setSaved("conflict"); return; }
-              if (mine === editSeq.current && !keepalive) { pendingSave.current = retry; window.setTimeout(retry, 5000); }
+              if (mine === editSeq.current && !keepalive && alive.current) { pendingSave.current = retry; window.setTimeout(() => { if (alive.current) retry(); }, 5000); }
             });
         };
         pendingSave.current = retry;
-        window.setTimeout(retry, 5000);
+        window.setTimeout(() => { if (alive.current) retry(); }, 5000);
       }
       throw e;
     }
