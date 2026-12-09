@@ -1,11 +1,11 @@
 """The worker: asks the ledger for the next task, makes the call, records what happened.
 
 One dispatcher loop per process asks for admission, so a blocked queue is checked by one waiter
-instead of by every idle worker (the POC made 108K to 178K blocked checks per saturated run).
+instead of by every idle worker (which would make a saturated run check far more often than it sends).
 While blocked it sleeps until a completion wakes it, or until the time the ledger says the head
 task could fit.
 
-Rules kept from the POC:
+Rules:
   - a 429 returns the task to ready without using an attempt, and pauses the model for everyone
   - timeouts and server errors retry up to a cap
   - refusals, empty replies and other permanent errors fail the job

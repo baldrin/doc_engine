@@ -1,6 +1,6 @@
 """Builds the request for a task.
 
-Layout (kept from the POC, where it was confirmed on the gateway):
+Layout (confirmed on the real gateway):
   system   one block holding everything static for the step: its system prompt, its instructions,
            the output contract and the citation rule. The cache marker sits at its end, so every
            call of the step, and its warm-up, share one cached prefix.

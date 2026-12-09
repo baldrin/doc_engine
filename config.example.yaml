@@ -34,8 +34,8 @@ models:
     itpm: 1000000
     otpm: 100000
     qph: 360000
-    bucket_capacity_output: 45000  # validated in the proof of concept: 0 rejections in six runs
-    bucket_measured: 66000         # probe of 2026-11-25: between 66,152 and 68,400 (the proof of concept inferred about 40K)
+    bucket_capacity_output: 45000  # under the measured bucket; 0 rejections in the runs on the real gateway
+    bucket_measured: 66000         # probe of 2026-11-25: between 66,152 and 68,400
     thinking_off: between_tools  # {"type": "disabled"} returns 400 on this model
     cache_min_tokens: 1024
     input_tokens_per_page: 1728  # probe 7: 1,832 for a 1-page window, 1,623 per page in 4-page windows

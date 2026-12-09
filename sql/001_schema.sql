@@ -476,8 +476,8 @@ $$;
 -- The level is drained to "now" before the actual output is added. Adding to a stale level would
 -- clamp at zero too late and under-count after an idle period.
 --
--- A rejected or failed call adds nothing: it produced no output. (The POC fell back to max_tokens
--- here, which would have stalled admission during a run of rejections.)
+-- A rejected or failed call adds nothing: it produced no output. (Charging max_tokens here instead
+-- would stall admission during a run of rejections.)
 -- A 429 pauses admission for this model, for every worker. The first pause lasts hold_s seconds. If
 -- a call sent after that pause is rejected too, the next pause is twice as long, and so on up to
 -- hold_max_s: a short blip costs one short pause, and a gateway that keeps rejecting is left alone

@@ -1,8 +1,8 @@
 """Sample material: fictional documents and sample flows, so the engine can be shown
 without any real document. Two flows read one long document; two read several short ones. Everything here is invented. Every page says so in its footer.
 
-Pages are rendered as scanned-looking bilevel images (about 20 KB each), as in the POC, where
-Sonnet 5.5 was confirmed to read them.
+Pages are rendered as scanned-looking bilevel images (about 20 KB each), a form Sonnet 5.5 was
+confirmed to read on the real gateway.
 """
 from __future__ import annotations
 
