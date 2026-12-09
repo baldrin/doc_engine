@@ -268,6 +268,66 @@ const edgeTypes = { run: RunEdge };
 
 // ---------------------------------------------------------------- gauges
 
+/** Checks on this run that need no model: page references, pages nothing refers to, and how the run went. */
+function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }) {
+  const [c, setC] = useState<any | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api(`/api/jobs/${jobId}/checks`).then(setC).catch((e: any) => setErr(e.message || "Could not be loaded.")); }, [jobId]);
+  const pct = (a: number, b: number) => (b ? `${Math.floor((a / b) * 1000) / 10}%` : "none");
+  return (
+    <Modal title="Checks on this run" onClose={onClose} wide>
+      {err ? <p className="empty">{err}</p> : !c ? <p className="empty">Loading…</p> : (() => {
+        const r = c.references, t = c.totals;
+        const refs = r.in_text + r.in_data, sound = r.in_text_sound + r.in_data_sound;
+        const never = (c.coverage || []).reduce((a: number, x: any) => a + x.never_cited.length, 0);
+        const pages = (c.coverage || []).reduce((a: number, x: any) => a + x.pages, 0);
+        return (
+          <div className="checks">
+            <p className="hint">Worked out from what the run kept, with no model. A sound reference names a page the call that wrote it was shown. It does not say the statement is true: that takes a reader.</p>
+            <div className="checks-top">
+              <div><b className={refs && sound === refs ? "ok" : refs ? "warn" : ""}>{pct(sound, refs)}</b><span>page references sound</span><small>{fmtInt(sound)} of {fmtInt(refs)}</small></div>
+              <div><b className={never ? "warn" : "ok"}>{fmtInt(never)}</b><span>pages nothing refers to</span><small>of {fmtInt(pages)}</small></div>
+              <div><b className={c.lines_without_reference.count ? "warn" : "ok"}>{fmtInt(c.lines_without_reference.count)}</b><span>lines without a reference</span><small>in the outputs</small></div>
+              <div><b className={t.failed || t.cut_off ? "warn" : "ok"}>{fmtInt(t.sent_again)}</b><span>calls sent again</span><small>{fmtInt(t.cut_off)} cut off · {fmtInt(t.failed)} failed</small></div>
+            </div>
+
+            <div className="sent-h">Page references that are not sound ({fmtInt(r.unsound_count)})</div>
+            {!r.unsound_count ? <p className="empty">Every reference names a page its call was shown.</p> : (
+              <table className="table" style={{ fontSize: 12 }}>
+                <thead><tr><th>Step</th><th>Reference</th><th>Why</th><th>The call was shown</th></tr></thead>
+                <tbody>{r.unsound.map((b: any, i: number) => (
+                  <tr key={i}><td>{b.step}</td><td><b>{b.reference}</b>{b.before ? <div className="hint">{b.before}</div> : null}</td><td>{b.why}</td><td>{b.shown_pages ? `pages ${b.shown_pages}` : "no pages"}</td></tr>
+                ))}</tbody>
+              </table>
+            )}
+            {r.unsound_count > r.unsound.length ? <p className="hint">The first {r.unsound.length} are listed.</p> : null}
+
+            <div className="sent-h">Pages nothing refers to</div>
+            {(c.coverage || []).map((x: any, i: number) => (
+              <p key={i} style={{ margin: "2px 0" }}>{x.file || x.input}: {x.never_cited.length ? <>pages <b>{x.never_cited_ranges}</b> ({x.never_cited.length} of {x.pages})</> : `every one of its ${x.pages} pages is referred to`}</p>
+            ))}
+            <p className="hint">A page nothing refers to is not an error. It is a page to glance at: it may be a cover sheet, or it may hold something the outputs left out.</p>
+
+            <div className="sent-h">Lines without a page reference ({fmtInt(c.lines_without_reference.count)})</div>
+            {!c.lines_without_reference.count ? <p className="empty">None.</p> : (
+              <ul className="checks-lines">{c.lines_without_reference.lines.map((l: any, i: number) => <li key={i}><span className="hint">{l.step}</span> {l.line}</li>)}</ul>
+            )}
+            {c.lines_without_reference.count > c.lines_without_reference.lines.length ? <p className="hint">The first {c.lines_without_reference.lines.length} are listed.</p> : null}
+
+            <div className="sent-h">How the run went</div>
+            <table className="table" style={{ fontSize: 12 }}>
+              <thead><tr><th>Step</th><th className="num">Calls</th><th className="num">Sent again</th><th className="num">Replies not matching the schema</th><th className="num">Cut off</th><th className="num">Rejections</th><th className="num">Failed</th></tr></thead>
+              <tbody>{c.health.map((h: any, i: number) => (
+                <tr key={i}><td>{h.step}</td><td className="num">{h.calls}</td><td className="num">{h.sent_again}</td><td className="num">{h.invalid_replies}</td><td className="num">{h.cut_off}</td><td className="num">{h.rejections}</td><td className="num">{h.failed}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        );
+      })()}
+    </Modal>
+  );
+}
+
 /** The request one call was sent: rebuilt by the engine from what the job keeps, and checked against the size
     recorded when the call went out. Files are named with their pages, not shown in place. */
 function SentRequest({ jobId, taskId, state }: { jobId: string; taskId: number; state?: string }) {
@@ -385,6 +445,7 @@ function RunInner({ jobId }: { jobId: string }) {
   // A step's outputs in this run, and the end-of-run card moved aside so the steps behind it can be selected.
   const [outputsOf, setOutputsOf] = useState<string | null>(null);
   const [cardAside, setCardAside] = useState(false);
+  const [checksOpen, setChecksOpen] = useState(false);
   useEffect(() => { setCardAside(false); setOutputsOf(null); }, [jobId]);
   const [now, setNow] = useState(Date.now() / 1000);
   const [settling, setSettling] = useState(false);   // calls are still finishing after a failure or a cancel
@@ -552,6 +613,7 @@ function RunInner({ jobId }: { jobId: string }) {
             </>
           ) : null}
           {!replay && !finished ? <button className="btn" onClick={cancel}><Icon name="stop" />Cancel</button> : null}
+          {finished ? <button className="btn" onClick={() => setChecksOpen(true)} title="Page references, pages nothing refers to, and how the run went"><Icon name="check" />Checks</button> : null}
           {finished ? <button className="btn" onClick={() => setReplay({ clock: 0, playing: true, speed: replay?.speed || 2 })}><Icon name="fold" />Replay</button> : null}
           {st.job === "done" ? <button className="btn primary" onClick={() => navigate(`/runs/${jobId}/results`)}>View results<Icon name="arrow" color="#fff" /></button> : null}
         </TopBar>
@@ -634,6 +696,7 @@ function RunInner({ jobId }: { jobId: string }) {
           </aside>
         </div>
       </div>
+      {checksOpen ? <ChecksWindow jobId={jobId} onClose={() => setChecksOpen(false)} /> : null}
       {outputsOf ? <StepOutputs jobId={jobId} nodeId={outputsOf} title={(job.graph?.nodes || []).find((n: any) => n.id === outputsOf)?.data?.title} onClose={() => setOutputsOf(null)} /> : null}
     </RunCtx.Provider>
   );

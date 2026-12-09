@@ -762,6 +762,16 @@ def create_app(cfg: Section) -> FastAPI:
             "attempts, rejections, extract(epoch FROM finished_at - started_at) AS duration_s FROM tasks "
             "WHERE job_id = %s AND node_id = %s AND kind = 'call' ORDER BY seq LIMIT %s", (job_id, node_id, limit)))
 
+    @app.get("/api/jobs/{job_id}/checks")
+    async def job_checks(job_id: str) -> Response:
+        """Checks on a run that need no model: are the page references sound, which pages nothing refers to,
+        and how the run went. Worked out when asked for; nothing is stored. See checks.py."""
+        from . import checks
+        out = await checks.check_job(db, job_id)
+        if out is None:
+            raise HTTPException(404, "job not found")
+        return J(out)
+
     @app.get("/api/jobs/{job_id}/tasks/{task_id}/request")
     async def task_request(job_id: str, task_id: int) -> Response:
         """What this call was sent, rebuilt from what the job keeps, with a check against the size recorded

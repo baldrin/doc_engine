@@ -273,6 +273,13 @@ def main() -> int:
                 if d.get("matches") is not True:
                     off.append((tid, r.status_code, d.get("bytes_rebuilt"), d.get("bytes_sent")))
             check(not off, f"{name}: every call's rebuilt request matches what was sent", f"{len(off)} differ: {off[:3]}")
+            # The checks on a run answer, and their counts agree with each other.
+            r = a.http.get(f"/api/jobs/{ids[0]}/checks")
+            c = r.json() if r.status_code == 200 else {}
+            refs = c.get("references") or {}
+            check(r.status_code == 200 and c.get("totals", {}).get("calls", 0) > 0
+                  and refs.get("unsound_count") == (refs.get("in_text", 0) - refs.get("in_text_sound", 0)) + (refs.get("in_data", 0) - refs.get("in_data_sound", 0)),
+                  f"{name}: the checks on the run are worked out", f"status {r.status_code}, {str(c)[:200]}")
 
         # ---------------------------------------------------------------- ten jobs at once
         print("ten jobs at once")

@@ -674,3 +674,18 @@ def test_a_window_of_a_signed_page_does_not_carry_the_whole_file():
         out = _window(buf.getvalue(), [1], stamp)
         assert b"BODYMARK_1" in out and b"SIGNED_BY_BRANDVOLD" in out
         assert b"BODYMARK_2" not in out and b"BODYMARK_3" not in out, stamp
+
+
+def test_page_references_are_found_as_the_results_screen_finds_them():
+    from doc_engine.checks import citations, page_numbers, uncited_lines
+    assert page_numbers("12") == [12] and page_numbers("12-14") == [12, 13, 14]
+    assert page_numbers("8, 22") == [8, 22] and page_numbers("3 to 5") == [3, 4, 5] and page_numbers("9–10") == [9, 10]
+    got = citations("Hemoglobin 11.2 [p. 15]. Trend [pp. 15, 17-18]; see [Invoice p. 2, Order p. 5] and [Invoice p. 2; p. 5].")
+    assert [[(r["name"], r["pages"]) for r in c["refs"]] for c in got] == [
+        [("", [15])], [("", [15, 17, 18])], [("Invoice", [2]), ("Order", [5])], [("Invoice", [2]), ("Invoice", [5])]]
+    # not references: text after the page, an ordinary bracket
+    assert citations("see [p. 4 for details] and [NOT DOCUMENTED]") == []
+    # the page strip, quoted, is a reference to that page
+    assert [(r["name"], r["pages"]) for r in citations("[ORIGINAL DOCUMENT PAGE 3]")[0]["refs"]] == [("", [3])]
+    text = "### Heading\n\nThe patient was started on ustekinumab in the autumn after two earlier agents failed.\n- Calprotectin rose to 890 [p. 15].\n| Test | Value | 15 |\nNAME: x\nNOTE: Infliximab reason stopped: \"loss of response\" (p. 8); no reason stated (p. 22).\n"
+    assert uncited_lines(text) == ["The patient was started on ustekinumab in the autumn after two earlier agents failed."]
