@@ -2,7 +2,7 @@
 
 # Prompt caching
 
-Every call of a step begins with the same text: the step's prompt and instructions. Document Engine has the model cache that text, so that all calls after the first read it at a fraction of the price and without using input quota. This page explains the warm-up call that makes this work, when it is and is not sent, what is cached, and what it saves. It is for readers who want to understand the extra call they see at the start of a step, or who are tuning cost.
+Every call of a step begins with the same text: the step's **System** and **Task** texts. Document Engine has the model cache that text, so that all calls after the first read it at a fraction of the price and without using input quota. This page explains the warm-up call that makes this work, when it is and is not sent, what is cached, and what it saves. It is for readers who want to understand the extra call they see at the start of a step, or who are tuning cost.
 
 **On this page**
 
@@ -21,7 +21,7 @@ A request for a step has two parts.
 
 | Part | Contents | Cached |
 |---|---|---|
-| The static prompt | The step's system prompt, its instructions, and the output contract (the schema the reply must match) or the rule for citing pages | Yes, when long enough. The cache marker sits at its end. |
+| The static prompt | The step's **System** text, its **Task** text, and the output contract (the schema the reply must match) or the rule for citing pages | Yes, when long enough. The cache marker sits at its end. |
 | The rest | The step's references, then the window of pages or the earlier outputs, then a short closing text that says which pages these are | No |
 
 The static prompt is identical for every call of the step, and for its warm-up, so they all share one cache entry.
@@ -35,7 +35,7 @@ The static prompt is identical for every call of the step, and for its warm-up, 
 The warm-up is one small model call that writes a step's static prompt to the cache before the step's real calls are sent.
 
 - It carries the step's static prompt, with the cache marker, and a one-word message.
-- It asks for at most `worker.warmup_max_tokens` output tokens (configured default 1), with thinking off.
+- It asks for at most `worker.warmup_max_tokens` output tokens (configured default 1), with thinking off, sent in the form the model accepts (`models.<name>.thinking_off`).
 - It is a [task](jobs-and-tasks.md#warm-up-tasks) like any other. It has its job's priority and submission time and comes before the step's calls, it is admitted by the [quota ledger](quota-ledger.md) (counted as one output token and the size of the static prompt as input), and it has its own row in the record of calls.
 - It is not counted in the step's progress. On the **Run** screen the event feed reports that the cache is warm when it completes.
 
@@ -43,7 +43,9 @@ The warm-up is one small model call that writes a step's static prompt to the ca
 
 The calls of a step are created in state `waiting` and become `ready` only when the warm-up has completed.
 
-Measured in the proof of concept on Sonnet 5.5: the warm-up is required, and it must complete before the burst of calls. A step's calls are released together and many are sent in the same moment. Calls sent before the cache entry exists do not read it, and each pays the full input price for the static prompt.
+The warm-up has to complete before the burst of calls. A step's calls are released together and many are sent in the same moment. Calls sent before the cache entry exists do not read it, and each pays the full input price for the static prompt.
+
+Measured on the real gateway, November 2026: prompt caching and the warm-up call work. Cache reads were observed on real runs.
 
 The wait is the length of one very short call, once per step. If the warm-up fails, the engine does not hold the step back: the calls are released and run without the cache. Caching is a saving, not a requirement. See [Failures and recovery](failures-and-recovery.md#a-failed-warm-up).
 
@@ -93,18 +95,18 @@ A static prompt under that size is not marked and gets no warm-up. Its tokens ar
 
 ## Optional first-wave settings
 
-Measured in the proof of concept on Sonnet 5.5: in two of four single-job runs, the first 19 to 29 calls after the warm-up did not read the cache, although the warm-up had completed. That cost about one dollar per job. The cause is not known.
+Seen in early runs on the real gateway, on Sonnet 5.5: in two of four single-job runs, the first 19 to 29 calls after the warm-up did not read the cache, although the warm-up had completed. The cause is not known.
 
-Two settings exist as possible remedies. Both are off by default.
+Two settings exist as possible remedies. Both are off by default (configured default 0).
 
 | Setting | What it does |
 |---|---|
 | `worker.warmup_settle_s` | Waits this many seconds after the warm-up has returned before the step's calls are released |
-| `worker.first_wave_size` | Releases only this many calls when the warm-up completes. The rest are released when the first of them completes. 0 means no limit. |
+| `worker.first_wave_size` | Releases only this many calls when the warm-up completes. The rest are released when the first of them finishes: when it completes, when it fails, or when it is cancelled because its job has ended. 0 means no limit. |
 
 Both apply only to calls that waited for a warm-up, not to a step that found the prompt already warm.
 
-> **Not yet confirmed:** neither setting has been tried on the real gateway, so it is not known whether either one prevents the first-wave misses. No date is set for this check. To see whether misses occur, compare the cache reads and cache writes of a step's first calls in the job's exported rows.
+> **Not yet confirmed:** neither setting has been tried on the real gateway, so it is not known whether either one prevents the first-wave misses. To see whether misses occur, compare the cache reads and cache writes of a step's first calls in the job's exported rows.
 
 ## What this saves
 
@@ -119,18 +121,18 @@ An example with round numbers, at those configured prices: a step with a static 
 
 The pages, references and outputs of each call cost the same either way.
 
-**Input quota.** Measured in the proof of concept on Sonnet 5.5: cache reads do not count against the input tokens per minute limit; cache writes do. The ledger counts the same way: the counted input of a call is its input tokens plus its cache writes. With caching, the static prompt uses input quota once instead of on every call.
+**Input quota.** Measured on the real gateway, November 2026: cache reads do not count against the input tokens per minute limit; cache writes do. The ledger counts the same way: the counted input of a call is its input tokens plus its cache writes. With caching, the static prompt uses input quota once instead of on every call.
 
 Caching does not save output tokens or output quota, which is what usually limits throughput. It makes a heavy run cheaper, not faster.
 
 The record of every call holds its cache reads and cache writes, and the summary printed by `python -m doc_engine load` totals them. See [Commands](../operations/commands.md).
 
-> **Not yet confirmed:** this codebase has not called the real gateway, so its warm-up, the shared warm entries and the 240-second lifetime have been exercised on the fake gateway only. They are to be checked with the single-job runs of the first session against the real gateway.
+> **Not yet confirmed:** the sharing of one warm-up between jobs, and the 240 seconds of `worker.warmup_ttl_s`, have not been checked one by one on the real gateway. What was observed there is that the warm-up works and that calls read the cache.
 
 ## See also
 
 - [Jobs and tasks](jobs-and-tasks.md): where the warm-up task sits among a step's tasks.
 - [Estimates](estimates.md): how the builder's cost figure accounts for caching.
 - [Under heavy load](heavy-load.md): the shared warm-up of ten jobs submitted together.
-- [Steps](../guide/steps.md): writing the prompt and instructions that make up the static prompt.
+- [Steps](../guide/steps.md): writing the **System** and **Task** texts that make up the static prompt.
 - [Settings](../operations/settings.md): the `worker` and `models` settings named on this page.

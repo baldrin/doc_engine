@@ -21,7 +21,7 @@ while true; do
     done) break ;;
     failed|cancelled) echo "$state: $(jq -r '.error' <<<"$status")" >&2; exit 1 ;;
   esac
-  echo "  $state: $(jq -r '"\(.progress.calls_done) of \(.progress.calls_planned) calls so far"' <<<"$status")" >&2
+  echo "  $state: $(jq -r '"\(.progress.steps_done) of \(.progress.steps_total) steps done, \(.progress.calls_done) of \(.progress.calls_planned) calls so far"' <<<"$status")" >&2
   sleep 3
 done
 

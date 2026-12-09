@@ -3,7 +3,7 @@
 # The Flows screen
 
 The Flows screen is the first screen of Document Engine. It lists every [flow](../glossary.md#flow), shows at a
-glance how each one has been used, and is where you create, copy and delete flows. This page is for anyone who
+glance how each one has been used, and is where you create, import, copy and delete flows. This page is for anyone who
 builds or runs flows. It also describes the top bar, which is the same on every screen.
 
 **On this page**
@@ -13,11 +13,12 @@ builds or runs flows. It also describes the top bar, which is the same on every 
 - [The list of flows](#the-list-of-flows)
 - [What a flow card shows](#what-a-flow-card-shows)
 - [Create a flow](#create-a-flow)
+- [Import a flow](#import-a-flow)
 - [Duplicate a flow](#duplicate-a-flow)
 - [Delete a flow](#delete-a-flow)
 - [The sample flows](#the-sample-flows)
 
-> **Screenshot to add:** `images/flows-screen-overview.png`. The Flows screen with the four sample flows and one flow of your own, in the light theme, top bar visible.
+> **Screenshot to add:** `images/flows-screen-overview.png`. The Flows screen with the six sample flows and one flow of your own, in the light theme, top bar visible with the Import and New flow buttons.
 
 ## The top bar
 
@@ -31,7 +32,7 @@ Every screen has the same bar across the top.
 | **Files** | Opens the [Files screen](files-screen.md): every file the engine holds. |
 | **Activity** | Opens the [Activity screen](activity-screen.md): every job and the quota for every model. It stays highlighted while you look at a [run](run-screen.md) or its [results](results-screen.md). |
 | The sun or moon button | Switches the whole site between light and dark. See below. |
-| Buttons at the right | The actions of the current screen. On this screen there is one: **New flow**. |
+| Buttons at the right | The actions of the current screen. On this screen there are two: **Import** and **New flow**. |
 
 ## Light and dark
 
@@ -50,7 +51,7 @@ Below the heading is one card per flow. The sample flows come first, then your o
 edited first.
 
 - While the list loads, the screen says **Loading flows…**.
-- If there are no flows at all, it says **No flows yet. Create one to get started.**
+- If there are no flows at all, it says **No flows yet.**
 
 Select a card anywhere outside its buttons to open that flow in the [builder](builder.md). With the keyboard,
 move to the card with Tab and press Enter.
@@ -63,8 +64,8 @@ move to the card with Tab and press Enter.
 |---|---|
 | The name | The flow's name, as set in the builder. |
 | **Sample** | A tag on the flows that come with Document Engine. A sample flow cannot be deleted. |
-| The description | The flow's description, or **No description.** when it has none. |
-| **v3**, or **Draft** | The number of the flow's latest saved version. **Draft** means no version has been saved yet. A new flow and a duplicate both start as drafts. Versions are explained in [Publishing](publishing.md). |
+| The description | The flow's description, written in the **Description** box of the [builder's flow panel](builder.md#the-flows-description-export-and-discard-changes), or **No description.** when it has none. |
+| **v3**, or **Draft** | The number of the flow's latest saved version. **Draft** means no version has been saved yet. A new flow, an imported flow and a duplicate all start as drafts. Versions are explained in [Publishing](publishing.md). |
 | **· Published**, or **· v2 is published** | Shown after the version when the flow is published, which means it can be run by name from outside Document Engine. **Published** means the version shown is the published one. **v2 is published** means a newer version has been saved since, and callers still get version 2. See [Publishing](publishing.md). |
 | **5 blocks** | The size of the flow: the number of blocks on its canvas, counting every source, step and output. |
 | **12 runs** | How many jobs have been started from this flow, from any screen. Tests of a single step count too. |
@@ -82,6 +83,31 @@ Times are written as **just now** (under a minute), **5 min ago**, **3 h ago** o
 
 The flow exists from that moment. If you go back without adding anything, it stays in the list as an empty
 draft until you delete it. [Build a flow](build-a-flow.md) walks through what to do next.
+
+## Import a flow
+
+**Import** creates a flow from a file that **Export** in the builder made. Use the pair to move a flow to
+another installation, or to keep a copy of a flow outside Document Engine.
+
+1. In the builder, with nothing selected, choose **Export** in the
+   [flow panel](builder.md#the-flows-description-export-and-discard-changes). The browser saves a file named
+   after the flow, ending in `.flow.json`.
+2. On this screen, select **Import** in the top bar and choose that file. The file chooser offers `.json` files.
+3. A message confirms it: the flow's name and **imported as a draft**. The new flow opens in the builder.
+
+Things to know:
+
+- The file holds the flow's name, its description and its graph: every block, connection, prompt, schema and
+  value input. The imported flow takes all three. When the file gives no name, the flow is named after the
+  file.
+- The imported flow is a new flow of your own. It is a draft with no versions, it is not published, it is not
+  a sample, and it starts with no runs. Importing the same file twice makes two flows.
+- Files are not part of the export. On another installation, choose a file for each source again.
+- The flow is not checked for problems when it is imported. The builder lists them once it opens, as for any
+  flow.
+- A file that is not JSON is refused with **This file is not valid JSON.**, and a JSON file without a graph
+  with **This file does not hold a flow.** A graph in the wrong shape, or with more than 500 blocks or 2,000
+  connections, is refused with a message that says what is wrong. Nothing is created in those cases.
 
 ## Duplicate a flow
 
@@ -109,8 +135,8 @@ Sample flows have no **Delete** button.
 
 ## The sample flows
 
-Four flows are installed with Document Engine, together with [sample files](files-screen.md#the-sample-files)
-to run them on. Each sample flow already has its sample files chosen, so it can be run as it is. All four are
+Six flows are installed with Document Engine, together with [sample files](files-screen.md#the-sample-files)
+to run them on. Each sample flow already has its sample files chosen, so it can be run as it is. All six are
 installed as version 1 and published.
 
 | Flow | What it does | Sources |
@@ -119,6 +145,12 @@ installed as version 1 and published.
 | **Contract file review** | Briefs a contract file with page references, and pulls invoice lines into a table. | One: **Contract file** |
 | **Compare two medication lists** | Reads two files in one call and reports what changed between the admission list and the discharge list. | Two: **Admission list**, **Discharge list** |
 | **Check an invoice against its order** | Reads the order and the delivery note, then checks each invoice page against both. | Three: **Purchase order**, **Delivery note**, **Invoice** |
+| **Medical record summary for prior authorization** | Extracts four kinds of record from every group of pages, then writes one section of a summary per step, each returned as its own output with page references. | One: **Medical record** |
+| **Fax urgency** | Checks every page of a faxed prior authorization request for a request for urgent handling and for the drugs asked for, then gives one routing decision. | One: **Fax** |
+
+An administrator can bring the installed samples up to date with the `samples --force` command. A sample flow
+that has changed arrives as a new version; nothing is overwritten, and a sample whose draft has unsaved edits
+is left as it is. See [Commands](../operations/commands.md#samples).
 
 ### Medical record summary
 
@@ -167,9 +199,50 @@ This flow declares two [value inputs](value-inputs.md), which the **Check the in
 The sample invoice differs from the order and the delivery note on purpose: one quantity is billed above what
 was delivered, one unit price is higher than ordered, and one charge was never ordered.
 
-> **Not yet confirmed:** the sample flows have run only against the fake gateway, which does not read the
-> files. Whether a real model finds the differences planted in the sample files, and writes its page
-> references in the expected form, will be checked in the first session against the real gateway.
+### Medical record summary for prior authorization
+
+A larger flow, built for the fictional 30-page prior authorization record. Every step uses Claude Sonnet.
+
+- Four extracting steps, **Patient and request**, **Clinical picture**, **Medications** and **Results**, each
+  work through the record four pages at a time with one page of overlap ([Map](instructions.md)). Each returns
+  a schema, and each has **Mark each page with its number** switched on (see
+  [Steps](steps.md#mark-each-page-with-its-number)), because the pages of the record print page numbers of
+  their own.
+- **Case facts** merges the patient records into one set of settled facts ([Reduce](instructions.md)), with
+  the other three extracting steps as [references](several-files.md#references).
+- Six writing steps each merge the records of one extracting step into one part of the summary, with
+  **Case facts**, and for some of them other extracting steps, as references: **Section 1: Demographics**,
+  **Section 2: Clinical picture**, **Results tables**, **Section 3: Medication history**,
+  **Section 4: Plan of care** and **Documentation flags**.
+
+The flow has nine outputs. Six are text, one per part of the summary: **1. Patient demographics**,
+**2. Clinical picture**, **2b. Labs, imaging and diagnostics**, **3. Medication history**,
+**4. Plan of care** and **5. Documentation flags**. Three are tables: **Case facts**,
+**Medications as extracted** and **Results as extracted**.
+
+### Fax urgency
+
+- **Check each page** reads the fax one page at a time ([Map](instructions.md) with a window of 1). For every
+  page it returns a schema: the page's urgency, how confident it is, its reasoning, the member ID, the patient
+  name, and a table of the drugs requested.
+- **Decide** merges the page results into one routing decision ([Reduce](instructions.md)), also as a schema.
+
+The flow has two outputs, both shown as tables: **Decision**, from **Decide**, and **Pages**, which shows the
+page-by-page results of **Check each page**.
+
+This flow declares one [value input](value-inputs.md), which the **Check each page** step uses:
+
+| Value input | Type | Default | Meaning |
+|---|---|---|---|
+| **Target drug list** | JSON | `["STELARA", "HUMIRA", "ENBREL", "OZEMPIC"]` | Drug names that send a fax to the drug queue, as a JSON list |
+
+> **Not yet confirmed:** what a real model writes for the sample flows. **Medical record summary** has run on
+> the real gateway on the 150-page sample record (measured on the real gateway, November 2026: 0 rejections;
+> 0:55 on production limits). **Medical record summary for prior authorization** and **Fax urgency** have not
+> run on the real gateway as they are now: their prompts have run against the fake gateway only, apart from
+> early versions of the first. For the other three sample flows, whether a real model finds the differences
+> planted in the sample files, and writes its page references in the expected form, has not been checked on
+> the real gateway. The fake gateway does not read the files.
 
 ## See also
 

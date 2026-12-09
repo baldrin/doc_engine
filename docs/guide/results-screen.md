@@ -54,7 +54,8 @@ A line under the top bar gives the times of the run, in your browser's time zone
 | **Finished** | When the job ended. A dash while it is still going. |
 | **Took** | From **Submitted** to **Finished**. Shown once the job has ended. |
 
-A time on another day also shows its date.
+Each time is shown with its date, for example **3 Dec, 14:02:11**, written the way your browser writes dates,
+with the year when it is not this year.
 
 ## Ran with: the values of the run
 
@@ -89,7 +90,9 @@ See [Test a single step](test-runs.md#test-a-single-step).
 ## Text outputs
 
 A text output shows what the step feeding it wrote, laid out for reading: headings, bulleted and numbered
-lists, paragraphs and bold text. A short line that stands alone as a title is shown as a heading too.
+lists, tables, paragraphs, horizontal rules, and bold, italic and code text. A short line that stands alone as
+a title is shown as a heading too, and a line that starts with a label in capitals, such as `DIAGNOSIS: …`,
+has its label set in bold. Page references inside a table or a list are buttons like any other.
 
 ### One item or several
 
@@ -123,7 +126,7 @@ a schema, such as the sample **Lab results table**.
 |---|---|
 | **page** | Always first. The page or pages the row came from, as a [page reference](#page-references) you can select. |
 | The columns of a table field | When the step's schema has a field of type table, each of its columns becomes a column here. |
-| The other fields | Each remaining field of the schema becomes a column, in the order of the schema. |
+| The other fields | Each remaining field of the schema becomes a column, in the order of the schema. A field of type list is shown in one cell, its entries separated by commas. |
 
 Underscores in field names are shown as spaces: a field named `unit_price` is headed **unit price**.
 
@@ -145,13 +148,14 @@ A page reference is a small button in the result, such as **p. 12**, that points
 from. Select it to open that page in the [page viewer](#the-page-viewer). The reference you last selected
 stays highlighted. Hovering over a reference shows what it will open, including the file's name.
 
-As the line under each output says: **Select a page reference to see that page of the file beside the text.**
+As the line under each output says: **Select a page reference to view the page.**
 
 ### Where references come from
 
 - In text, the model writes them. A step that tracks pages is told to cite its pages, and Document Engine
   turns each citation it recognizes into a button. It recognizes square brackets holding a page or a range:
-  `[p. 12]`, `[pp. 12-14]`, `[page 3]`, and several pages in one bracket such as `[pp. 3, 7]`.
+  `[p. 12]`, `[pp. 12-14]`, `[page 3]`, `[pages 3 to 5]`, several pages such as `[pp. 3, 7]`, and several
+  references in one bracket such as `[p. 8; p. 22]`, each of which becomes a button of its own.
 - In a table, the **page** column is filled in by Document Engine from the pages each call was given. It does
   not depend on what the model wrote.
 
@@ -166,20 +170,23 @@ Selecting one opens that page of the file that was given to that input.
 
 - In text, the model writes the name inside the brackets, as in `[Invoice p. 2]`. Document Engine matches it
   to an input by the input's name or by the file's name, without regard to capitals.
-- If a reference names no input, or a name Document Engine does not recognize, it is taken to mean the input
-  that the item itself was working through, and is shown with that input's name.
+- A reference that names no input is taken to mean the input that the item itself was working through, and is
+  shown with that input's name. When it follows a named reference in the same bracket, as in
+  `[Invoice p. 2; p. 5]`, it belongs to the same file as that one.
+- A reference with a name that matches none of the job's inputs is not turned into a button: the page is not
+  credited to a file the text did not name. It stays in the text as the model wrote it.
 - In a table, the **page** cell shows the input's name before the page.
 
 In a flow with one source, references show the page only.
 
 > **Not yet confirmed:** references written in text depend on the model writing them in a recognized form,
-> with the right input name. This codebase has run only against the fake gateway, which is not a real model.
-> Whether a real model does so reliably, in particular with several sources, will be checked in the first
-> session against the real gateway. A citation in another form stays in the text as
-> the model wrote it and cannot be selected.
+> with the right input name. How reliably a real model does so, in particular with several sources, has not
+> been checked on the real gateway. A citation in another form stays in the text as the model wrote it and
+> cannot be selected.
 
 A page reference shows where the model says a statement came from. It is an aid to checking, not a proof: open
-the page and read it.
+the page and read it. **Checks** on the [Run screen](run-screen.md#checks-on-a-finished-run) lists the
+references that name a page the call that wrote them was never given, and the pages no output refers to.
 
 ## The page viewer
 
@@ -188,7 +195,7 @@ read side by side.
 
 | Part | Meaning |
 |---|---|
-| The heading | The file's name and the page number. With several sources, the input's name comes first: **Invoice · Invoice.pdf · page 2**. |
+| The heading | The file's name and the page number. With several sources, the input's name comes first: **Invoice · Invoice.pdf · page 2**. When the text cites a page beyond the end of the file, the viewer shows the last page and says so: **(the last page; the text cites page 31)**. |
 | **Previous** | Shows the page before. Greyed out on page 1. |
 | **Next** | Shows the page after. Greyed out on the file's last page. |
 | The close button | Closes the viewer. |
@@ -206,6 +213,10 @@ What the viewer shows depends on the [type of the file](file-types.md):
 
 For a text file, a page is the unit the file was divided into when it was uploaded, so page numbers here match
 the page numbers the steps worked with.
+
+The viewer shows the page as it is stored. A step with
+[Mark each page with its number](steps.md#mark-each-page-with-its-number) switched on sent the page with a
+strip above it; the strip is not shown here.
 
 If the file was [removed](files-screen.md#remove-a-file) after the run, the results remain but the viewer can
 no longer show its pages. For a text file it reads **This page could not be loaded.**
@@ -235,7 +246,7 @@ ones appear depends on what the output holds.
 
 | Button | Shown when | What you get |
 |---|---|---|
-| **CSV** | The output is shown in table form. | A file named after the output, ending in `.csv`. The first line holds the column names as the step's schema spells them, **page** first. Every value is in double quotes. A cell that starts with `=`, `+`, `-` or `@` and is not a plain number gets a leading apostrophe, so that a spreadsheet reads it as text and not as a formula. With several sources, the page value includes the input's name. |
+| **CSV** | The output is shown in table form. | A file named after the output, ending in `.csv`. The first line holds the column names as the step's schema spells them, **page** first. Every value is in double quotes. A cell that starts with `=`, `+`, `-`, `@` or a tab and is not a plain number gets a leading apostrophe, so that a spreadsheet reads it as text and not as a formula. With several sources, the page value includes the input's name. |
 | **Text** | At least one item of the output has text. | A file named after the output, ending in `.md`. It holds the text of every item, one after another with a blank line between, exactly as the model wrote it, so page references appear in their bracketed form. |
 
 Each button saves one output. For a flow with several outputs, open each tab and download it in turn.

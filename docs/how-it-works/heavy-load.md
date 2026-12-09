@@ -2,12 +2,13 @@
 
 # Under heavy load
 
-This page answers one question: what happens when many jobs are waiting and each makes many model calls? It walks through ten large jobs submitted at once, then covers what limits throughput, why the gateway does not reject calls in normal running, what happens when it does, how an interactive job overtakes bulk work, and what adding processes does and does not change. It is for engineers and technical managers who need to judge whether the engine will cope with their workload.
+This page answers one question: what happens when many jobs are waiting and each makes many model calls? It walks through ten large jobs submitted at once, gives what the runs on the real gateway measured, then covers what limits throughput, why the gateway does not reject calls in normal running, what happens when it does, how an interactive job overtakes bulk work, and what adding processes does and does not change. It is for engineers and technical managers who need to judge whether the engine will cope with their workload.
 
 **On this page**
 
 - [The short answer](#the-short-answer)
 - [Ten large jobs, step by step](#ten-large-jobs-step-by-step)
+- [What the real runs measured](#what-the-real-runs-measured)
 - [What limits throughput](#what-limits-throughput)
 - [Why there are no rejections in normal running](#why-there-are-no-rejections-in-normal-running)
 - [What a 429 does](#what-a-429-does)
@@ -34,7 +35,7 @@ Both steps use the same model, with the configured defaults for Sonnet: an outpu
 
 In total: 500 map calls, 10 reduce calls, 490,000 output tokens.
 
-> **Note:** the times and counts in this walk-through are arithmetic from the configured defaults and from the rules in the code. They are not measurements. What was measured is listed at the [end of the page](#measured-facts-and-expectations).
+> **Note:** this example is simpler than a real flow, so that the arithmetic can be followed: one model, two steps, and calls that all produce what was expected. Its times and counts are arithmetic from the configured defaults and from the rules in the code. They are not measurements. The runs on the real gateway are in [What the real runs measured](#what-the-real-runs-measured).
 
 ### 1. Submission
 
@@ -80,6 +81,38 @@ The same happens for each job in turn. A later job's calls are sent when the job
 
 A single job of this kind, alone, would fit almost entirely in the first burst and be limited by the length of its calls, not by the quota. The scheduler does not make a batch finish sooner than the quota allows. Its value is that the batch runs at the quota with no rejections, and that other work can still get in.
 
+## What the real runs measured
+
+Measured on the real gateway, November 2026. Each job ran on a file of 150 pages.
+
+| Run | Limits | Time | Rejections |
+|---|---|---|---|
+| One job, the sample flow **Medical record summary** | Production | 0:55 | 0 |
+| One job, the same flow, hosted on Databricks Apps with Lakebase | Staging | 1:07 | 0 |
+| Ten jobs submitted at once | Staging | The last job was done at 15:00 | 0 |
+| Ten jobs submitted at once | Production | 3:17 | 0 |
+
+The limits per minute of the two environments:
+
+| Model | Staging: input / output | Production: input / output |
+|---|---|---|
+| Haiku 5.5 | 200,000 / 20,000 | 5,000,000 / 500,000 |
+| Sonnet 5.5 | 1,000,000 / 100,000 | 5,000,000 / 500,000 |
+| Opus 5.5 | 1,000,000 / 100,000 | 1,000,000 / 100,000 |
+
+What these runs show:
+
+- **No call was rejected**, with one job or with ten, on either set of limits.
+- **The quota sets the time.** Ten jobs took 15:00 on the staging limits and 3:17 on the production limits.
+- **At the production limits the process limit was reached.** The most calls in flight at one moment was 128, which is `worker.concurrency`. See [What limits throughput](#what-limits-throughput).
+- **Admission counted learned output.** The learned average output of each step was what admission counted for calls in flight. See [The quota ledger](quota-ledger.md#learned-expected-output-and-duration).
+- **The prompt cache was read.** The warm-up call worked, and cache reads were observed. See [Prompt caching](prompt-caching.md).
+- **One call hung and was recovered.** During the ten-job run a call on Haiku hung. The request timeout of 600 seconds ended it, and a retry recovered the call. This was seen once. See [Timeouts and server errors](failures-and-recovery.md#timeouts-and-server-errors).
+
+The output buckets these runs worked with were measured the same month: about 22,000 tokens for Haiku, about 67,000 for Sonnet and about 55,000 for Opus. The working settings of `models.<name>.bucket_capacity_output` are 20,000, 45,000 and 45,000.
+
+> **Not yet confirmed:** Opus has not been run under heavy load. Its bucket was measured, and no heavy run used it.
+
 ## What limits throughput
 
 In the order they usually bind:
@@ -89,35 +122,28 @@ In the order they usually bind:
 | The model's output tokens per minute | `models.<name>.otpm`, the gateway's limit | Almost always. In steady running the engine sends output at this rate. |
 | The model's input tokens per minute | `models.<name>.itpm` | When calls carry much more input than output: with the configured limits, more than ten times as much counted input as output. Large references on steps with many calls are the usual cause. Cached prompt tokens that are read do not count. |
 | Queries per hour | `models.<name>.qph` | Only with very many very small calls |
-| Calls in flight per process | `worker.concurrency`, configured default 128 | When many calls fit in the bucket at once: calls with a small expected output, or very long calls. A step whose calls produce 40 tokens could have over a thousand in flight by the quota alone, so the process limit binds first. |
+| Calls in flight per process | `worker.concurrency`, configured default 128 | When many calls fit in the bucket at once: calls with a small expected output, very long calls, or high limits. A step whose calls produce 40 tokens could have over a thousand in flight by the quota alone, so the process limit binds first. Measured on the real gateway, November 2026: the ten-job run on the production limits reached 128 calls in flight. |
 | Gateway connections | `gateway.max_connections`, configured default 512 | Never before `worker.concurrency`: the engine refuses to start unless it is larger. |
-| Database connections per process | `postgres.pool_size`, configured default 16 | Each completed call needs a connection for a moment to record its result. Not measured under load. |
-| One admission per database round trip | The dispatcher admits one call per call to the database | When the round trip is slow. Each process reports its admission times. |
+| Database connections per process | `postgres.pool_size`, configured default 16 | Admission and the recording of results each need a connection for a moment. Not measured under load. |
+| Recording of finished calls | `worker.record_lanes`, configured default 4 | Finished calls are recorded by this many lanes, one call at a time each, and all the calls of one job use the same lane. It binds when many calls finish together and the database is slow. Each process reports how long finished calls wait to be recorded. |
+| One admission per database round trip | The dispatcher admits one call per call to the database | When the round trip is slow. Each process reports its admission times. Measured hosted on Databricks Apps with Lakebase, November 2026: a round trip takes 2 to 5 ms, and an admission about 8 ms at the median. |
 
-> **Not yet confirmed:** the last three rows have been exercised on a local Postgres with the fake gateway only. The latency of Lakebase was not measured in the proof of concept, which could not reach it. It is to be measured in the first deployment to Databricks Apps.
+> **Not yet confirmed:** several hosted instances sharing one database have not been run under load. Lakebase is set to scale to zero after 30 minutes idle, and the time it takes to wake has not been measured.
 
 ## Why there are no rejections in normal running
 
-A gateway rejects a call when its bucket is overdrawn. The gateway reserves nothing when a call starts, so it accepts whatever is sent and discovers the overdraft only when the calls complete. A client that sends everything at once is accepted first and rejected afterwards.
+A gateway rejects a call when its bucket is overdrawn. The gateway reserves nothing when a call starts and charges the actual output when the call completes (measured on the real gateway, November 2026). So it accepts whatever is sent and discovers the overdraft only when the calls complete. A client that sends everything at once is accepted first and rejected afterwards.
 
 The engine does not send everything at once. Before each call it asks the [quota ledger](quota-ledger.md) whether the output already charged, plus the expected output of every call in flight, plus this call, stays under the cap. The calls that would have been rejected are simply not sent yet. They wait as rows in the queue, which costs nothing, instead of going out and coming back as 429s, which costs a round trip each and provokes a period of rejections.
 
-Measured in the proof of concept on Sonnet 5.5:
-
-- Six runs with the scheduler made 1,956 calls and received no rejections.
-- Five runs without it, sending calls as fast as the workers could, received 8,399 rejections.
-- Without a scheduler, the gateway accepted a burst blindly for about one call duration, at about 2.6 times the output limit, and then rejected for about 10 seconds.
-- The scheduler held 90 to 98% of the output limit. The limit is a bucket and not a per-minute count, so this figure depends on how utilization is defined.
-- The runs without the scheduler finished a batch 2 to 13% sooner, by overrunning the limit. The cost was equal.
+Measured on the real gateway, November 2026: a single 150-page job, and ten such jobs submitted at once, received no rejections, on the staging limits and on the production limits. See [What the real runs measured](#what-the-real-runs-measured).
 
 "Normal running" has conditions. Rejections can still happen when:
 
 - another application uses the same model quota, which the engine cannot see;
 - calls produce much more than their expected output, beyond what the safety margin covers;
-- the configured bucket does not match the model. Each model's bucket was measured once, on 2026-11-25, and the Haiku and Opus limits have not been run under load;
-- calls are much longer or shorter than the 9 seconds the `fixed` cap was tuned for.
-
-> **Not yet confirmed:** this codebase has not called the real gateway. The zero-rejection result belongs to the proof of concept's scheduler, whose ledger rule this code re-implements. A ten-job run is planned for the first session against the real gateway.
+- the configured bucket does not match the model. Each model's bucket was measured in one run, and Opus has not been run under heavy load;
+- calls are much longer or much shorter than usual. The `fixed` cap is one number for a model and takes no account of how long its calls run.
 
 ## What a 429 does
 
@@ -133,7 +159,7 @@ On the **Run** screen the event feed shows the rejection, the limit and the paus
 
 The pause is the engine's answer to being wrong about the quota. One rejection means the bucket is overdrawn, so every further call sent in the next moment would be rejected too. Stopping all workers at once, through the shared quota row, avoids that.
 
-> **Not yet confirmed:** the pause has not been exercised on the real gateway. All six scheduler runs in the proof of concept had no rejections, so there was nothing to pause for. The gateway was measured to reject for about 10 seconds after an overrun, which is why the pause grows while rejections continue; how the two interact, in particular when another application shares the quota, is not known. No date is set for this check.
+> **Not yet confirmed:** the pause has not been seen at work on the real gateway. The measured runs had no rejections, so there was nothing to pause for. How the growing pause and the gateway's own recovery after an overrun interact, in particular when another application shares the quota, is not known.
 
 ## How an interactive job overtakes bulk work
 
@@ -147,9 +173,9 @@ Suppose that two minutes into the ten bulk jobs, someone starts a **Test run** a
 
 So the interactive job waits only for room to drain, not for the bulk jobs to finish, and the delay it suffers is the difference between starting on a full bucket and starting on an empty one.
 
-Measured in the proof of concept on Sonnet 5.5: interactive jobs took 64 to 74 seconds under bulk load, against 60 to 67 seconds with nothing else running. Without the scheduler they took 142 to 254 seconds. Each configuration was run once.
-
 Bulk jobs on a different model are not involved at all: each model has its own queue and its own quota.
+
+> **Not yet confirmed:** how long an interactive job takes while bulk jobs are running has not been measured on the real gateway. The steps above are what the code does.
 
 ## Several worker processes or app instances
 
@@ -166,7 +192,7 @@ What more processes do not do is raise throughput beyond the quota. In the ten-j
 
 More processes help when one process is at its limit on calls in flight, when the work of building requests and recording results needs more than one process can give, and when the service must survive the loss of a process.
 
-> **Not yet confirmed:** several worker processes, and the recovery of a killed worker, pass on the fake gateway. They were not tested on the real gateway in the proof of concept and have not run on Databricks Apps. They are to be checked in the first deployment.
+> **Not yet confirmed:** several hosted instances sharing one database have not been run under load. The recovery of a killed worker has been tested against the fake gateway only.
 
 ## What scales and what is the ceiling
 
@@ -203,17 +229,24 @@ The confirmation counts the jobs of one submission. It does not look at what is 
 
 | Statement | Status |
 |---|---|
-| The gateway reserves nothing at the start of a call and charges actual output at completion | Measured in the proof of concept on Sonnet 5.5 |
-| The gateway behaves like a bucket of about 40,000 output tokens refilling at 1,667 per second | Measured in the proof of concept on Sonnet 5.5. The capacity is inferred from two probe runs. |
-| A cap of 45,000 less 5% gives no rejections with calls of about 9 seconds | Measured in the proof of concept on Sonnet 5.5: six runs, 1,956 calls |
-| Without a scheduler the gateway rejects heavily | Measured in the proof of concept on Sonnet 5.5: five runs, 8,399 rejections |
-| Interactive jobs stay close to their idle time under bulk load | Measured in the proof of concept on Sonnet 5.5: 64 to 74 seconds against 60 to 67 |
-| The ordering, the strict head, the single dispatcher, admission in one database call | What this code does. Run on the fake gateway only. |
+| The gateway reserves nothing at the start of a call and charges actual output at completion | Measured on the real gateway, November 2026 |
+| The output limit is a token bucket that refills at the limit per minute divided by 60 per second, not a count that starts again every minute | Measured on the real gateway, November 2026 |
+| The output buckets hold about 22,000 tokens for Haiku, about 67,000 for Sonnet and about 55,000 for Opus | Measured on the real gateway, November 2026. The capacity is inferred from where rejections begin. |
+| Cache reads do not count against the input limit; cache writes do | Measured on the real gateway, November 2026 |
+| One 150-page job runs without rejections | Measured on the real gateway, November 2026: 0:55 on the production limits, 1:07 hosted on the staging limits |
+| Ten 150-page jobs submitted at once run without rejections | Measured on the real gateway, November 2026: 15:00 on the staging limits, 3:17 on the production limits |
+| Admission counts the learned average output of each step | Measured on the real gateway, November 2026 |
+| The warm-up call and prompt caching | Measured on the real gateway, November 2026: cache reads were observed on real runs |
+| A hung call is ended by the request timeout and retried | Measured on the real gateway, November 2026: seen once, on Haiku |
+| Running on Databricks Apps with Lakebase | Measured on staging, November 2026: a round trip to Lakebase of 2 to 5 ms, an admission of about 8 ms at the median |
 | The times and counts of the ten-job walk-through | Arithmetic from the configured defaults. Not measured. |
-| The pause after a 429 | What this code does. Never exercised on the real gateway. |
-| Learned expected output, the `duration` capacity mode | What this code does. Not run on the real gateway. |
-| Several processes, a killed worker, Lakebase, Databricks Apps | Pass on the fake gateway where they apply. Not run on the real platform. |
-| Haiku 5.5 and Opus 5.5 buckets | Placeholders until the bucket probe has been run for each |
+| The pause after a 429 | What the code does. Not seen at work on the real gateway. |
+| An interactive job's run time under bulk load | Not measured on the real gateway |
+| The `duration` capacity mode | What the code does. Not run on the real gateway. |
+| Opus under heavy load | Its bucket was measured. No heavy run used it. |
+| Recovery after a worker process is killed | Tested against the fake gateway only |
+| Several hosted instances sharing one database under load | Not run |
+| Lakebase waking from scale-to-zero | The wake time has not been measured |
 | Another application sharing the quota, overload lasting many minutes | Not tested anywhere |
 
 ## See also

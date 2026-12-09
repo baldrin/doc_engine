@@ -16,13 +16,13 @@ A flow can read more than one file in a run: two lists to compare, or an invoice
 - [Two sample flows to study](#two-sample-flows-to-study)
 - [Limits](#limits)
 
-> **Not yet confirmed:** Flows with several sources and references have run only against the fake gateway. The prompts and page references described here have not yet met a real model; that is planned for the first session against the real gateway.
+> **Not yet confirmed:** Flows with several sources on the real gateway. The prompts and page references described here for several sources have been tested against the fake gateway, which is not a real model; how a real model follows them has not been checked.
 
 ## Several sources
 
 Add one source block for each file the flow needs. Each source is a named **input** of the flow that takes exactly one file per run.
 
-- The name is the name of the block. Set it in the right-hand panel with the source selected. The first source you add is called **File**, the next **File 2**, then **File 3**; rename them to what they hold, such as `Purchase order` and `Invoice`.
+- The name is the name of the block. Set it in the right-hand panel with the source selected; with several sources, the line under the name there reads **The name of this input. Page references use it.** The first source you add is called **File**, the next **File 2**, then **File 3**; rename them to what they hold, such as `Purchase order` and `Invoice`.
 - When a flow has several sources, every source needs a name, and no two may share one. Upper and lower case, spacing and punctuation do not make names different, because that is how the names a caller sends are matched. A name needs at least one letter or digit.
 - The name matters. It is how the model is told which file is which, how page references are labelled, and the name under which a caller of the [API](../api/README.md) sends that file.
 
@@ -156,6 +156,8 @@ Two of the installed sample flows use several files. Open them in the builder to
 
 The two reading steps run first. **Check the invoice** waits for both, then makes one call per invoice page, each with both records attached.
 
+References are not only for flows with several files. The sample flow **Medical record summary for prior authorization** has one source and uses references between its steps throughout: each step that writes a part of the summary works through the records of one extracting step and receives the settled **Case facts**, and sometimes the records of other extracting steps, as references. See [the sample flows](flows-screen.md#medical-record-summary-for-prior-authorization).
+
 ## Limits
 
 | Limit | Value | What happens beyond it |
@@ -168,6 +170,7 @@ The two reading steps run first. **Check the invoice** waits for both, then make
 | What can be a reference | A source or a step | An output cannot be one. |
 | What can have references | A step | An output takes exactly one connection, from a step. |
 | Loops | Not allowed | A reference that would close a loop is reported as a problem. |
+| Size of a flow | 500 blocks and 2,000 connections | A larger flow is reported as a problem and is not saved. |
 | Files per source | One per run | Batches of files as one source are not built. |
 
 The limit on reference pages is checked against the file chosen for the run, so a flow can pass with a short file and be refused with a long one. Administrators can change both settings; see [Settings](../operations/settings.md).

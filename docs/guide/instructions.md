@@ -42,7 +42,7 @@ Map has two settings, on the step's **Input** tab:
 | Setting | Meaning | Allowed values |
 |---|---|---|
 | **Window size** | How many consecutive items each call receives. | 1 or more |
-| **Overlap** | How many items at the end of one window are repeated at the start of the next. | 0 or more, and smaller than the window size |
+| **Overlap** | How many items at the end of one window are repeated at the start of the next. | 0 or more, and smaller than the window size. The field does not take a higher number, and lowering **Window size** lowers **Overlap** with it when needed. |
 
 The label on the connection shows both, as **Map 4 / 1**: window size 4, overlap 1.
 
@@ -88,7 +88,7 @@ A file with no more items than the window size fits in one window, so Map makes 
 The builder takes this into account:
 
 - When you connect a source whose chosen file has one page, the connection starts as **Map 1 / 0**. Otherwise it starts as **Map 4 / 1**.
-- When the chosen file fits in one window and the window size is above 1, the **Input** tab says so: the two settings change nothing for this file, and apply when the flow runs on a longer file.
+- When the chosen file fits in one window and the window size is above 1, the **Input** tab says so: **This file fits in one call. These settings apply to longer files.**
 
 Keep the second point in mind when you test on a short file a flow that is meant for long ones.
 
@@ -130,7 +130,7 @@ The label on the connection reads **Filter**, and the line is dashed.
 
 ### The rule
 
-Set the rule on the step's **Input** tab, under **Keep items where**. A rule has three parts:
+Set the rule on the step's **Input** tab, under **Keep items where**. The line under **Instruction** then reads **Keeps the items whose earlier output matches the rule, then makes one call per kept item.** A rule has three parts:
 
 | Part | What to choose |
 |---|---|
@@ -176,7 +176,7 @@ Suppose the classifier answers `lab report` for 21 of the 150 pages. The Filter 
 
 ### The estimate for a Filter
 
-How many items a Filter keeps is only known once the earlier step has answered. Until the flow has run once, the estimate assumes a quarter of the items are kept (at least one), and marks the number with `~`: for 150 items, `150 → ~38`. The flow panel then shows **A filter's share is assumed to be 25% until the flow has run once.** After a run, the estimate uses the share that was kept in the most recent run of that flow.
+How many items a Filter keeps is only known once the earlier step has answered. Until the flow has run once, the estimate assumes a quarter of the items are kept (at least one), and marks the number with `~`: for 150 items, `150 → ~38`. The flow panel then shows **Filters are estimated at 25% until the flow has run.** After a run, the estimate uses the share that was kept in the most recent run of that flow.
 
 > **Screenshot to add:** `images/builder-filter-input-tab.png`. The step "Extract lab values" of the sample flow selected, with the Input tab showing Instruction set to Filter, the rule "page_type equals lab report" under Keep items where, and What each call receives set to Their pages.
 

@@ -18,8 +18,8 @@ export DOC_ENGINE_URL=http://localhost:8000          # PowerShell: $env:DOC_ENGI
 If a sign-in stands in front of the application, put a bearer token in `DOC_ENGINE_TOKEN`. The client sends it
 with every request and never prints it.
 
-> **Not yet confirmed:** the client has run against a local application only. Which token a Databricks App
-> accepts from an outside caller has not been tried.
+> **Not yet confirmed:** the client against an application hosted on Databricks Apps. Which token a Databricks
+> App accepts from an outside caller has not been tried.
 
 ## Commands
 
@@ -30,7 +30,7 @@ with every request and never prints it.
 | `run FLOW --file "Input=path"` | Starts one job, follows it until it is done, and prints or saves the outputs. |
 | `batch FLOW files...` | Starts one job per file and follows them all. |
 | `status JOB_ID` | Shows a job's status. |
-| `results JOB_ID` | Fetches a finished job's results. |
+| `results JOB_ID` | Fetches a finished job's results and prints them as JSON, or saves them with `--out FOLDER`. |
 | `cancel JOB_ID` | Stops a job. |
 
 A flow is named as in the builder. Case, spaces and punctuation do not matter, and the flow id works too.
@@ -43,10 +43,17 @@ python docengine_client.py run "Medical record summary" --file "Patient record=r
 
 - `--file "Input=path"` gives a file for one of the flow's inputs. Repeat it for a flow with several. In place
   of a path it takes the id of a file the engine already holds.
-- `--value "Name=value"` gives a value input. Repeat it for several.
+- `--value "Name=value"` gives a value input. Repeat it for several. A value that reads as JSON (a number,
+  `true`, `false`, a list or an object) is sent as that; anything else is sent as text.
 - `--priority bulk` puts the job behind interactive work. `--label` names it on the Activity screen.
-- `--out FOLDER` writes the results under `FOLDER/<job id>/`. Without it the outputs are printed. Characters in
-  the job id that cannot be part of a folder name are replaced, so nothing is written outside `FOLDER`.
+- `--out FOLDER` writes the results under `FOLDER/<job id>/`. Without it the outputs are printed, each cut at
+  3,000 characters (`--show`). Characters in the job id that cannot be part of a folder name are replaced, so
+  nothing is written outside `FOLDER`.
+- `--every SECONDS` sets the time between status checks. The default is 2.
+
+While the job runs, a line is printed whenever its status or its count of calls changes. Ctrl+C stops the
+watching, not the job, and prints its id. The command ends with exit code 0 when the job is done, 1 when it
+failed or was cancelled, and 130 after Ctrl+C.
 
 ## Many files
 
@@ -61,12 +68,14 @@ when a job ends, and a summary at the end gives each job's time and the best, me
 - For a flow with several file inputs, say which one takes the files with `--input "Invoice"` and give the
   others with `--file`.
 - A file the engine refuses is reported and the rest carry on.
-- With `--out FOLDER`, each file's results go under `FOLDER/<file name>_<job id>/`: one folder per job, so two
-  files with the same name never share a folder, and a second run does not write into the first run's folders.
+- With `--out FOLDER`, each file's results go under `FOLDER/<file name>_<job id>/`, where the file name is
+  written without its extension: one folder per job, so two files with the same name never share a folder, and
+  a second run does not write into the first run's folders.
 - A file given more than once (directly and through a pattern, say) is submitted once.
 - Ctrl+C stops the watching, not the jobs. Their ids are printed so they can be followed with `status`.
 
-The command ends with exit code 0 when every job is done, and 1 otherwise.
+The command ends with exit code 0 when every job is done and, with `--out`, every result was saved; with 1
+otherwise; and with 130 after Ctrl+C.
 
 ## What is written by `--out`
 
@@ -74,5 +83,5 @@ The command ends with exit code 0 when every job is done, and 1 otherwise.
 |---|---|
 | `results.json` | The whole reply of the results address. |
 | `<output name>.md` | The text of each output that has text. |
-| `<output name>.csv` | The table of each output fed by a step with a schema. A cell a spreadsheet would read as a formula (text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, and is not a plain number) gets a leading apostrophe, so it stays text. `results.json` holds the values unchanged. |
-| `all-sections.md` | When a flow returns several text outputs: all of them, one after another in the flow's order. A flow can return a document as one output per section; joining them is the caller's job, and this file is that join. |
+| `<output name>.csv` | The table of each output fed by a step with a schema, when it has rows. A cell a spreadsheet would read as a formula (text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, and is not a plain number) gets a leading apostrophe, so it stays text. `results.json` holds the values unchanged. |
+| `all-sections.md` | When a flow returns several text outputs: all of them, one after another in the flow's order. A flow can return its report as one output per section; joining them is the caller's job, and this file is that join. |

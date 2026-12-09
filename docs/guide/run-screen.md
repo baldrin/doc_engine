@@ -3,15 +3,18 @@
 # The Run screen
 
 The Run screen shows one [job](../glossary.md#job) as it executes: the flow drawn with live progress on every
-block, the shared quota of each model the flow uses, and a feed of what the engine is doing. A finished run can
-be replayed. This page explains every panel and control, and is for anyone who starts or watches runs.
+block, the shared quota of each model the flow uses, and a feed of what the engine is doing. Selecting a step
+shows every call it made, with the reply and the request that was sent. A finished run can be replayed. This
+page explains every panel and control, and is for anyone who starts or watches runs.
 
 **On this page**
 
 - [Open a run](#open-a-run)
 - [The top bar](#the-top-bar)
 - [The animated flow](#the-animated-flow)
+- [What a step did: Reply and Sent](#what-a-step-did-reply-and-sent)
 - [The end-of-run card](#the-end-of-run-card)
+- [Checks on a finished run](#checks-on-a-finished-run)
 - [The Scheduler panel](#the-scheduler-panel)
 - [In flight, Rejections and the Interactive lane](#in-flight-rejections-and-the-interactive-lane)
 - [Live events](#live-events)
@@ -21,9 +24,9 @@ be replayed. This page explains every panel and control, and is for anyone who s
 
 > **Screenshot to add:** `images/run-screen-overview.png`. A run of "Medical record summary" on the 150-page sample, about half way: the Summarize window step in progress with dots moving along its connection, the gauges partly filled, several lines in the Live events feed. Dark theme.
 
-> **Not yet confirmed:** this screen has so far been used only with the fake gateway. Everything described
-> here follows from how the screen is built, but none of it has been watched during a run on the real
-> Databricks AI Gateway. That is planned for the first session against the real gateway.
+> **Note:** One run of the sample flow **Medical record summary** on the 150-page sample record finished with
+> 0 rejections in 0:55 on production limits, and in 1:07 hosted on Databricks Apps with Lakebase against
+> staging limits (measured on the real gateway, November 2026).
 
 ## Open a run
 
@@ -32,6 +35,9 @@ You arrive here in one of three ways:
 - by selecting **Start** in the [Test run dialog](test-runs.md);
 - by selecting a row in the Jobs table of the [Activity screen](activity-screen.md);
 - from the builder, through **Open that run** in a step's **View last outputs**.
+
+Jobs started by callers of the public endpoint or from the command line are opened the same way, from the
+Activity screen.
 
 The screen first loads everything the job has recorded so far, then follows it live. You can leave and come
 back, or open the same run in two browsers: the screen is rebuilt from the engine's record of the run, so it
@@ -48,6 +54,7 @@ always shows the same thing.
 | **Elapsed** | Time since the job was submitted, in minutes and seconds. It stops when the run ends. |
 | **Calls done** | Model calls completed, out of the calls planned so far. |
 | **Cancel** | Stops the run, after a confirmation. Shown until the run has ended. |
+| **Checks** | Opens the checks on this run: its page references, the pages nothing refers to, and how the run went. Shown once the run has ended. See [Checks on a finished run](#checks-on-a-finished-run). |
 | **Replay** | Plays the run back. Shown once the run has ended. |
 | **View results** | Opens the [Results screen](results-screen.md). Shown once the run is complete. |
 
@@ -104,15 +111,64 @@ started is grey, and one that is finished is dimmed. Dotted reference lines do n
 ### The legend
 
 Below the flow, a legend gives the colours: blue for **Map**, teal for **Reduce**, orange for **Filter**, and a
-glowing dot for **Items in motion**. It also reads **Select a step to see its outputs**: selecting a step lists every call that step made in this
-run, with its pages and its reply. **Sent** beside **Reply** shows the request that call was sent: the system
-text, then each part of the message in order, with files named by their pages. The engine does not store
-requests; it rebuilds this one from what the job keeps and compares its size with the size recorded when the
-call went out, and says **Matches what was sent** or **Differs from what was sent**. During a replay the right-hand end reads **Replay of a recorded run.**
+glowing dot for **Items in motion**. It also reads **Select a step to see its outputs**; see the next section.
+During a replay the right-hand end reads **Replay of a recorded run.**
+
+## What a step did: Reply and Sent
+
+Select a step block to see what that step did in this run. A dialog titled **Outputs of** *step name* **in
+this run** opens. It works while the run is going and after it has ended. Sources and outputs cannot be
+selected.
+
+> **Screenshot to add:** `images/run-screen-step-outputs.png`. The dialog "Outputs of Summarize window in this run" over a finished run: the line "50 of 50 calls done", two calls with their page and token lines, the first showing Reply and the second switched to Sent with the green "Matches what was sent", the System text and a PDF row with page links.
+
+The first line counts the calls, for example **12 of 50 calls done**. Up to 200 calls of a step are listed,
+in order, and the line says so when there are more. Calls that warm the prompt cache are not listed. The list
+is read when the dialog opens: during a run, close it and select the step again to bring it up to date. If the
+step has no calls yet, the dialog reads **This step has made no calls in this run.**
+
+Each call has a heading line and two views.
+
+| Part | What it shows |
+|---|---|
+| Heading line | The pages the call covers; then, for a finished call, its output tokens and how long it took, or, for any other call, its state. **cut off at max output** is added when the reply reached the step's **Max output tokens**, and the number of attempts when the call was sent more than once. |
+| **Reply** | What the model returned: the text, or for a schema step the JSON. For a call that failed, the error. This is the view shown first. |
+| **Sent** | The request the call was sent. See below. |
+
+### The Sent view
+
+**Sent** answers the question "what exactly did the model see?" for one call.
+
+| Part | What it shows |
+|---|---|
+| First line | Whether the request shown is the one that went out (see below), its size in bytes, and the settings of the request, such as the model name, the maximum output and the thinking setting, as they were sent. |
+| **System** | The step's fixed opening: your **System** and **Task** text and what the engine adds to them. **Cached from here up** above it means the text was marked for the prompt cache. See [What the engine adds](steps.md#what-the-engine-adds). |
+| **Message** | Every part of the message, in the order it was sent: the references, the pages, the earlier outputs, and the engine's closing text. |
+| A file in the message | Shown as one row, not in place: **PDF** or **Image**, the file's name, the pages sent and the size. **pages marked with their numbers** is added when the step has [Mark each page with its number](steps.md#mark-each-page-with-its-number) on. Links **p. 1**, **p. 2** and so on open those pages of the stored file in a new tab; the first twelve pages have a link. Pages of a text file are part of the message text and are shown there. |
+
+Document Engine does not store requests: each one holds its pages, so storing them would keep every file many
+times over. It stores everything a request is made from, which is the job's own copy of the flow, the pages
+each call covers and the earlier outputs it was handed. The **Sent** view puts the request together again
+from those, the way it was built when the call was made, and compares its size in bytes with the size recorded
+when the call went out.
+
+| The first line reads | Meaning |
+|---|---|
+| **Matches what was sent** | The rebuilt request has the size that was recorded. What you see is what was sent. |
+| **Differs from what was sent** | The sizes differ, and both are given. The request shown is then not exactly the one that went out. |
+| **Sent; the size is checked once the reply is recorded** | The call is in flight. |
+| **Not sent yet** | No size has been recorded for the call. For a call that is still waiting in the queue, the view shows what it will be sent. |
+| **No size recorded for this call** | The call failed or was cancelled without a size having been recorded. |
+
+When a request cannot be put together again, for example because a file it used has been
+[removed](files-screen.md#remove-a-file), the view reads **This request can no longer be rebuilt:** followed
+by the reason.
 
 ## The end-of-run card
 
-When the run ends, a card appears over the flow.
+When the run ends, a card appears over the flow. The **×** at its corner hides it, so that the steps behind it
+can be seen and selected; its tooltip reads **Hide this card to see the steps behind it**. The card comes back
+when the run is opened again.
 
 | Run | The card says |
 |---|---|
@@ -121,7 +177,42 @@ When the run ends, a card appears over the flow.
 | **Run cancelled** | The same figures, then **Cancelled**. |
 
 The cost is worked out from the tokens every call of the job actually used, at the prices configured for each
-model.
+model. After a failure or a cancellation, the calls that were in flight still finish and are paid for. While
+any is still out, the cost reads **so far**, as in **$0.42 so far**, and is read again every few seconds.
+
+## Checks on a finished run
+
+Once a run has ended, whether complete, failed or cancelled, **Checks** in the top bar opens a dialog titled
+**Checks on this run**. It answers three questions without calling a model: are the page references sound,
+what do the outputs leave out, and how did the run go. The figures are worked out from what the run kept each
+time the dialog is opened; nothing is stored.
+
+The dialog states its own limit: **A sound reference names a page the call that wrote it was shown. It does
+not say the statement is true: that takes a reader.**
+
+Four figures head the dialog:
+
+| Figure | Meaning |
+|---|---|
+| **page references sound** | The share of page references that are sound, with the counts, for example **212 of 214**. A reference is sound when the page exists and was among the pages the call that wrote it was given. For a file handed to the step whole as a [reference](several-files.md#references), any page of that file counts. References are counted in text replies, in the bracketed forms the [Results screen](results-screen.md#page-references) recognizes, and in schema replies, in fields named `page` or `pages`. |
+| **pages nothing refers to** | How many pages of the run's files no output refers to, out of all their pages. Only the steps connected to an output block count, because those are what a reader sees. |
+| **lines without a reference** | How many lines of the text outputs state something and carry no page reference. Headings, table rules and short lines are not counted, and only steps with **Cite pages in the text** on are looked at. |
+| **calls sent again** | How many calls had to be sent more than once, with the number of replies that were cut off and the number of calls that failed. |
+
+Below them are four lists:
+
+| List | What it holds |
+|---|---|
+| **Page references that are not sound** | One row per reference: the step, the reference with the words that lead up to it, why it is not sound, and the pages the call was given. The reasons are **the file has no such page**, **this call was not shown that page** and, in a run on several files, **no file of this run has that name**. When there are none it reads **Every reference names a page its call was shown.** |
+| **Pages nothing refers to** | One line per file: the pages no output refers to, as ranges, with their number out of the file's pages; or that every one of its pages is referred to. |
+| **Lines without a page reference** | The lines, each with the step that wrote it, or **None.** |
+| **How the run went** | One row per step: **Calls**, **Sent again**, **Replies not matching the schema**, **Cut off**, **Rejections** and **Failed**. |
+
+The list of references and the list of lines show at most 60 entries each, and say so when there are more;
+the counts are always complete.
+
+Under the pages, the dialog notes: **A page nothing refers to is not an error. It is a page to glance at: it
+may be a cover sheet, or it may hold something the outputs left out.**
 
 ## The Scheduler panel
 
@@ -244,7 +335,7 @@ In these lines, *Name* stands for the name of the block.
 | Line | When it appears | What happens next |
 |---|---|---|
 | **Gateway rejected a call (**limit**) ·** *Model* **paused 1 s** | The gateway refused a call because a rate limit was exceeded. The text in brackets is the limit that was hit, as the gateway reported it. | The task returns to the queue, and the model is paused for all jobs for the time shown. |
-| *Name* **· retrying (**reason**)** | A call failed in a way that may pass: the gateway timed out or returned a server error, or the reply did not match the step's schema. | The task returns to the queue and is tried again, up to a limit (three attempts unless changed in the [settings](../operations/settings.md)). |
+| *Name* **· retrying (**reason**)**, or **· retrying in 5 s (**reason**)** when it waits first | A call failed in a way that may pass: the gateway timed out or returned a server error, or the reply did not match the step's schema. | The task returns to the queue and is tried again, up to a limit (three attempts unless changed in the [settings](../operations/settings.md)). |
 | *Name* **·** and an error | A call failed for good: the model declined the request, the reply was empty, the request was refused, or the retries ran out. | The run fails. Calls already in flight finish and their results are discarded. |
 | *Name* **· warm-up failed, continuing without the cache** | The call that warms the prompt cache failed. | The run carries on. The step's calls are sent without the cache, which costs more but changes no result. |
 | *Name* **· a lost call was returned to the queue** | The worker process that was making a call stopped responding, or the call ran past its time allowance. | The task is sent again by a working process. |
@@ -307,9 +398,10 @@ During a replay:
   run as it was at that moment;
 - the Scheduler panel shows this run's own output per minute, as described
   [above](#after-the-run-and-during-a-replay);
-- the replay stops by itself just after the moment the run ended, and the end-of-run card appears, without
-  the cost and without its **Results** button. **View results** in the top bar stays available for a complete
-  run.
+- the replay stops by itself just after the moment the run ended, and the end-of-run card appears, unless you
+  have hidden it, without the cost and without its **Results** button. **View results** in the top bar stays
+  available for a complete run;
+- selecting a step still shows the calls of the run as recorded, not as they stood at the moment shown.
 
 ## Go to the results
 

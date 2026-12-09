@@ -6,9 +6,9 @@ Every term with a special meaning in Document Engine, in alphabetical order. Eac
 the page that explains the idea in full. For the same ideas in a learning order, read
 [Concepts](start/concepts.md).
 
-[A](#admission) · [B](#bucket) · [C](#call) · [E](#estimate) · [F](#file) · [G](#gateway) · [I](#input) ·
-[J](#job) · [L](#lease) · [M](#map) · [O](#output) · [P](#page) · [Q](#queue) · [R](#reduce) · [S](#safety-margin) ·
-[T](#task) · [U](#unit) · [V](#value-input) · [W](#warm-up)
+[A](#admission) · [B](#bucket) · [C](#call) · [D](#description) · [E](#estimate) · [F](#file) · [G](#gateway) ·
+[I](#input) · [J](#job) · [L](#lease) · [M](#map) · [O](#output) · [P](#page) · [Q](#queue) · [R](#record-review) ·
+[S](#safety-margin) · [T](#task) · [U](#unit) · [V](#value-input) · [W](#warm-up)
 
 ## Admission
 
@@ -17,8 +17,9 @@ and only if the ledger shows room. See [The quota ledger](how-it-works/quota-led
 
 ## Bucket
 
-The gateway's way of limiting output: an allowance that each finished call draws down and that refills
-steadily. The engine keeps its own picture of each model's bucket.
+The gateway's way of limiting output: an allowance that each finished call draws down by the output tokens it
+actually produced, and that refills steadily, at the model's output tokens per minute divided by 60 each
+second (measured on the real gateway, November 2026). The engine keeps its own picture of each model's bucket.
 See [The quota ledger](how-it-works/quota-ledger.md).
 
 ## Bulk
@@ -39,6 +40,22 @@ A line between two blocks on the canvas. The connection into a step carries its
 [instruction](#instruction), or makes the block at its other end a [reference](#reference).
 See [Flow builder](guide/builder.md).
 
+## Description
+
+A sentence or two about what a flow does, written in the builder's flow panel. It is shown on the flow's card
+on the Flows screen and returned to callers of the API. See [Flow builder](guide/builder.md).
+
+## Discard changes
+
+A button in the builder's flow panel that puts the draft back to the latest saved version of the flow. It
+appears when the flow has a saved version and the draft has changed since.
+See [Flow builder](guide/builder.md).
+
+## Draft
+
+The flow as it stands on the canvas, saved by the builder as you work. A draft becomes a
+[version](#version) with **Save version** or **Publish**. See [Publishing a flow](guide/publishing.md).
+
 ## Estimate
 
 The builder's forecast of a run: number of calls, output tokens and cost. It comes from each step's settings,
@@ -54,6 +71,12 @@ screen is drawn from events. See [Run screen](guide/run-screen.md).
 How many tokens the engine expects a call of a given step to produce. It starts from the step's setting and is
 then learned from real calls. The ledger counts calls in flight at this figure.
 See [The quota ledger](how-it-works/quota-ledger.md).
+
+## Export and Import
+
+**Export**, in the builder's flow panel, saves a flow as a `.flow.json` file holding its name, its description
+and everything on its canvas. **Import**, on the Flows screen, makes a new draft from such a file.
+See [Flows screen](guide/flows-screen.md) and [Flow builder](guide/builder.md).
 
 ## Fake gateway
 
@@ -131,6 +154,12 @@ See [Instructions](guide/instructions.md).
 A block that collects the answers of one step as a result of the flow, as text or as a table.
 See [Results screen](guide/results-screen.md).
 
+## Outside client
+
+A program that runs published flows through the API and uses nothing else of the application. The repository
+holds two in its `client/` folder: a command-line client and [Record Review](#record-review).
+See [Examples](api/examples.md#ready-made-clients).
+
 ## Overlap
 
 In a Map, how many items each window shares with the one before it, so that nothing is lost at the boundary
@@ -146,6 +175,12 @@ See [File types](guide/file-types.md).
 A marker in an answer that says where a statement came from: `[p. 12]`, `[pp. 12-14]`, or `[Invoice p. 2]` in
 a flow with several sources. On the Results screen it opens that page.
 See [Results screen](guide/results-screen.md).
+
+## Page strip
+
+A strip added above every PDF page a step is sent, reading `[ORIGINAL DOCUMENT PAGE N]`, so that the model
+cites pages by that number and not by a number printed on the page. It is switched on for a step with
+**Mark each page with its number**. See [Steps](guide/steps.md).
 
 ## Preflight
 
@@ -177,6 +212,12 @@ See [Queue and priority](how-it-works/queue-and-priority.md).
 The tokens per minute the gateway allows for a model, shared by everything that uses that model.
 See [The quota ledger](how-it-works/quota-ledger.md).
 
+## Record Review
+
+A small web application in the repository's `client/web/` folder, built on the API alone. A person uploads a
+medical record, and the page follows the job and shows the finished summary with each page reference opening
+its page. See [Examples](api/examples.md#ready-made-clients).
+
 ## Reduce
 
 An [instruction](#instruction). It runs the step once, on all the items together.
@@ -193,15 +234,41 @@ See [Several files in one flow](guide/several-files.md).
 A call the gateway refused because the quota was exceeded (HTTP status 429). The engine is built to avoid
 them, and pauses briefly when one occurs. See [Under heavy load](how-it-works/heavy-load.md).
 
+## Reply
+
+On the Run screen, the view of one call that shows what the model answered. Its counterpart is the
+[Sent view](#sent-view). See [Run screen](guide/run-screen.md).
+
 ## Safety margin
 
 A share of each model's allowance that the engine leaves unused, to absorb error in its estimates.
 See [Settings](operations/settings.md).
 
+## Sample flow
+
+One of the six flows installed with the application, each marked **Sample** on the Flows screen: Medical record
+summary, Contract file review, Compare two medication lists, Check an invoice against its order, Medical record
+summary for prior authorization, and Fax urgency. Its card offers **Duplicate** and no **Delete**.
+See [Flows screen](guide/flows-screen.md).
+
+## Save counter
+
+A number kept with each draft that goes up by one at every save. A screen sends the number it started from
+with each save; if the draft has been saved since, from another tab or by another person, the save is refused
+and the builder shows **Changed somewhere else** with a **Reload** button, so that one screen cannot undo the
+work of another. See [Flow builder](guide/builder.md).
+
 ## Schema
 
 A step's output described as named fields. The engine checks the model's reply against it.
 See [Steps](guide/steps.md).
+
+## Sent view
+
+On the Run screen, the view of one call that shows the request it was sent: the system text, the messages and
+the files attached. The request is rebuilt from what the job keeps, and its size is compared with the size
+recorded when the call was sent; the view says whether the two match. Its counterpart is [Reply](#reply).
+See [Run screen](guide/run-screen.md).
 
 ## Source
 
@@ -210,12 +277,20 @@ See [Several files in one flow](guide/several-files.md).
 
 ## Step
 
-A block that calls a model: a prompt, a model, and the shape of the answer. See [Steps](guide/steps.md).
+A block that calls a model: a prompt in two boxes, [System](#system) and [Task](#task), a model, and the shape
+of the answer. See [Steps](guide/steps.md).
+
+## System
+
+The first of the two prompt boxes of a step: who the model is and how it should work. It is the same for
+every call of the step. See [Steps](guide/steps.md).
 
 ## Task
 
-One unit of work inside a job. Almost always one model call. See
-[Jobs and tasks](how-it-works/jobs-and-tasks.md).
+Used in two senses. In the scheduler, a **task** is one unit of work inside a job, almost always one model
+call: see [Jobs and tasks](how-it-works/jobs-and-tasks.md). In the builder, **Task** is the second of the two
+prompt boxes of a step, which says what to do with each input: see [Steps](guide/steps.md). It is not an
+[instruction](#instruction), which is Map, Reduce or Filter.
 
 ## Thinking
 
@@ -233,13 +308,14 @@ See [Value inputs](guide/value-inputs.md).
 
 ## Version
 
-A numbered, saved copy of a flow. A job records the version it ran.
+A numbered, saved copy of a flow, made by **Save version** or **Publish**. A job records the version it ran.
 See [Publishing a flow](guide/publishing.md).
 
 ## Warm-up
 
 One small call made before a step's many calls, so that the step's long prompt is cached and the calls that
-follow pay less for it. See [Prompt caching](how-it-works/prompt-caching.md).
+follow pay less for it. Cache reads after a warm-up were observed on real runs (measured on the real gateway,
+November 2026). See [Prompt caching](how-it-works/prompt-caching.md).
 
 ## Window
 

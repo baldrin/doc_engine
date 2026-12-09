@@ -1,29 +1,35 @@
 # Document Engine
 
-A general document-processing engine. People build **flows** out of **steps** (model calls) in a
-visual editor, run them on documents, and watch them execute. Underneath, one scheduler decides
-which model call goes next, so that many jobs share one model quota without overrunning it and
-interactive jobs stay fast while bulk work is running.
+A general engine for processing files with language models. People build **flows** out of **steps** (model
+calls) in a visual editor, run them on files (PDFs, images, text files), and watch them execute. Other
+programs run published flows through one HTTP endpoint, `/api/v1`. Underneath, one scheduler decides which
+model call goes next, so that many jobs share one model quota without overrunning it and interactive jobs stay
+fast while bulk work is running.
 
-This repository follows the scheduler proof of concept (kept separately in `docengine-scheduler-poc`).
-The scheduler here is rewritten around what was **measured** on the Databricks AI Gateway on
-2026-11-14 to 16, not around the gateway's documentation.
+The scheduler is built around what was **measured** on the Databricks AI Gateway, not around the gateway's
+documentation.
 
-## What has and has not been run
+## Status
 
-| | Status |
-|---|---|
-| Scheduler design (bucket ledger, expected-output accounting, 429 hold) | Measured on the real gateway in the POC, on Sonnet 5.5 at 1M / 100K |
-| This codebase | Run only against the **fake gateway** in `fake_gateway/`. It has never called the real gateway. |
-| Haiku 5.5 and Opus 5.5 budgets | Placeholders until the bucket probe has been run for each |
-| Several worker processes, killed-worker recovery | Pass on the fake gateway. Not yet run on the real one. |
-| Flows with several sources and references | Pass on the fake gateway. The prompts and page references have not met a real model. |
-| Value inputs in prompts and filter rules | Pass on the fake gateway. Whether a real model acts on the values has not been checked. |
-| Images and text files as sources | Pass on the fake gateway. Image input has not been sent to the real gateway: preflight now checks it per model. |
-| The public endpoint (`/api/v1`) | Passes on the fake gateway. Not yet run on Databricks Apps, where the platform decides who can reach it. |
-| Lakebase, Databricks Apps deployment | Not yet run |
+The application has run on the real Databricks AI Gateway with Haiku 5.5, Sonnet 5.5 and Opus 5.5, and is
+hosted on Databricks Apps with Lakebase in a staging workspace. Measured on the real gateway, November 2026:
 
-Nothing the fake gateway shows is evidence about the real gateway. It only shows the code runs.
+- Preflight passes for all three models.
+- One 150-page record through the sample flow **Medical record summary**: no rejections; 0:55 on production
+  limits, and 1:07 hosted on Databricks Apps with Lakebase against staging limits.
+- Ten 150-page jobs started together: no rejections. The last job finished at 15:00 on staging limits and at
+  3:17 on production limits.
+- Prompt caching and the warm-up call work: cache reads were observed on real runs.
+- Hosted, a Lakebase round trip takes 2 to 5 ms and admission about 8 ms at the median.
+
+Not yet confirmed on the real system: `ledger.capacity_mode: duration`; `worker.warmup_settle_s` and
+`worker.first_wave_size`; recovery after a worker process is killed (tested against the fake gateway only);
+several hosted instances sharing one database under load; Opus under heavy load; Lakebase waking from
+scale-to-zero; image files as input; and the sample flows **Medical record summary for prior authorization**
+and **Fax urgency**. [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
+
+The tests in this repository run against the fake gateway in `fake_gateway/`. Nothing the fake gateway shows
+is evidence about the real gateway. It only shows the code runs.
 
 ## Documentation
 
@@ -37,7 +43,7 @@ operations. Start at the [documentation home](docs/README.md).
 | Run a flow from a program | [Running a flow from code](docs/api/README.md) |
 | Understand the scheduler | [How it works](docs/how-it-works/README.md), [Under heavy load](docs/how-it-works/heavy-load.md) |
 | Install, configure, deploy | [Setup and operations](docs/operations/README.md) |
-| Run the first session on the real gateway | [The first session](docs/operations/first-real-session.md) |
+| Deploy to Databricks Apps with Lakebase | [Deploying to Databricks Apps](docs/operations/databricks.md) |
 
 ## Run it locally
 
@@ -50,6 +56,10 @@ export DATABRICKS_TOKEN='dapi...'
 python -m doc_engine preflight  # cheap checks before spending anything
 python -m doc_engine serve      # http://localhost:8000
 ```
+
+`scripts/dev_up.sh` installs Postgres with `apt-get`, so it suits a Debian or Ubuntu machine or a dev
+container. Python 3.11 or newer is needed. `serve` listens on `127.0.0.1` only, unless it runs on Databricks
+Apps or in a container; `DOC_ENGINE_HOST` (or `server.host`) overrides that.
 
 No secret goes in any file: the token and the Postgres password are read from the environment each time they
 are needed. After every pull, run `pip install -r requirements.txt` and `python -m doc_engine db init`.
@@ -76,17 +86,66 @@ curl 'http://localhost:8000/api/v1/jobs/JOB_ID/results'
 
 The **API** button in the flow builder shows these commands for the flow on the canvas.
 
+## Outside clients
+
+`client/` holds two programs that use only `/api/v1`, as any other system would:
+
+- [`client/docengine_client.py`](client/README.md): a command-line client in one file, standard library only.
+  It lists flows, runs one job and follows it, and runs one job per file for a set of files.
+- [`client/web/`](client/web/README.md): **Record Review**, a small web application that uploads a medical
+  record, follows the job and shows the summary with each page reference opening its source page.
+
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `doc_engine/` | The application: `api.py` (web), `public_api.py` (the `/api/v1` endpoint), `planner.py`, `worker.py`, `flows.py`, `documents.py`, `prompts.py`, `gateway.py`, `cli.py` |
+| `doc_engine/` | The application. Its modules are listed below. |
 | `doc_engine/static/` | The built frontend, committed, so a deployment needs Python only |
-| `sql/001_schema.sql` | Tables and the ledger functions (`de_admit`, `de_release`, `de_reap`) |
+| `sql/` | `001_schema.sql`: the tables and the ledger functions (`de_admit`, `de_release`, `de_reap`). `reset.sql`: removes them. |
 | `frontend/` | Frontend source: React, TypeScript, Vite, React Flow |
 | `fake_gateway/` | A stand-in for the gateway, for development and tests |
+| `client/` | The two outside clients described above |
+| `tools/lakebase_check/` | A small stand-alone app that reports whether a Databricks workspace gives an app what the engine needs. See its [README](tools/lakebase_check/README.md). |
+| `samples/` | `medical-summary/`: the fictional 30-page prior authorization record and its answer key |
+| `scripts/` | `dev_up.sh`: local Postgres, Python environment, `config.yaml`, schema and sample material |
 | `docs/` | The documentation |
-| `tests/` | Unit tests: `python -m pytest -q`. End-to-end check against the fake gateway: `python tests/e2e.py` (needs a reachable Postgres, takes a few minutes, says nothing about the real gateway) |
+| `tests/` | Unit tests and the end-to-end check. See [Tests](#tests). |
+| `app.yaml` | The entry point for Databricks Apps |
+| `config.example.yaml`, `config.fake.yaml` | The settings file to copy, and the one for the fake gateway |
+
+The modules of `doc_engine/`:
+
+| Module | What it does |
+|---|---|
+| `cli.py` | The commands: `db`, `samples`, `preflight`, `serve`, `worker`, `jobs`, `load`, `probe`, `export` |
+| `config.py` | Reads the settings, the gateway token and the Postgres password |
+| `db.py` | The connection to Postgres, and applying the schema |
+| `api.py` | The web application and the addresses the screens use |
+| `public_api.py` | The public endpoint, `/api/v1` |
+| `flows.py` | What a flow is: validation, windows, filter rules, value inputs, the estimate |
+| `planner.py` | Turns a job into tasks as its steps finish; submits and cancels jobs |
+| `worker.py` | Sends admitted tasks to the model and records the results |
+| `gateway.py` | One call to the gateway, its result and its cost |
+| `prompts.py` | Builds the request for a call, the cached part and the warm-up request included |
+| `documents.py` | Stores files, cuts them into pages and prepares the pages a call is sent |
+| `sent.py` | Rebuilds what one call was sent, for the Run screen's **Sent** view |
+| `checks.py` | Checks on a finished run that need no model: whether its page references are sound, which pages nothing refers to, and how the run went |
+| `preflight.py` | The `preflight` checks and the bucket probe |
+| `samples.py` | The sample flows and sample files |
+| `medical_summary_flow.py` | The sample flow **Medical record summary for prior authorization** |
+| `fax_urgency_flow.py` | The sample flow **Fax urgency** |
+| `sample_pa_record.py` | Generates the fictional prior authorization record those two flows run on |
+
+## Tests
+
+```bash
+python -m pytest -q        # 58 unit tests
+python tests/e2e.py        # the end-to-end check: 64 checks against the fake gateway
+```
+
+The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and
+its own copy of the application, and keeps its tables in a separate schema (`de_e2e`). It says nothing about
+the real gateway.
 
 ## Changing the frontend
 

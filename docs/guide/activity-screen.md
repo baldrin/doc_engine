@@ -57,7 +57,9 @@ rejection**, followed by three gauges:
 As the note at the top of the panel says, **the mark on each bar is the ceiling the scheduler stays under**:
 the model's limit less a safety margin. A card is highlighted while its model is paused after a rejection.
 
-Under the **Submit jobs** panel, one line gives figures for the worker inside this web process: the median and 95th percentile time one admission decision took, in milliseconds, and the most calls it has had in flight at once. The figures start again when the process restarts, and with several instances each shows its own.
+At the bottom of the **Submit jobs** panel, one line gives figures for the worker inside this web process: **Admission**, the median and 95th percentile (**p95**) time one admission decision took, in milliseconds, and **Peak in flight**, the most calls it has had in flight at once. The figures start again when the process restarts, and with several instances each shows its own.
+
+> **Note:** Hosted on Databricks Apps with Lakebase, the median admission time was about 8 ms. In a run of ten 150-page jobs at once on production limits, the peak was 128 calls in flight, which is the worker's own concurrency setting (measured on the real gateway, November 2026).
 
 These are the same gauges as on the Run screen, where they are explained at length: see
 [The Scheduler panel](run-screen.md#the-scheduler-panel). The difference is that the Run screen shows only the
@@ -80,10 +82,10 @@ submitted from this screen, and jobs started by callers of the public endpoint o
 | **Progress** | A bar and two numbers: model calls done out of the calls planned so far. The second number grows as later steps of the flow are planned; see [the Run screen](run-screen.md#the-top-bar). The bar is purple for an interactive job, blue for a bulk job, green when the job is done, and red when it failed or was cancelled. |
 | **In flight** | How many of the job's calls are out at the gateway now. Empty when there are none. |
 | **Rejections** | How many of the job's calls the gateway rejected for exceeding a rate limit. Red when above zero. A rejected call is sent again, so rejections slow a job without failing it. |
-| **Submitted** | The clock time the job was accepted, to the second, in your browser's time zone. A job from another day also shows its date. Hover over it to see when the job's first call started. |
-| **Finished** | The clock time the job ended: done, failed or cancelled. A dash while the job is still going. |
+| **Submitted** | The date and clock time the job was accepted, to the second, in your browser's time zone, for example **3 Dec, 14:02:11**. The date is always shown, written the way your browser writes dates, with the year when it is not this year. Hover over it to see when the job's first call started. |
+| **Finished** | The date and clock time the job ended: done, failed or cancelled. A dash while the job is still going. |
 | **Time** | Minutes and seconds from the moment the job was submitted until it ended, or until now if it is still going. Time spent waiting in the queue is included. |
-| **Cost** | What the job's calls cost. Each call's cost is stored when the call is made, at the prices in the settings at that moment, so a later price change does not alter past jobs. Calls made before 2026-12-01 have no stored cost and are priced at today's settings. For a job that is still going it is the cost so far. Empty until the job has made a call. |
+| **Cost** | What the job's calls cost. Each call's cost is stored when the call is made, at the prices in the settings at that moment, so a later price change does not alter past jobs. Calls made before 2026-12-01 have no stored cost and are priced at today's settings. For a job that is still going it is the cost so far. A cost below half a cent reads **<$0.01**. Empty until the job has made a call. |
 | The last column | A **Cancel** button on every job that is queued or running. See [Cancel a job](#cancel-a-job). |
 
 When there are no jobs at all, the table reads **No jobs yet. Submit one on the right, or start a test run
@@ -145,7 +147,8 @@ More about each:
 
 - **Flow.** The jobs run the flow's published version. If the flow is not published, they run its latest
   saved version, and if no version has been saved yet, the draft. A line under the field says which one will
-  run. Changes made in the builder since that version are not run from here; use **Test run** in the builder
+  run: **Runs v3, the published version.**, **Runs v3, the latest saved version. This flow is not published.**
+  or **Runs the draft: no version of this flow has been saved yet.** Changes made in the builder since that version are not run from here; use **Test run** in the builder
   for those.
 - **File.** For a sample flow, the file fields are filled in with its sample files. For your own flows, a
   field starts from the file you chose for that source in the builder, which this browser remembers. Without
@@ -160,8 +163,8 @@ More about each:
 - **Interactive jobs** and **Bulk jobs.** Every job gets the same files and the same values. One submission
   can start between 1 and 50 jobs in total.
 
-The note under the counts sums up what happens: **All jobs are submitted at the same moment. Interactive jobs
-go first; within a class, the job submitted earlier goes first.**
+All the jobs are submitted at the same moment. The note under the counts gives the order they are served in:
+**Interactive jobs run first, then in order of submission.**
 
 ### Submit
 
@@ -191,7 +194,7 @@ start them straight away. A dialog titled **Start a saturating run?** appears in
 > **Screenshot to add:** `images/activity-screen-saturation-confirmation.png`. The dialog "Start a saturating run?" after submitting 10 jobs, showing the warning, the gateway line, and the Cancel and "Start 10 jobs" buttons.
 
 The dialog says how many jobs you asked for, and warns that this many **at once can saturate the endpoint and
-slow other applications in the workspace**. Below that it names the gateway the calls go to and says that they are billed.
+slow other applications in the workspace**. Below that it names the gateway the calls go to and says that they are billed: **Calls to** *gateway address* **are billed.**
 
 | Button | Effect |
 |---|---|
@@ -209,6 +212,10 @@ the same workspace. While Document Engine holds the quota at its ceiling, those 
 for themselves and are slowed or rejected. Document Engine cannot see their traffic, so it cannot make room
 for them by itself. The confirmation is there so that a person decides, knowing this, that now is an acceptable
 moment. [Heavy load](../how-it-works/heavy-load.md) describes what happens while the quota is saturated.
+
+> **Note:** Ten jobs, each on a 150-page record and all submitted at once, finished with 0 rejections: the
+> last job was done at 15:00 (minutes and seconds) on staging limits, and at 3:17 on production limits
+> (measured on the real gateway, November 2026).
 
 The number that triggers the confirmation is 4 unless your administrator changed `server.saturating_jobs`; see
 [Settings](../operations/settings.md). A single **Test run** from the builder is never asked, whatever that

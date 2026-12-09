@@ -67,6 +67,17 @@ flowchart LR
 The whole job is roughly two hundred model calls. The person who starts it sees each step fill in live, and at
 the end reads a summary in which every statement opens the page it came from.
 
+Six sample flows are installed with the application, each with sample files to run it on:
+
+| Sample flow | What it shows |
+|---|---|
+| **Medical record summary** | A long file summarized with page references, and lab results pulled into a table |
+| **Contract file review** | The same shape on a contract file: a brief with page references, and invoice lines in a table |
+| **Compare two medication lists** | Two files in one call: one as the step's input, the other as a [reference](concepts.md#reference) |
+| **Check an invoice against its order** | Three files and two [value inputs](concepts.md#value-input). The [quick start](quick-start.md) runs this one. |
+| **Medical record summary for prior authorization** | Four extracting steps, then one step per section of the summary, each section returned as its own output |
+| **Fax urgency** | Every page of a fax checked on its own, then one routing decision, both returned as tables |
+
 ## Who uses it, and how
 
 | Person | What they do | Where |
@@ -74,6 +85,10 @@ the end reads a summary in which every statement opens the page it came from.
 | **Flow author** | Builds a flow, tests it on files, publishes it | The [flow builder](../guide/builder.md) |
 | **Caller** | A program that sends files to a published flow and collects results | The [API](../api/README.md) |
 | **Operator** | Installs the application, sets the model limits, watches the load | [Setup and operations](../operations/README.md) |
+
+The repository holds two callers ready to use, in its `client/` folder: a command-line client in one file, and
+**Record Review**, a small web application that uploads a medical record and shows the finished summary with
+each page reference opening its page. Both use only the API. See [Examples](../api/examples.md#ready-made-clients).
 
 ## What it runs on
 
@@ -86,14 +101,29 @@ The application is one program with one start command. It needs two things besid
 Because everything is in the database, several copies of the program can run at once and still share one
 quota. [Architecture](../how-it-works/README.md) explains this in a page.
 
+> **Not yet confirmed:** several hosted copies of the program sharing one database under load.
+
 ## Where it stands today
 
-The scheduling approach was measured on the real gateway in an earlier proof of concept. The application
-described here has so far run only against a stand-in for the gateway.
+The application has run on the real Databricks AI Gateway with Haiku 5.5, Sonnet 5.5 and Opus 5.5, and is
+hosted on Databricks Apps with Lakebase as its database, in a staging workspace. Measured on the real gateway,
+November 2026:
 
-> **Not yet confirmed:** everything in this documentation that concerns the real gateway, Lakebase or
-> Databricks Apps. [Limits and what is not confirmed](../operations/limits.md) lists each point and what is
-> not yet built.
+- One 150-page record through **Medical record summary** finished with no
+  [rejections](../glossary.md#rejection): in 0:55 on production limits, and in 1:07 hosted on Databricks Apps
+  with Lakebase against staging limits.
+- Ten 150-page jobs started together finished with no rejections. The last job was done at 15:00 on staging
+  limits and at 3:17 on production limits.
+- [Prompt caching](../how-it-works/prompt-caching.md) and the [warm-up](../glossary.md#warm-up) call work:
+  cache reads were observed on real runs.
+
+The tests in the repository run against a stand-in, the [fake gateway](../operations/fake-gateway.md). Nothing
+it shows is presented as a fact about the real gateway.
+
+> **Not yet confirmed:** image files as input on the real gateway; the sample flows **Medical record summary
+> for prior authorization** and **Fax urgency** on the real gateway; Opus under heavy load; recovery after a
+> worker process is killed; Lakebase waking after it has scaled to zero.
+> [Limits and what is not confirmed](../operations/limits.md) lists each point and what is not yet built.
 
 ## See also
 

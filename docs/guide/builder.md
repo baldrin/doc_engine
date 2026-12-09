@@ -16,7 +16,7 @@ This page is the complete reference for the flow builder, the screen where a flo
 
 ## The parts of the screen
 
-The builder opens when you choose **New flow** or open a flow on the [Flows screen](flows-screen.md). It has five parts:
+The builder opens when you choose **New flow** or **Import**, or open a flow, on the [Flows screen](flows-screen.md). It has five parts:
 
 | Part | Where | What it is for |
 |---|---|---|
@@ -28,13 +28,21 @@ The builder opens when you choose **New flow** or open a flow on the [Flows scre
 
 A flow is made of three kinds of block. A **source** stands for one file. A **step** makes model calls. An **output** collects what a step produces. Blocks are joined by connections, and the connection into a step carries its [instruction](instructions.md): Map, Reduce or Filter.
 
-> **Screenshot to add:** `images/builder-overview.png`. The whole builder with the sample flow "Medical record summary" open and nothing selected: top bar with estimate and buttons, library on the left, canvas with seven blocks and labelled connections, the minimap, the right-hand flow panel, and the bar under the canvas reading "No problems. This flow can run."
+> **Screenshot to add:** `images/builder-overview.png`. The whole builder with the sample flow "Medical record summary" open and nothing selected: top bar with estimate and buttons, library on the left, canvas with seven blocks and labelled connections, the minimap, the right-hand flow panel with the Description box, the Export button and the Inputs section, and the bar under the canvas reading "No problems. This flow can run."
 
 ## How your work is saved
 
-The builder saves the flow by itself shortly after every change, including moving a block. While it does, **Saving…** appears beside the version badge; if a save fails, **Not saved** appears there instead, and the save is tried again every 5 seconds. An edit made just before you leave the builder or close the tab is saved on the way out. What is saved this way is the *draft*: the flow as it is on the canvas.
+The builder saves the flow by itself shortly after every change, including moving a block and editing the name or the description. While it does, **Saving…** appears beside the version badge; if a save fails, **Not saved** appears there instead, and the save is tried again every 5 seconds. An edit made just before you leave the builder or close the tab is saved on the way out. A browser cannot send that last save for a very large flow while the tab closes, so for such a flow it asks before leaving while an edit is still unsaved. What is saved this way is the *draft*: the flow as it is on the canvas.
 
-A draft is not a version. **Save version** and **Publish** make numbered versions; see [Publishing](publishing.md).
+A draft is not a version. **Save version** and **Publish** make numbered versions; see [Publishing](publishing.md). **Discard changes**, in the flow panel, puts the draft back to the latest version; see [The flow's description, Export, and Discard changes](#the-flows-description-export-and-discard-changes).
+
+### When the flow was changed somewhere else
+
+Every save of the draft names the save it follows. If the draft has been saved since this screen loaded it, from another tab or by another person, a save from this screen would undo that work, so it is refused. The top bar then shows, in red, **Changed somewhere else. Your edits here are not being saved.** with a **Reload** button.
+
+- Nothing on this screen is saved from then on, and **Save version** and **Publish** are unavailable.
+- **Reload** loads the flow as it is now. Edits on this screen that were not saved are lost, so copy any prompt text you want to keep before you reload.
+- **Test run**, **Test this step** and **Discard changes** are refused with a message that says the same, until you reload.
 
 ## The top bar
 
@@ -55,12 +63,14 @@ From left to right:
 | **API** | Opens the panel that shows how to run the flow from code. |
 | **Publish** | Checks the flow, stores the next version and makes it the one callers run. When nothing has changed since the latest version, it publishes that version. |
 
+Beside the version badge, the top bar also shows **Saving…**, **Not saved** or **Changed somewhere else** when one applies; see [How your work is saved](#how-your-work-is-saved).
+
 ### Version badge
 
 | Badge | Meaning |
 |---|---|
 | **New · Draft** | The flow has no version yet. |
-| **v3 · Draft** | Version 3 is the latest version, and the flow has been changed since that version was made. Moving a block does not count as a change. |
+| **v3 · Draft** | Version 3 is the latest version, and the flow has been changed since that version was made. A change to the name or the description counts. Moving a block does not. |
 | **v3 · Saved** | Version 3 is the latest version and it is not the published one. |
 | **v3 · Published** (green) | Version 3 is the latest version and it is the published one. |
 | **· v2 is published** after any of the above | Callers still get version 2: a newer version has been saved, or the flow has been changed, since it was published. |
@@ -84,13 +94,15 @@ The estimate is recalculated a moment after anything that changes the flow's mea
 
 ### Test run
 
-**Test run** opens a dialog that runs the whole flow once: a file for each source, a value for each [value input](value-inputs.md), a **Priority** (**Interactive** or **Bulk**), the estimate for this run, and **Start**. The button is unavailable while the flow has problems (**Fix the problems first**) or while a source has no file (**Choose a file for every source first**). A test run uses the flow as it is on the canvas, not a saved version. See [Test runs](test-runs.md).
+**Test run** opens a dialog that runs the whole flow once: a file for each source, a value for each [value input](value-inputs.md), a **Priority** (**Interactive** or **Bulk**), the estimate for this run, and **Start**. The button is unavailable while the flow has problems (**Fix the problems first**) or while a source has no file (**Choose a file for every source first**). A test run uses the flow as it is on the canvas, not a saved version, and saves the draft first. See [Test runs](test-runs.md).
 
 ### Save version, API and Publish
 
-**Save version** stores the flow as the next version and reports **Saved as v4**. A flow with problems is refused: fix what the problems bar lists first. When nothing has changed since the latest version, no new version is made.
+**Save version** stores the flow as the next version and reports **Saved as v4**. A flow with problems is refused with **Fix the problems before saving a version.**, and the problem list opens. When nothing has changed since the latest version, no new version is made.
 
 **Publish** checks the flow first. If there are problems it refuses with **Fix the problems before publishing.** and opens the problem list. Otherwise it stores the next version, makes it the published one, and reports **Published as v4**.
+
+Both save the draft first, so the version holds what is on the canvas. Both are unavailable while the top bar shows **Changed somewhere else**.
 
 **API** opens the panel titled **Run "…" from code**. All three are described in [Publishing](publishing.md).
 
@@ -118,7 +130,7 @@ The two ready-made steps are ordinary steps. Change anything in them after addin
 
 ### Instructions
 
-The instructions are not blocks. An instruction belongs to the connection into a step. Clicking one here applies it to the connection that the selected step works through, and opens the step's **Input** tab. The instruction in use is highlighted. Until a step with an input, or a connection into a step, is selected, the entries are unavailable (**Select a step or a connection first**).
+The instructions are not blocks. An instruction belongs to the connection into a step. Clicking one here applies it to the connection that the selected step works through, and opens the step's **Input** tab. The instruction in use is highlighted. Until a step with an input, or a connection into a step, is selected, the entries are unavailable (their tooltip reads **Select a step or a connection first**).
 
 | Item | Description shown | What it does |
 |---|---|---|
@@ -246,7 +258,7 @@ Pressing `/` opens the dialog **Add a block**, with the five blocks of the libra
 
 ### The empty canvas
 
-A flow with no blocks shows **This flow is empty**, with a reminder of the order to work in: a **File** source, then a step, then an output, connected by dragging from one block's dot to the next.
+A flow with no blocks shows **This flow is empty**, with a reminder of the order to work in: a **File** source, then a step, then an output, connected by dragging from one block's dot to the next. A second line reads **Or press / to add a block.**
 
 > **Screenshot to add:** `images/builder-block-menu.png`. The canvas with a step right-clicked: the menu headed by the step's name, with Configure, Rename, Duplicate, Test this step, View last outputs and Delete, each with its shortcut at the right.
 
@@ -256,13 +268,22 @@ The right-hand panel shows the settings of what is selected. It has five states.
 
 ### Nothing selected: the flow panel
 
-The panel is headed **Flow**, with the flow's name and the line **Select a block or a connection to edit it.** It holds:
+The panel is headed **Flow**, with the flow's name and the line **Select a block or a connection to edit it.** From top to bottom it holds:
 
-- **Inputs**: the editor for the flow's [value inputs](value-inputs.md). Each input has a name, a **Type** (**Text**, **Number**, **Choice**, **Yes / no**, **JSON**), a **Default** and a description. A choice input also has its list of choices. **Add an input** adds one; the cross beside a name removes it. The note under each input says whether a run must supply it (**No default: every run must supply it.**) or not (**Used when a run does not supply it.**), and warns when it is **Not used by any step yet.**
-- **Estimate by step**: one row per step, with its number of calls and its estimated cost for the chosen files. The heading shows the number of pages the estimate is for. Click a row to select that step.
-- When the flow has a Filter that has not run yet: **A filter's share is assumed to be 25% until the flow has run once.**
-- When a run would send warm-up calls, a line under the table, for example: **Plus 2 small warm-up calls that store a long prompt for reuse. Skipped when another run has just done it.** Warm-up calls are not in the calls figure; their cost is included. See [Estimates](../how-it-works/estimates.md#cost).
-- A reminder of three shortcuts: right-click for more actions, `Del` to remove, `F2` to rename, and `⌘ D` on a Mac or `Ctrl D` elsewhere to duplicate.
+- **Description**, then **Export** and, when the draft differs from the latest version, **Discard changes**. See [the next section](#the-flows-description-export-and-discard-changes).
+- **Inputs**: the editor for the flow's [value inputs](value-inputs.md), under the line **Sent with each run. Use as `{{Name}}` in a prompt or a filter rule.** Each input has a name, a **Type** (**Text**, **Number**, **Choice**, **Yes / no**, **JSON**), a **Default** and a description. A choice input also has its list of choices. **Add an input** adds one; the cross beside a name removes it. The note under each input says whether a run must supply it (**No default: every run must supply it.**) or not (**Used when a run does not supply it.**), and warns when it is **Not used by any step yet.**
+- **Estimate by step**: one row per step, with its number of calls and its estimated cost for the chosen files. The heading shows the number of pages the estimate is for, and the number of files when the flow has several sources. Click a row to select that step. The table appears once every source has a file.
+- When the flow has a Filter that has not run yet: **Filters are estimated at 25% until the flow has run.**
+- When a run would send warm-up calls, a line under the table, for example: **Plus 2 cache warm-up calls.** A warm-up call is a small call that stores a long prompt for reuse. Warm-up calls are not in the calls figure; their cost is included. See [Estimates](../how-it-works/estimates.md#cost).
+- The line **Right-click a block for actions.** Its tooltip names three shortcuts: `Del` removes the selection, `F2` renames, and `⌘ D` on a Mac or `Ctrl D` elsewhere duplicates.
+
+### The flow's description, Export, and Discard changes
+
+These three are at the top of the flow panel, above **Inputs**.
+
+- **Description** is one or two sentences about what the flow does, at most 400 characters. The empty box reads **What this flow does, in a sentence or two**. The description is shown on the flow's card on the [Flows screen](flows-screen.md#what-a-flow-card-shows), and it is saved with each version. Changing the description alone counts as a change to the flow, for the version badge, for **Save version** and for **Publish**.
+- **Export** saves the flow as a file named after it, ending in `.flow.json`. The file holds the name, the description and the whole graph as it is on the canvas now: every block, connection, prompt, schema and value input. It holds no version numbers and no runs. [**Import**](flows-screen.md#import-a-flow) on the Flows screen creates a new draft from such a file. A file chosen for a source is not carried over to another installation; choose one again there.
+- **Discard changes** appears when the flow has at least one version and the draft differs from the latest one. Its tooltip names that version, for example **Go back to v3**. The browser asks **Discard every change since v3? This cannot be undone.** On confirmation, the draft's name, description and graph are put back to that version, and a message reads **Back to v3**. A flow with no version yet has no **Discard changes**.
 
 ### A source selected
 
@@ -275,6 +296,8 @@ The panel is headed **Source**.
 | **Upload file** | Uploads a PDF, an image or a text file from your computer and chooses it for this source. |
 | **Manage files** | Opens the [Files screen](files-screen.md). |
 
+Under the name, one line reads **Every page of the file becomes one item. An image is one page.** When the flow has several sources it reads **The name of this input. Page references use it.** Under the file list are the notes **PDF, image or text file.** and **Used for the estimate and for test runs.**
+
 The file chosen here is used for the estimate and for test runs only; a published flow can be run on any file. The builder remembers the file chosen for each source of each flow in the browser. A new source has no file until you choose one, so nothing is estimated or run on a file nobody picked.
 
 ### A step selected
@@ -285,7 +308,7 @@ The settings are on four tabs. [Steps](steps.md) explains each setting in depth;
 
 | Tab | What is on it |
 |---|---|
-| **Prompt** | **Prompt blocks**: **System** and **Task**, with a tag that reads **Cache ready** or **Too short to cache**. The row **Insert a flow input:** with one button per value input, and **Manage inputs** (or **Add one**), which shows the flow panel. A line saying what is inserted from the input: **pages**, **outputs** or both. A line listing the step's references. Then **Output contract** (**Text** or **Schema**) and, for a Text output, **Cite pages in the text**. |
+| **Prompt** | **Prompt blocks**: **System** and **Task**, with a tag that reads **Cache ready** or **Too short to cache**. The row **Insert a flow input:** with one button per value input, and **Manage inputs** (or **Add one**), which shows the flow panel. A line saying what is inserted from the input: **pages**, **outputs** or both. A line listing the step's references. Then **Output contract** (**Text** or **Schema**), for a Text output **Cite pages in the text**, and **Mark each page with its number**. |
 | **Model** | **Model**, **Max output tokens**, **Thinking** (**Off**, **Low**, **Medium**, **High**), **Expected output tokens per call**, and a line with the model's limits per minute and its prices. |
 | **Input** | The block the step works through, the **Instruction** (**Map**, **Reduce**, **Filter**) and its settings, **What each call receives**, the figures for the chosen file, and the step's **References**. See below. |
 | **Output** | **Output contract**, the **Fields** of a schema output with **+ Add field**, **Cite pages in the text** for a Text output, and the **View last outputs** button. |
@@ -299,12 +322,12 @@ When the step has no input, the tab says how to connect one. Otherwise it shows:
 | Control | What it does |
 |---|---|
 | First row | The name of the block the step works through, with the note **Works through this**. |
-| **Instruction** | **Map**, **Reduce** or **Filter**. **Filter** is unavailable when the input comes straight from a source. |
-| **Window size**, **Overlap** | Map only. How many consecutive items each call receives, and how many of them are shared with the next call. See [Map](instructions.md#map). |
-| **Keep items where** | Filter only. The rule: a field of the earlier step's schema output, a comparison, and a value. Under it, **Or compare with a flow input:** offers a button for each value input. See [Filter](instructions.md#filter). |
-| **What each call receives** | Shown when the input comes from another step. **Earlier outputs**: what that step produced. **Their pages**: the pages of the file that those outputs cover. **Both**. When the input is a source, the tab says instead **This step reads pages straight from the file.** |
+| **Instruction** | **Map**, **Reduce** or **Filter**. **Filter** is unavailable when the input comes straight from a source; its tooltip then reads **A filter reads a field from an earlier step**. A line under the control says what the chosen instruction does: **One call per window of consecutive items.**, **One call that receives every item at once.**, or **Keeps the items whose earlier output matches the rule, then makes one call per kept item.** |
+| **Window size**, **Overlap** | Map only. How many consecutive items each call receives, and how many of them are shared with the next call. **Overlap** stays below **Window size**: it cannot be typed higher, and lowering **Window size** lowers it too when needed. When the chosen file fits in one window, a line reads **This file fits in one call. These settings apply to longer files.** See [Map](instructions.md#map). |
+| **Keep items where** | Filter only. The rule: a field of the earlier step's schema output, a comparison, and a value. Under it, **Or compare with a flow input:** offers a button for each value input. When the earlier step has no schema output, a warning says that it needs one for a filter to read. See [Filter](instructions.md#filter). |
+| **What each call receives** | Shown when the input comes from another step. **Earlier outputs**: what that step produced. **Their pages**: the pages of the file that those outputs cover. **Both**. When the input is a source, the control is not shown: the step reads pages straight from the file. |
 | **For this file:** | Items in, calls and approximate output tokens for the chosen file. |
-| **References** | One row per reference, with **Make input** (work through this instead; the current input becomes a reference) and a cross that removes the reference. With no references, a line explains how to add one. With references, a line gives their approximate input tokens per call. |
+| **References** | One row per reference, with **Make input** (work through this instead; the current input becomes a reference) and a cross that removes the reference. With no references, a line explains how to add one: connect a second block to the step. With references, a line says that a reference is sent whole with every call and that the step waits for it, shows how to name it in the prompt, and gives the references' approximate input tokens per call when the estimate is available. |
 
 ### An output selected
 
@@ -313,7 +336,7 @@ The panel is headed **Output**. Under the name, one line reads **Collects what**
 | Control | What it does |
 |---|---|
 | Name | The name of this output. Results are listed under it. |
-| **Show as** | **Text** shows each item as text. **Table** shows the items as rows, and needs the step before it to have a schema output. |
+| **Show as** | **Text** shows each item as text. **Table** shows the items as rows. The note under it reads **A table needs the step before it to have a schema output.** |
 
 ### A connection selected
 
@@ -334,37 +357,22 @@ The bar under the canvas says whether the flow can run.
 - **This flow can run.** followed by a number of warnings means the flow runs, but something deserves a look. Clicking the bar opens the list.
 - Otherwise the bar shows the number of problems and the first message. With one problem, clicking the bar goes straight to it. With several, clicking opens the list over the canvas; click a problem to go to it. Going to a problem selects the block, centres the view on it, and opens the **Input** tab when the problem is on a connection, or the **Prompt** tab otherwise.
 
-Problems stop **Test run**, **Save version** and **Publish**. The list can also hold warnings, shown with a fainter sign; warnings do not stop a run. The two warnings are a step that **goes nowhere** (it is not connected to a step or an output) and a value input that **is not used by any step**.
+Problems stop **Test run**, **Save version** and **Publish**. The list can also hold warnings, shown with a fainter sign; warnings do not stop a run. The two warnings are a step that **goes nowhere** (it is not connected to a step or an output) and a value input that **is not used by any step**. [Test this step](steps.md#test-this-step) asks less: only the part of the flow it runs must be free of problems.
 
 What the builder checks:
 
 | Area | What must be true |
 |---|---|
-| The flow | It has at least one source, one step and one output, and no connection loops back to an earlier block. Every block is of a kind the builder knows. |
+| The flow | It has at least one source, one step and one output, and no connection loops back to an earlier block. Every block is of a kind the builder knows. A flow has at most 500 blocks and 2,000 connections; a larger one is reported as a single problem that gives both counts, and its draft is not saved. |
 | Sources | Each is connected to a step. When there are several, each has its own name, with at least one letter or digit. Names that differ only in upper and lower case, spacing or punctuation count as the same name. |
-| Steps | Each has an input, and exactly one connection it works through. It has a prompt (something in **System** or **Task**), a configured model, **Max output tokens** above zero and a known thinking setting. No two connections come from the same block. No step is fed by an output block. |
-| Schema outputs | At least one named field, no two fields with the same name, and allowed values for every `one of` field. |
-| Map | **Window size** is at least 1 and **Overlap** is smaller than the window. |
+| Steps | Each has an input, and exactly one connection it works through. It has a prompt (something in **System** or **Task**), a configured model, **Max output tokens** above zero and at most 128,000, and a known thinking setting. No two connections come from the same block. No step is fed by an output block, and no output block is used as a reference. |
+| Schema outputs | At least one named field, no two fields with the same name, allowed values for every `one of` field, and no two columns with the same name in a `table` field. |
+| Map | **Window size** is at least 1 and **Overlap** is smaller than the window. The **Input** tab keeps to this by itself; the check matters for a flow that was imported. |
 | Filter | The earlier step has a schema output; the rule names one of its fields; the rule has a value, unless the comparison is `is true` or `is false`. |
 | Outputs | Each has exactly one connection, from a step. |
 | Value inputs | Each has a name without braces, no two share a name, a choice input has its list of choices, a default is valid for its type, and every `{{Name}}` in a prompt or rule names a declared input. A rule left on a connection that is no longer a Filter is ignored. |
 
-> **Tip:** When you lower **Window size** to 1 on a connection that still has **Overlap** 1, the builder reports that the overlap must be smaller than the window. Set **Overlap** to 0.
-
 > **Screenshot to add:** `images/builder-problems-list.png`. A flow with two problems: the bar under the canvas showing "2 problems" and the first message, the problem list open over the canvas, and the two blocks concerned carrying warning signs.
-
-## The flow's description, Export, and Discard changes
-
-With nothing selected, the panel on the right shows the flow itself.
-
-- **Description** is one or two sentences about what the flow does. It is shown on the flow's card on the
-  **Flows** screen, and it is saved with each version.
-- **Export** saves the flow as a file named after it, ending in `.flow.json`. The file holds the name, the
-  description and the whole graph: every block, connection, prompt, schema and input. **Import** on the
-  **Flows** screen creates a new draft from such a file. A file chosen for a source is not carried over to
-  another installation; choose one again there.
-- **Discard changes** appears when the draft differs from the latest saved version. It puts the draft back to
-  that version, after asking, and cannot be undone.
 
 ## See also
 

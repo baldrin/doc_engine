@@ -18,23 +18,23 @@ The quota ledger is the part of Document Engine that decides whether a model cal
 
 ## What the gateway does
 
-The facts in this section were measured in the proof of concept on Sonnet 5.5, on the Databricks AI Gateway, at limits of 1,000,000 input tokens per minute, 100,000 output tokens per minute and 360,000 queries per hour. They differ from what the proof of concept first assumed.
+The first four rows of this table were measured on the real gateway, November 2026. The staging limits per minute are 200,000 input tokens and 20,000 output tokens for Haiku 5.5, and 1,000,000 and 100,000 for Sonnet 5.5 and for Opus 5.5. The production limits are 5,000,000 and 500,000 for Haiku and for Sonnet, and 1,000,000 and 100,000 for Opus.
 
-| Topic | Measured in the proof of concept on Sonnet 5.5 |
+| Topic | What the gateway does |
 |---|---|
 | Start of a call | Nothing is reserved. The gateway does not set aside the call's max output tokens. |
 | End of a call | The actual output is charged when the call completes. |
-| Shape of the limiter | A token bucket that refills continuously at the output limit divided by 60 per second: 1,667 tokens per second at 100,000 per minute. The proof of concept inferred a capacity of about 40,000 tokens. The bucket probe of 2026-11-25 measured more: see the note below. |
-| A burst | The gateway accepts calls blindly for about one call duration, because none of them has been charged yet. When they complete and are charged, it rejects for about 10 seconds. |
-| A rejection (HTTP 429) | The body holds only an error code and a message. There is no retry time and no retry header. The limit that was hit can be read only from the message text. |
+| Shape of the limiter | A token bucket that refills continuously at the output limit divided by 60 per second: 1,667 tokens per second at 100,000 per minute. It is not a count that starts again every minute. |
 | Cache reads | Do not count against the input limit. Cache writes do. |
+| A burst | Follows from the first two rows: the gateway accepts a burst of calls blindly, because none of them has been charged yet, and rejects once they complete and are charged. |
+| A rejection (HTTP 429) | The body holds only an error code and a message. There is no retry time and no retry header. The limit that was hit can be read only from the message text. |
 | Quota headers | None. The use of the quota by other applications is invisible. |
 
 The consequence of the first two rows is that the gateway cannot protect a caller from itself. A client that sends everything at once is accepted, then punished a call duration later. The protection has to be on the client's side, and it has to look ahead: it must count calls that are in flight but not yet charged.
 
-The bucket probe (`python -m doc_engine probe bucket --model NAME`) measured each model's bucket on the real gateway on 2026-11-25, one run per model at a slow call rate: about 22,000 tokens for Haiku 5.5 (limit 20,000 a minute), about 67,000 for Sonnet 5.5 and about 55,000 for Opus 5.5 (limit 100,000 a minute each). The capacity is not read from the gateway; it is inferred from where rejections begin.
+The bucket probe (`python -m doc_engine probe bucket --model NAME`) measured each model's output bucket, one run per model at a slow call rate. Measured on the real gateway, November 2026: about 22,000 tokens for Haiku 5.5 (limit 20,000 a minute), about 67,000 for Sonnet 5.5 and about 55,000 for Opus 5.5 (limit 100,000 a minute each). The capacity is not read from the gateway; it is inferred from where rejections begin. The working settings sit below the measurements: `models.<name>.bucket_capacity_output` is 20,000 for Haiku and 45,000 for Sonnet and for Opus.
 
-> **Not yet confirmed:** two earlier runs that day, at ten calls a second, met rejections much sooner (Opus at about 16,000, Haiku at about 7,000 twenty minutes after a first saturating run). Either the gateway also weighs calls in flight, or it recovers from a large overshoot more slowly than its per-minute rate. Neither has been established. The other rows of the table were measured on Sonnet 5.5 only.
+> **Not yet confirmed:** two earlier runs on the day of the probe, at ten calls a second, met rejections much sooner (Opus at about 16,000, Haiku at about 7,000 twenty minutes after a first saturating run). Either the gateway also weighs calls in flight, or it recovers from a large overshoot more slowly than its per-minute rate. Neither has been established.
 
 ## The ledger's model of it
 
@@ -66,12 +66,18 @@ The level mirrors what the gateway has charged. The in-flight sum is the look-ah
 
 Input is modelled the same way, with one difference: a call's estimated input is added to the input level when the call is admitted, and corrected when it completes.
 
-- The cap is the model's input limit per minute, less the safety margin. With the configured defaults that is 950,000.
+- The cap is the model's input limit per minute, less the safety margin. With the configured defaults that is 950,000 for Sonnet and Opus and 190,000 for Haiku.
 - The level drains at the input limit divided by 60 per second.
-- At completion, the estimate is replaced by the counted input: input tokens plus cache writes. Cache reads are not counted, as measured. A call that failed or was rejected has its estimate removed.
+- At completion, the estimate is replaced by the counted input: input tokens plus cache writes. Cache reads are not counted, because the gateway does not count them (measured on the real gateway, November 2026). A call that failed or was rejected has its estimate removed.
 - The estimate has been draining with the rest of the level since the call was admitted. So when the call ends, only the part of the estimate that has not yet drained is taken out of the level, and the counted input goes in less the same drain. Taking the whole estimate out would remove input that later calls added.
 
-The input estimate of a task is made when the task is planned: the pages of its window at the file's tokens per page, the output of earlier steps it receives, its references, and its static prompt when that is not cached.
+The input estimate of a task is made when the task is planned. It is the sum of:
+
+- the pages of its window, at the file's tokens per page;
+- the outputs of earlier steps it receives. Each is sized by the text that is passed on, at one token per 3.6 characters, and never at more than the output tokens the earlier call was charged. The charged figure includes thinking, which is not passed on, so sizing by it would hold back or refuse calls whose real input fits;
+- its references: a source at its pages times its tokens per page, a step by the text of its outputs as above;
+- its static prompt, when that is not cached;
+- an allowance of 150 tokens.
 
 ### Queries per hour
 
@@ -85,18 +91,18 @@ The three tests are made in that order: output, input, queries. Which one binds 
 
 A worker's dispatcher asks for work by calling one database function, `de_admit`. Everything below happens inside that one call, in one round trip.
 
-1. Lock the quota rows of the models that have ready tasks.
-2. For each such model, take the head of its queue. See [The queue and priority](queue-and-priority.md). A task that another transaction is changing at that moment, for example because its job is being cancelled, is passed over.
-3. If the model is paused after a 429, answer "held" with the time left.
+1. Lock every model's quota row, always in the same order, so two admissions cannot deadlock.
+2. For each model that has ready tasks, take the head of its queue. The models are looked at in the order of their heads: interactive before bulk, then job submission time. See [The queue and priority](queue-and-priority.md). A task that another transaction is changing at that moment, for example because its job is being cancelled, is passed over, and so is a task that is waiting to be retried after a gateway error.
+3. If the model is paused after a 429, pass on to the next model. If nothing can be sent in the end, the answer is "held" with the time left.
 4. Drain the output and input levels to the present moment.
 5. Add up the calls in flight for the model.
 6. Work out what this call counts: its learned expected output if the step has one, otherwise the step's configured expected output. Never more than its max output tokens.
-7. Test output, input and queries. If one fails, answer "blocked" with the reason and how long until the head could fit.
+7. Test output, input and queries. If one fails, the model is blocked, and the head of the next model is tried. If no model's head can be sent, answer "blocked" with the reason and how long until a head could fit.
 8. If all pass: open a reservation for the call, mark the task running with a lease for this worker, update the levels, mark the job and step as started if they were not, write the event, and return the task.
 
-Because the quota row is locked while this happens, two processes cannot both admit a call into the same room. Because it is one round trip, the lock is held only for the time of the function. The time each admission takes is recorded per process and shown on the **Activity** screen and in the summary of `python -m doc_engine load`.
+Because the quota rows are locked while this happens, two processes cannot both admit a call into the same room. Because it is one round trip, the lock is held only for the time of the function. The time each admission takes is recorded per process and shown on the **Activity** screen and in the summary of `python -m doc_engine load`. Measured hosted on Databricks Apps with Lakebase, November 2026: a round trip to the database takes 2 to 5 ms, and an admission about 8 ms at the median.
 
-One exception to the test: a call that is larger than the whole cap is still admitted when nothing else is in flight on the model and the level is zero. Otherwise it could never run.
+One exception to the test: a call that is larger than the whole output cap, or whose input estimate is larger than the whole input cap, is still admitted when nothing else is in flight on the model and the level is zero. Otherwise it could never run.
 
 ## Completion: one database call, the same clock
 
@@ -121,7 +127,7 @@ What is added at completion depends on how the call ended:
 |---|---|
 | Success, including a reply cut off at max output tokens | The actual output tokens |
 | Invalid, empty or refused reply | The actual output tokens the gateway reported |
-| Rejected with a 429, transient error, permanent error | Nothing. The call produced no output. |
+| Rejected with a 429, transient error, permanent error | Nothing. The call produced no output. The one exception is a reply that arrived and could then not be recorded because of an error in the worker: it is stored as a failed call, and the tokens the gateway reported are added. |
 | Lost: the worker stopped or died while the call was in flight | The call's expected output. The call may still complete at the gateway and be charged there. |
 
 ## Learned expected output and duration
@@ -135,9 +141,9 @@ The ledger is only as good as its idea of what a call will produce. That idea st
 
 The learned duration is used by the `duration` capacity mode, below, and only while `ledger.learn_estimates` is on. The learned output is also what the builder's [estimate](estimates.md) uses.
 
-The ledger counts the mean, not the worst case. A step whose replies vary a great deal will sometimes produce more than was counted; the safety margin absorbs that up to a point. Measured in the proof of concept on Sonnet 5.5, the output of a final summary varied by a factor of 3.7 on identical input, and with thinking set to high the configured expectations were too low (1,400 expected against 1,609 actual for a map step, 6,000 against 10,304 for a reduce step).
+The ledger counts the mean, not the worst case. A step whose replies vary a great deal will sometimes produce more than was counted; the safety margin absorbs that up to a point. Thinking tokens are output tokens, so a step with thinking on produces more than its visible reply, and a configured expectation that leaves thinking out is too low until the learned value replaces it.
 
-> **Not yet confirmed:** learning was switched off in the proof of concept, which used configured expectations throughout. Counting in-flight calls at the learned mean has run only on the fake gateway. It is to be checked in the first session against the real gateway.
+Admission used the learned average output of each step on the real runs (measured on the real gateway, November 2026), and those runs had no rejections.
 
 ## The two capacity modes
 
@@ -145,14 +151,16 @@ The ledger counts the mean, not the worst case. A step whose replies vary a grea
 
 | Mode | The cap | Status |
 |---|---|---|
-| `fixed` (configured default) | `models.<name>.bucket_capacity_output`, less the safety margin. With the configured defaults: 45,000 x 0.95 = 42,750. | The value 45,000 x 0.95 was validated in the proof of concept on Sonnet 5.5: six scheduler runs, 1,956 calls, no rejections. |
+| `fixed` (configured default) | `models.<name>.bucket_capacity_output`, less the safety margin. With the configured defaults: 45,000 x 0.95 = 42,750 for Sonnet and Opus, and 20,000 x 0.95 = 19,000 for Haiku. | The working settings. Measured on the real gateway, November 2026: the single-job and ten-job runs had no rejections. See [Under heavy load](heavy-load.md#what-the-real-runs-measured). |
 | `duration` | (`models.<name>.bucket_measured` + refill during half a call), less the safety margin. Half a call is half the step's learned call duration, or half of `ledger.default_call_s` (configured default 9 seconds) until the step has three samples. The learned duration is used only when `ledger.learn_estimates` is `true`; otherwise it is always `ledger.default_call_s`. | Not run on the real gateway. |
 
-**Why the cap can be larger than the gateway's bucket.** The gateway's own bucket was measured at about 40,000 tokens, yet 45,000 worked. Calls in flight are not charged now. They are charged when they complete, on average half a call duration from now, and the bucket refills in the meantime. So the ledger can allow the bucket plus about half a call of refill.
+`models.<name>.bucket_measured` holds the result of the bucket probe. The configured values are 21,700 for Haiku, 66,000 for Sonnet and 55,000 for Opus. The `fixed` mode does not use it: its values, 20,000 and 45,000, are settings of their own, below the measured buckets.
 
-**Why there are two modes.** The fixed value was tuned by hand for calls of about 9 seconds. Longer calls, such as calls with thinking, allow more refill before they complete, and shorter calls allow less. The `duration` mode computes the allowance from the step's learned call duration instead of assuming 9 seconds. With the configured defaults and a 9-second call it gives (40,000 + 1,667 x 4.5) x 0.95 = 45,125. In this mode the cap is worked out at each admission from the step of the task at the head of the queue. The quota panels on the **Activity** screen and `/api/quota` show the cap that admission last used. Before any admission they show the cap for a call of the default length. See [Monitoring](../operations/monitoring.md).
+**Why the `duration` cap is larger than the gateway's bucket.** Calls in flight are not charged now. They are charged when they complete, on average half a call duration from now, and the bucket refills in the meantime. So the ledger can allow the bucket plus about half a call of refill.
 
-> **Not yet confirmed:** the `duration` mode has not run on the real gateway. The fixed value of 45,000 holds for Sonnet 5.5 with calls of about 9 seconds, and has not been checked for much longer or much shorter calls. No date is set for either check.
+**Why there are two modes.** The fixed value is one number for a model, whatever its calls are like. Longer calls, such as calls with thinking, allow more refill before they complete, and shorter calls allow less. The `duration` mode computes the allowance from the step's learned call duration. With the configured defaults for Sonnet and a 9-second call it gives (66,000 + 1,667 x 4.5) x 0.95 = 69,825, well above the `fixed` cap of 42,750. In this mode the cap is worked out at each admission from the step of the task at the head of the queue. The quota panels on the **Activity** screen and `/api/quota` show the cap that admission last used. Before any admission they show the cap for a call of the default length. See [Monitoring](../operations/monitoring.md).
+
+> **Not yet confirmed:** the `duration` mode has not run on the real gateway, so it is not known whether its larger caps hold without rejections. Opus has not been run under heavy load: its bucket was measured, and no heavy run used it.
 
 When the endpoint's limits change, change `models.<name>.itpm` and `models.<name>.otpm` and run the bucket probe again. Do not scale the bucket by hand. See [Settings](../operations/settings.md).
 
@@ -162,7 +170,7 @@ Each step has a max output tokens setting. It is sent with every call of the ste
 
 | It is | It is not |
 |---|---|
-| A guard against a runaway reply. A reply that reaches it is cut off and marked truncated. | A reservation. The gateway sets nothing aside for it, as measured. |
+| A guard against a runaway reply. A reply that reaches it is cut off and marked truncated. | A reservation. The gateway sets nothing aside for it (measured on the real gateway, November 2026). |
 | The upper bound on what the ledger counts for a call | What the ledger counts for a call. That is the expected output. |
 | A limit that includes thinking: with thinking on, thinking tokens use it up too | A cost. A high value costs nothing unless the reply really is long. |
 
@@ -197,7 +205,7 @@ When calls produce less than expected, each completion lowers the sum and room a
 
 ## What the ledger cannot see
 
-- **Other applications on the same quota.** The gateway sends no quota headers, as measured, so their use is invisible. The only defences are the safety margin and the pause after a 429. How large the margin should be depends on who else uses the workspace.
+- **Other applications on the same quota.** The gateway sends no quota headers, so their use is invisible. The only defences are the safety margin and the pause after a 429. How large the margin should be depends on who else uses the workspace.
 - **Calls it has lost.** A call whose worker died may still complete at the gateway. The ledger keeps its expected output in the level to cover this.
 - **The gateway's real bucket.** The ledger's level is a model. It starts from what was last recorded and drains by the clock. After a run that saturated the model, leave at least a minute before the next one.
 

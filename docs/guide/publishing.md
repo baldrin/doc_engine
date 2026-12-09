@@ -21,7 +21,7 @@ A flow exists in up to three forms at once.
 
 | Form | What it is | How it is made | Who uses it |
 |---|---|---|---|
-| **Draft** | The flow as it is on the canvas. | Saved by the builder by itself, after every change. | The builder, the estimate, and test runs. |
+| **Draft** | The flow as it is on the canvas, with its name and description. | Saved by the builder by itself, after every change. | The builder, the estimate, and test runs. |
 | **Version** | A numbered copy of the flow, taken at one moment: v1, v2, v3. | **Save version**, or **Publish**, when the flow has changed since the latest version. | A record of the flow at that moment. |
 | **Published version** | The one version that callers run. | **Publish**. | Callers of the [API](../api/README.md). |
 
@@ -36,7 +36,7 @@ A flow has at most one published version. The badge beside the flow's name in th
 
 On the [Flows screen](flows-screen.md), a flow that has a published version is marked **Published** beside its version number.
 
-> **Note:** The four sample flows are published when they are installed, so the API has something to call from the start.
+> **Note:** The six sample flows are published when they are installed, so the API has something to call from the start.
 
 ## Save version
 
@@ -46,7 +46,7 @@ On the [Flows screen](flows-screen.md), a flow that has a published version is m
 - It checks the flow first. A flow with problems is not saved as a version: the message reads **Fix the problems before saving a version.** and the problem list opens over the canvas.
 - When nothing has changed since the latest version, it makes no new version and says so: **Nothing has changed since v4. No new version was saved.** Moving a block does not count as a change. A change to the flow's description alone does, for **Save version** and for **Publish**.
 
-Use it to mark a state you may want to refer to: before a large change, or after a test run that went well. A test run records the number of the latest version at the time it was started; the flow it actually runs is the draft on the canvas.
+Use it to mark a state you may want to refer to, or to go back to: before a large change, or after a test run that went well. **Discard changes**, in the builder's flow panel, puts the draft back to the latest version; see [Flow builder](builder.md#the-flows-description-export-and-discard-changes). A test run records the number of the latest version at the time it was started; the flow it actually runs is the draft on the canvas.
 
 ## Publish
 
@@ -60,6 +60,8 @@ The badge turns green and reads **v4 · Published**.
 
 You do not need to choose **Save version** first. **Publish** always publishes the flow as it is on the canvas at that moment: as a new version when the flow has changed since the latest one, and as the latest version otherwise.
 
+**Save version** and **Publish** both save the draft before they do anything else. Both are unavailable while the builder's top bar shows **Changed somewhere else**, which means the flow was saved from another tab or by another person after this screen loaded it; choose **Reload** there first. See [Flow builder](builder.md#when-the-flow-was-changed-somewhere-else).
+
 > **Screenshot to add:** `images/builder-published-badge.png`. The builder's top bar just after publishing: the flow name with the green badge "v4 · Published", and the buttons Validate, Test run, Save version, API and Publish.
 
 ## What publishing makes available
@@ -68,8 +70,9 @@ Once a flow is published, a program can:
 
 - look up what the flow needs: its file inputs, its [value inputs](value-inputs.md) with their types and defaults, and its outputs;
 - start a job on the published version by sending the files and values;
-- check the job's status until it is done;
+- check the job's status until it is done, with the progress of each step;
 - fetch the results;
+- fetch one page of a file it sent, to show beside a page reference;
 - cancel the job.
 
 The flow is addressed by its name, or by its flow id. In a name, upper and lower case, spacing and punctuation do not matter, so `Contract file review` and `contract-file-review` are the same flow.
@@ -78,7 +81,7 @@ Everything a caller sends is checked before a job exists. A request with a missi
 
 A flow that is not published cannot be started from code: a caller who names it is told that the flow exists but is not published. Publishing changes nothing about how you work in the builder: test runs and the [Activity screen](activity-screen.md) work with unpublished flows as well.
 
-> **Not yet confirmed:** This codebase, including the endpoint for published flows, has run only against the fake gateway. Calling a published flow against the real gateway has not been done yet.
+> **Not yet confirmed:** Starting a published flow through the public endpoint with the real gateway behind it. The endpoint's tests run against the fake gateway.
 
 ## The name rule
 
@@ -102,7 +105,7 @@ Callers always run the published version. Changes you make in the builder after 
 This means you can work on a published flow safely:
 
 1. Edit the flow. The badge changes to **v4 · Draft**. Callers still run version 4.
-2. Test the changes with **Test run**, which uses the draft.
+2. Test the changes with **Test run**, which uses the draft. To give the changes up, choose **Discard changes** in the flow panel: the draft goes back to the latest version, which here is version 4.
 3. Optionally choose **Save version**. The badge reads **v5 · Saved**. Callers still run version 4.
 4. When the changes are ready, choose **Publish**. If nothing has changed since version 5 was saved, version 5 becomes the published one. Otherwise the flow as it is now becomes version 6. Callers run the published version from then on.
 
@@ -118,7 +121,7 @@ The one exception is the flow's name, as described under [The name rule](#the-na
 
 ### When the flow is not published
 
-The panel says that the flow is not published, so it cannot be run from code yet, and points to **Publish** in the top bar.
+The panel says that the flow is not published, so it cannot be run from code yet, and points to **Publish** in the top bar, which makes the flow as it is now available under its name.
 
 ### When the flow is published
 
@@ -130,7 +133,7 @@ The panel says that the flow is not published, so it cannot be run from code yet
 | **1. Start a job. The reply holds the job id.** | A `curl` command that sends one file per source, and the values, to the flow's address. |
 | **2. Check its status until it is done.** | A `curl` command for the job's status. |
 | **3. Fetch the results.** | A `curl` command for the job's results. |
-| Closing note | Replace the file names with your own files and `JOB_ID` with the id from step 1. A file already stored can be sent by its id instead. |
+| Closing note | **Replace the file names and JOB_ID.** The file names in the first command stand for your own files, and `JOB_ID` for the id in the reply to step 1. |
 | **Unpublish** | See [Unpublish](#unpublish). |
 
 Each command box has a **Copy** button.

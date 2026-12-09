@@ -27,7 +27,7 @@ works.
 
 `scripts/dev_up.sh` prepares a Debian development container in one step. It uses `apt-get`, `sudo` and
 `service`, so it is not for other systems. It is safe to run again, and should be run after every re-creation
-of the container.
+of the container. Inside a container `serve` listens on every network interface; see [Start it](#start-it).
 
 ```bash
 bash scripts/dev_up.sh
@@ -41,9 +41,13 @@ What it does, in order:
    development password, `docengine`.
 4. Creates the Python environment `.venv` if missing and installs `requirements.txt` into it.
 5. Creates `config.yaml` from `config.example.yaml` if it does not exist, with `postgres.host` set to
-   `127.0.0.1`, `postgres.dbname` and `postgres.user` set to `docengine`, and `postgres.sslmode` set to
-   `prefer`. It leaves `gateway.base_url` for you to fill in.
-6. Runs `python -m doc_engine db init` and `python -m doc_engine samples`.
+   `127.0.0.1`, and `postgres.dbname` and `postgres.user` set to `docengine`. It leaves `gateway.base_url` for
+   you to fill in, and prints `created config.yaml: set gateway.base_url in it`. `postgres.sslmode` stays
+   empty, as in the example file, so the connection asks for TLS unless `PGSSLMODE` says otherwise.
+6. Runs `python -m doc_engine db init` and `python -m doc_engine samples`, with `PGPASSWORD` set to
+   `docengine` for those two commands.
+
+It ends by printing what is left to do in your shell.
 
 The script cannot change your shell, so finish in the shell yourself:
 
@@ -53,8 +57,8 @@ export PGPASSWORD=docengine
 export DATABRICKS_TOKEN='<your-token>'
 ```
 
-Then open `config.yaml` and set `gateway.base_url`, for example
-`https://<workspace-host>/serving-endpoints/anthropic`. `config.yaml` is not committed.
+Then open `config.yaml` and set `gateway.base_url` to the workspace's Anthropic-style endpoint; see
+[Settings](settings.md#gateway) for its form. `config.yaml` is not committed.
 
 Continue at [Check it before spending anything](#check-it-before-spending-anything).
 
@@ -62,7 +66,9 @@ Continue at [Check it before spending anything](#check-it-before-spending-anythi
 
 1. Create a Postgres database and a role that may create tables and functions in it.
 
-2. Create the Python environment and install the packages.
+2. Create the Python environment and install the packages. `requirements.txt` holds everything, including
+   `databricks-sdk`, which is used only on Databricks Apps, and `pytest`, which is needed only to run the
+   tests.
 
    ```bash
    python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
@@ -75,8 +81,9 @@ Continue at [Check it before spending anything](#check-it-before-spending-anythi
    ```
 
    Fill in the four values marked `FILL-IN`: `gateway.base_url`, `postgres.host`, `postgres.dbname` and
-   `postgres.user`. The example sets `postgres.sslmode: require`; a local Postgres without TLS needs
-   `prefer`. Every other setting has a working default. [Settings reference](settings.md) explains each one.
+   `postgres.user`. The example leaves `postgres.sslmode` empty, which means `PGSSLMODE` if it is set and
+   `require` otherwise; a local Postgres without TLS needs `prefer`. Every other setting has a working
+   default. [Settings reference](settings.md) explains each one.
 
 4. Export the token and the Postgres password, as described in
    [the next section](#the-token-and-the-postgres-password).
@@ -88,7 +95,7 @@ Continue at [Check it before spending anything](#check-it-before-spending-anythi
    python -m doc_engine db init
    ```
 
-6. Install the sample material: four sample flows and ten fictional sample files.
+6. Install the sample material: six sample flows and eleven fictional sample files.
 
    ```bash
    python -m doc_engine samples
@@ -114,8 +121,8 @@ export DATABRICKS_TOKEN='<your-token>'
 export PGPASSWORD='<your-postgres-password>'
 ```
 
-The token is read for every model call and the password for every new database connection, so replacing the
-value takes effect in a new process without editing anything. Do not write either into `config.yaml`.
+The token is read for every model call and the password for every new database connection, so a process
+started with the new value uses it without any file being edited. Do not write either into `config.yaml`.
 
 If the token variable is not set, the application still starts. The problem shows when a call is made: see
 [Troubleshooting](troubleshooting.md#the-token-variable-is-not-set).
@@ -137,8 +144,25 @@ and each configured model on the gateway. Fix whatever it reports before going f
 python -m doc_engine serve
 ```
 
-It prints `Document Engine on http://localhost:8000`. With no `server.host` setting it accepts connections from this machine only. On Databricks Apps and inside a container it listens on every network interface, and outside Databricks it prints a warning, because there is no sign-in: publish a container's port to the computer only (`docker run -p 127.0.0.1:8000:8000 ...`). `DOC_ENGINE_HOST` overrides the setting. The port is `server.port`; the environment variables
-`DATABRICKS_APP_PORT` and `PORT` override it.
+It prints the address it listens on. How it chooses that address:
+
+| Where it runs | It listens on | It prints |
+|---|---|---|
+| On one machine, outside a container | `127.0.0.1`: connections from this machine only. | `Document Engine on http://127.0.0.1:8000` |
+| Inside a container | Every network interface (`0.0.0.0`). | `Document Engine on http://localhost:8000`, then a warning. |
+| On Databricks Apps | Every network interface (`0.0.0.0`). | `Document Engine on http://localhost:<port>` |
+
+Inside a container the application must listen on every interface to be reachable from outside the container
+at all. There is no sign-in, so the warning tells you to publish the container's port to your own computer
+only:
+
+```bash
+docker run -p 127.0.0.1:8000:8000 ...
+```
+
+To choose the address yourself, set `server.host` in the settings file, or the environment variable
+`DOC_ENGINE_HOST`, which wins over the setting. The port is `server.port`; the environment variables
+`DATABRICKS_APP_PORT` and `PORT` override it. [Commands](commands.md#serve) has the full rule.
 
 ## Confirm it is working
 
@@ -157,16 +181,34 @@ It prints `Document Engine on http://localhost:8000`. With no `server.host` sett
    ```
 
    A healthy reply is `{"ok": true, "workers": 1}`. `workers` is the number of worker processes seen in the
-   last 30 seconds; `0` means nothing will make calls.
+   last 30 seconds. With none, the reply is HTTP 503 and nothing will make calls.
 
-3. Open `http://localhost:8000`. The **Flows** screen lists the four samples: **Medical record summary**,
-   **Contract file review**, **Compare two medication lists** and **Check an invoice against its order**.
+3. Open `http://localhost:8000`. The **Flows** screen lists the six samples: **Medical record summary**,
+   **Contract file review**, **Compare two medication lists**, **Check an invoice against its order**,
+   **Medical record summary for prior authorization** and **Fax urgency**.
 
-4. Open **Medical record summary**, choose **Test run**, and pick the 24-page sample file. The
-   [Run screen](../guide/run-screen.md) shows the job live. Expect it to finish with no rejections.
+4. Open **Medical record summary**, choose **Test run**, and pick the 24-page sample file,
+   `Patient record (short, 24 pages).pdf`. The [Run screen](../guide/run-screen.md) shows the job live.
+   Expect it to finish with no rejections.
 
-> **Not yet confirmed:** step 4 has only been done against the fake gateway. The first run on the real gateway
-> is part of the [first session on the real gateway](first-real-session.md).
+The eleven sample files are all fictional:
+
+| File | Pages | Used by |
+|---|---|---|
+| `Patient record.pdf` | 150 | **Medical record summary** |
+| `Patient record (short, 24 pages).pdf` | 24 | **Medical record summary**, for a quick run |
+| `Vendor contract file.pdf` | 60 | **Contract file review** |
+| `Medication list, admission.pdf`, `Medication list, discharge.pdf` | 2 each | **Compare two medication lists** |
+| `Purchase order.pdf`, `Delivery note.pdf`, `Invoice.pdf` | 2, 2 and 3 | **Check an invoice against its order** |
+| `Purchase order (text export).txt`, `Delivery note, page 1 (scan).png` | The same order as a text file, and its delivery note's first page as an image | No sample flow; they are there to try a text file and an image as a source |
+| `Prior authorization record (fictional).pdf` | 30 | **Medical record summary for prior authorization** and **Fax urgency** |
+
+On the real gateway, the 150-page sample file through **Medical record summary** finished in 0:55 with no
+rejections on production limits (measured on the real gateway, November 2026).
+
+> **Not yet confirmed:** the sample flows **Medical record summary for prior authorization** and
+> **Fax urgency** on the real gateway. Their prompts have run against the fake gateway only, apart from early
+> versions of the first.
 
 ## Run it with no gateway at all
 

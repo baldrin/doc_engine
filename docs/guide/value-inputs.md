@@ -17,7 +17,7 @@ A value input is a small value that is sent with the files of a run: a number, a
 - [When a run is refused](#when-a-run-is-refused)
 - [Limits and cautions](#limits-and-cautions)
 
-> **Not yet confirmed:** Value inputs have run only against the fake gateway. That the values reach the prompt is tested; whether a real model acts on them as intended has not been checked, and is part of the first session against the real gateway.
+> **Not yet confirmed:** Value inputs on the real gateway. That the values reach the prompt is tested against the fake gateway; whether a real model acts on them as intended has not been checked.
 
 ## What a value input is for
 
@@ -30,13 +30,15 @@ The sample flow **Check an invoice against its order** does exactly this. It dec
 | `Price tolerance` | Number | 0.5 | Largest unit price difference that still counts as agreeing with the order |
 | `Accept delivery charges` | Yes / no | no | Let a delivery charge pass when the order did not list one |
 
+The sample flow **Fax urgency** shows a JSON input: `Target drug list`, a list of drug names with a default, which its **Check each page** step reads in its **Task** block.
+
 Value inputs are for small values. Content of any length belongs in a file, as a [source](several-files.md).
 
 ## Declaring an input
 
 Inputs belong to the flow, not to a step. They are declared in the [flow builder](builder.md), in the right-hand panel when nothing is selected.
 
-1. Click an empty part of the canvas so that nothing is selected. The right-hand panel shows the flow panel, with the section **Inputs**.
+1. Click an empty part of the canvas so that nothing is selected. The right-hand panel shows the flow panel, with the section **Inputs** under the description. The line under the heading reads **Sent with each run. Use as `{{Name}}` in a prompt or a filter rule.**
 2. Choose **Add an input**. A new input appears, named **Input 1**, of type **Text**, with no default.
 3. Replace the name. Press Enter or click elsewhere to confirm it.
 4. Choose the **Type**.
@@ -46,9 +48,9 @@ Inputs belong to the flow, not to a step. They are declared in the [flow builder
 
 | Field | Notes |
 |---|---|
-| Name | How the input is referred to everywhere: in prompts as `{{Name}}`, in the **Test run** dialog, and by callers of the [API](../api/README.md). Braces are removed from a name as it is confirmed. Two inputs cannot share a name; names that differ only in upper and lower case or in spacing count as the same. |
+| Name | Placeholder: **Name, for example Tolerance**. How the input is referred to everywhere: in prompts as `{{Name}}`, in the **Test run** dialog, and by callers of the [API](../api/README.md). Braces are removed from a name as it is confirmed. Two inputs cannot share a name; names that differ only in upper and lower case or in spacing count as the same. |
 | **Type** | See [Types](#types). Changing the type clears the default. |
-| Choices | Choice inputs only. At least one is needed. |
+| Choices | Choice inputs only. Placeholder: **Choices, separated by commas**. At least one is needed. |
 | **Default** | See [Defaults and required inputs](#defaults-and-required-inputs). |
 | Description | Placeholder: **What it is for (shown to the person running the flow)**. |
 
@@ -119,7 +121,7 @@ A JSON input that holds a list can be the value of an `in` rule: `page_type` `in
 
 ## Renaming and removing
 
-**Renaming.** When you rename an input in the **Inputs** editor, the builder renames it everywhere it is written: in the **System** and **Task** blocks of every step and in filter rule values. You do not need to edit the prompts by hand. Callers of the API send values by name, so after renaming an input of a published flow and publishing again, they must use the new name.
+**Renaming.** When you rename an input in the **Inputs** editor, the builder renames it everywhere it is written: in the **System** and **Task** blocks of every step and in filter rule values. You do not need to edit the prompts by hand. The rename happens when you confirm the new name, with Enter or by clicking elsewhere. Callers of the API send values by name, so after renaming an input of a published flow and publishing again, they must use the new name.
 
 **Removing.** The cross beside an input's name removes it. Placeholders that used it are left in the prompts, and are then reported as problems until you remove them or declare the input again.
 
@@ -159,6 +161,7 @@ A run is refused, before any job exists and before anything is charged, in these
 | A number is written with a decimal comma | `Input "Name" must be a number written with a decimal point, such as 1.5.` |
 | A choice is not on the list | `Input "Name" must be one of:` followed by the choices. |
 | A JSON value does not parse | `Input "Name" is not valid JSON.` |
+| A JSON value is nested too deeply to read | `Input "Name" is nested too deeply.` |
 | A text or JSON value is too long | `Input "Name" is longer than 20,000 characters. Send long content as a file.` |
 | A value was sent that the flow does not declare | `This flow has no input named "Name".` |
 

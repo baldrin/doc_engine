@@ -66,11 +66,15 @@ A call that would send more input tokens than its model accepts in a minute (`mo
 
 **What it is.** The call got no usable answer for a reason that may pass: a timeout after `gateway.request_timeout_s` (configured default 600 seconds), a lost connection, or an HTTP status of 408, 409, 500, 502, 503, 504 or 529.
 
-A streamed reply can also fail after it has begun. The gateway reports an overload or a server error part-way, the connection is lost while the reply is being read, or the reply ends without saying how it ended. Each of these counts as a gateway error, and the part of the reply that arrived is not used. A failure to get a gateway token counts as a gateway error too, because it says nothing about the call itself.
+Opening the connection may take at most 30 seconds; after that the call counts as timed out.
+
+A streamed reply can also fail after it has begun. The gateway reports an overload or a server error part-way, the connection is lost while the reply is being read, the reply ends before any of it has arrived, or the reply ends without saying how it ended. Each of these counts as a gateway error, and the part of the reply that arrived is not used. A failure to get a gateway token counts as a gateway error too, because it says nothing about the call itself.
 
 **What the engine does.** It records the call, adds nothing to the ledger's output level, and returns the task to the queue at its old place with one attempt used. The task is not sent again at once: it waits 2 seconds before the second attempt and 10 seconds before the third (`worker.retry_delays_s`, configured default `[2, 10, 30]`; the last value is used for any further attempt). Other tasks are not held up while it waits. When the task has used `worker.max_transient_attempts` attempts, it fails, and the job fails with it.
 
-**What the user sees.** A line in the event feed that the step is retrying, with the error. If the attempts run out, the run fails with the step's name and "Gateway error", the HTTP status and the message.
+**What the user sees.** A line in the event feed that the step is retrying, with the wait and the error. If the attempts run out, the run fails with the step's name and "Gateway error", the HTTP status and the message.
+
+Measured on the real gateway, November 2026: during a run of ten jobs, one call on Haiku hung. The request timeout of 600 seconds ended it, and a retry recovered the call. This was seen once.
 
 > **Note:** with the configured defaults a call gives up about 12 seconds after its first failure, plus the length of the calls themselves. A gateway outage that lasts longer fails the jobs that are running. Lengthen `worker.retry_delays_s` or raise `worker.max_transient_attempts` to ride out longer outages, and submit failed jobs again when the gateway is back.
 
@@ -82,7 +86,7 @@ A streamed reply can also fail after it has begun. The gateway reports an overlo
 
 **What the user sees.** The run fails with the step's name and "Request failed", the HTTP status and the gateway's message.
 
-An error inside the worker while it prepares a request or records a result is treated the same way and is reported as a worker error. The exception is a database that cannot be reached: see [Database trouble](#database-trouble).
+An error inside the worker while it prepares a request or records a result is treated the same way and is reported as a worker error. When the reply had already arrived, the failed call is stored with its own times, tokens and request id, so its cost is kept and the ledger is charged what the gateway charged. The exception is a database that cannot be reached: see [Database trouble](#database-trouble).
 
 ## Refusals
 
@@ -92,7 +96,7 @@ An error inside the worker while it prepares a request or records a result is tr
 
 **What the user sees.** The run fails with the step's name and "The model declined this request".
 
-A refusal must not pass as a success: its text is not the answer the step asked for. Measured in the proof of concept on Sonnet 5.5, a static prompt made of meaningless text caused every call to be refused, so the prompt of a step has to read as a real task.
+A refusal must not pass as a success: its text is not the answer the step asked for. Seen on the real gateway with Sonnet 5.5: a static prompt made of meaningless text caused every call to be refused, so the prompt of a step has to read as a real task.
 
 ## Empty replies
 
@@ -130,7 +134,7 @@ Two cases end differently. A cut-off reply for a step with an output schema is u
 
 **What the user sees.** The run fails with the step's name, the size of the request, the limit, and the advice to use a smaller window.
 
-The check exists because the gateway's own answer is misleading. Measured in the proof of concept on Sonnet 5.5: a request of 18.3 MB was accepted, and one of 23.5 MB was rejected with an HTTP 400 that complained of malformed JSON.
+The check exists because the gateway's own answer is misleading. Measured on the real gateway with Sonnet 5.5: a request of 18.3 MB was accepted, and one of 23.5 MB was rejected with an HTTP 400 that complained of malformed JSON.
 
 A related check happens earlier, at submission: a source attached whole to a step as a reference may have at most `worker.max_reference_pages` pages (configured default 100). A larger one refuses the run before any job is created.
 
@@ -168,13 +172,13 @@ The lost call is made again. If it had already completed at the gateway, its rep
 
 **A call that is lost again and again.** Each task counts how often it was returned to the queue because its worker was lost or its lease ran out. When one call has been returned more than `ledger.max_recoveries_per_call` times (configured default 3), it is not sent again, and its job fails. The error names the step and says that the call was returned to the queue that many times because the worker sending it stopped each time. Without this limit, a call that brings down every worker that sends it would go round for ever. Set the limit to 0 to turn it off. A warm-up in that position does not fail its job: it is dropped, and the step's calls run without the cache. A [clean stop](#restart-of-the-whole-app) of a worker returns its calls to the queue but never fails a job this way.
 
-> **Not yet confirmed:** the recovery of a killed worker passes on the fake gateway. It was not tested on the real gateway in the proof of concept and has not run on Databricks Apps. It is to be checked in the first deployment.
+> **Not yet confirmed:** recovery after a worker process is killed has been tested against the fake gateway only.
 
 ## Database trouble
 
 **What it is.** A database connection is lost, or a transaction fails with a deadlock or a serialization error.
 
-**What the engine does.** The operation is tried again on a fresh connection, up to three times. A new connection is attempted up to six times with growing pauses, and reads the database password again each time, so short-lived credentials keep working. If the dispatcher cannot ask for admission, it tries again after a second.
+**What the engine does.** The operation is tried again on a fresh connection, up to three times. A new connection is attempted up to six times with growing pauses, and looks up the database password again each time, so short-lived credentials keep working. With `postgres.password_source: databricks_oauth` the token is kept and reused for up to 10 minutes, and a failure to fetch it is treated like a database that cannot be reached. When the server ends a session, for example at a restart, the idle connections of the pool are thrown away with it, so that the tries are not used up on connections that are already dead. If the dispatcher cannot ask for admission, it tries again after a second.
 
 Recording the result of a call is the sensitive moment, because the reply has been paid for. If it still fails after those tries, the worker keeps the reply and tries again for about a minute, with pauses of 1, 3, 6, 10, 15 and 25 seconds. If the database is still away, the worker returns the task to the queue, and if even that fails, the reaper returns it once the lease or the heartbeat runs out. The call is then made again. The job does not fail.
 
@@ -190,6 +194,7 @@ One task that fails for good fails its job. When a job fails:
 
 - its state becomes `failed` and its error holds the step's name and the cause;
 - its tasks that have not been sent are cancelled;
+- calls of other jobs that were waiting behind one of its tasks, a shared warm-up or the first call of a [first wave](prompt-caching.md#optional-first-wave-settings), are released;
 - its steps that are not done are marked failed;
 - its calls that are already in flight finish. They are recorded, their tokens count in the ledger and in the cost, and their results are discarded.
 
@@ -209,7 +214,7 @@ Other jobs are not affected. A failed job is not resumed: correct the cause and 
 
 Everything the engine needs is in Postgres, so a restart loses no job.
 
-**A clean stop.** When the process is asked to stop, the worker cancels its calls in flight and returns their tasks to the queue at once, without using an attempt. A call whose job has already ended is set to `cancelled` instead, unless it is a warm-up. Their expected output is kept in the ledger's level, since the gateway may still charge for them. The worker then removes itself from the `workers` table. A clean stop never fails a job for a call that was [returned too often](#a-worker-that-dies).
+**A clean stop.** When the process is asked to stop, the worker cancels its calls in flight and returns their tasks to the queue at once, without using an attempt. A call whose job has already ended is set to `cancelled` instead, unless it is a warm-up. Their expected output is kept in the ledger's level, since the gateway may still charge for them. A reply that had arrived but was not yet recorded has been paid for: the worker allows up to 10 seconds to record such calls, so that their cost is kept. Their tasks have gone back to the queue all the same, and those calls are made again. The worker then removes itself from the `workers` table. A clean stop never fails a job for a call that was [returned too often](#a-worker-that-dies).
 
 **A hard stop.** When the process is killed, its tasks stay marked as running. They are recovered as described under [A worker that dies](#a-worker-that-dies), by another process or by the restarted one, after about `ledger.dead_worker_after_s`.
 

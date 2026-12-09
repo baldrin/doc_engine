@@ -17,6 +17,7 @@ so you can search this page for the text you see. For whoever installs or operat
 - [A run is refused before it starts](#a-run-is-refused-before-it-starts)
 - [An upload is refused](#an-upload-is-refused)
 - [A file cannot be removed](#a-file-cannot-be-removed)
+- [A hosted app on Databricks Apps](#a-hosted-app-on-databricks-apps)
 - [The frontend has not been built](#the-frontend-has-not-been-built)
 
 ## The application will not start
@@ -70,10 +71,18 @@ the database driver's own message. Common causes:
 |---|---|
 | The password variable is not exported in this shell. | `export PGPASSWORD=...`, or the variable named by `postgres.password_env_var`. Without it the connection is attempted with no password. |
 | `postgres.host`, `dbname` or `user` is still `FILL-IN` and the matching `PGHOST`, `PGDATABASE` or `PGUSER` is not set. | Fill in the values, or set the variables. |
-| `postgres.sslmode` is `require` and the server has no TLS, as with a plain local Postgres. | Set `sslmode: prefer`. The setup script does this. |
+| The connection asks for TLS and the server has none, as with a plain local Postgres. `postgres.sslmode` is empty in `config.example.yaml`, which means `PGSSLMODE` if set and `require` otherwise. | Set `postgres.sslmode: prefer`. |
 | The port is wrong. A `postgres.port` written in the file wins over `PGPORT`. | Correct `postgres.port`, or leave it empty to use `PGPORT`. |
 | Postgres is not running. | Start it. In the development container, run `bash scripts/dev_up.sh` again. |
-| `password_source` is `databricks_oauth` outside Databricks, or the `databricks-sdk` package is absent. | The start fails at once with an import error naming `databricks`, or with the SDK's own authentication error. Use `env` outside Databricks. |
+| `password_source` is `databricks_oauth` and the app's OAuth token cannot be obtained: outside Databricks, or with the `databricks-sdk` package absent. | The log shows `could not get the Postgres credentials (attempt N): ...` with the SDK's own error, six times, then the start fails. Use `env` outside Databricks. |
+| The database is waking up after being idle, as Lakebase does when it has scaled to zero. | The six attempts are spread over about 24 seconds of pauses, plus the time each attempt takes (up to 15 seconds). If the start still fails, start the app again. |
+
+A different failure is a schema name that is not allowed. `postgres.schema` or `DOC_ENGINE_PG_SCHEMA` may hold
+only letters, digits and underscores; with any other name the command fails with
+`the schema name '<name>' may hold only letters, digits and underscores`.
+
+> **Not yet confirmed:** how long Lakebase takes to wake after it has scaled to zero, and so whether the
+> connection attempts outlast it.
 
 While the application is running, a lost connection is retried by itself: the log shows
 `database operation failed (attempt N): ...`, and broken connections are replaced.
@@ -81,7 +90,10 @@ While the application is running, a lost connection is retried by itself: the lo
 ### Tables are missing
 
 `serve` creates missing tables by itself on every start, so it does not stop for this. If the start fails
-while applying the schema, the database role lacks permission to create tables or functions.
+while applying the schema, the database role lacks permission to create tables or functions where the engine
+keeps them. On Lakebase from a Databricks App the role may not create tables in the default schema: name a
+schema of the engine's own with `postgres.schema` or `DOC_ENGINE_PG_SCHEMA`, as `app.yaml` does. See
+[Deploying to Databricks Apps](databricks.md#appyaml).
 
 Other commands do not create tables:
 
@@ -110,10 +122,13 @@ Preflight ends with `preflight found problems (see above)`. Find the line that c
 | `thinking off as '<form>': transient ...` | A timeout, a connection failure, or a server error from the gateway. | Check that the address is reachable from this machine, then try again. |
 | `thinking off as '<form>': 429 HTTP 429: ...` | The endpoint is saturated right now, by this or another application. | Wait a minute and run preflight again. |
 | `adaptive thinking, low effort: <not ok> ...` | The model refuses the form used for thinking levels low, medium and high. | Steps on this model must keep thinking **off** until this is resolved. |
-| `image input: ...` not `OK` | The model refuses image input. | See [Image input is refused](#image-input-is-refused). This line does not make preflight fail. |
+| `image input: ...` not `OK` | The model refuses image input. | See [Image input is refused](#image-input-is-refused). The line counts as a problem unless `worker.send_images_as` is `pdf`. |
+
+With the settings in `config.example.yaml`, preflight passes for Haiku 5.5, Sonnet 5.5 and Opus 5.5 (measured
+on the real gateway, November 2026).
 
 > **Not yet confirmed:** the status codes the real gateway returns for a wrong token, address or model name
-> have not been observed with this codebase. They will be seen, if at all, in the [first session on the real gateway](first-real-session.md).
+> have not been observed.
 
 ## A model refuses its "thinking off" form
 
@@ -125,8 +140,10 @@ step that has thinking off on that model fails with `Request failed (HTTP 400): 
 | `thinking_off` | What is sent | Shipped for |
 |---|---|---|
 | `disabled` | `{"type": "disabled"}` | Haiku |
-| `between_tools` | `{"type": "between_tools"}`. The engine sends no tools, so this amounts to off. | Sonnet, which answers `disabled` with a 400 (measured in the proof of concept on Sonnet 5.5) |
+| `between_tools` | `{"type": "between_tools"}`. The engine sends no tools, so this amounts to off. | Sonnet, which answers `disabled` with a 400 |
 | `effort_low` | Adaptive thinking at the lowest effort. Thinking cannot be turned off on such a model. | Opus |
+
+Each of the three models accepts the form shipped for it (measured on the real gateway, November 2026).
 
 **What to do.** After the failing line, preflight tries the other two forms and prints the remedy:
 
@@ -153,15 +170,15 @@ In a job, the calls of a step that reads an image file fail with `Request failed
 **What to do.** Set `worker.send_images_as: pdf` and restart. Every image is then wrapped in a one-page PDF
 before it is sent. The setting applies to all models. Nothing needs uploading again.
 
-If the `thinking off` line for the same model also failed, fix that first and run preflight again: the image
-check uses the same form and fails with it.
+If preflight prints `image input: not checked, because no "thinking off" form was accepted. Fix that first.`,
+set a `thinking_off` form the model accepts and run preflight again.
 
 If preflight prints `image input: OK (reply '...', expected 742, ...)`, the model accepted the image but did
 not read the number in it. Nothing is refused; look at the reply before relying on image files with that
 model.
 
-> **Not yet confirmed:** image input has not been sent to the real gateway. Preflight checks it per model in
-> the first session. PDF input is the form the proof of concept measured.
+> **Not yet confirmed:** image files as input to a flow on the real gateway. The runs measured there used PDF
+> files.
 
 ## Rejections appear
 
@@ -170,8 +187,15 @@ model.
 
 **What a rejection does.** The gateway answered a call with HTTP 429. The call returns to the queue without
 using one of its attempts, and admission for that model pauses for every worker: `ledger.hold_on_429_s` seconds at first, doubling
-while rejections continue, up to `ledger.hold_on_429_max_s`. No job fails because of rejections. A few are harmless; a steady stream means the ledger's picture of
-the quota is wrong.
+while rejections continue, up to `ledger.hold_on_429_max_s`. A few rejections are harmless; a steady stream means the ledger's picture of
+the quota is wrong. A job fails because of rejections only when one call is rejected
+`worker.max_rejections_per_call` times in a row (50): see [A job failed](#a-job-failed).
+
+With the settings in `config.example.yaml`, one 150-page job, and ten 150-page jobs submitted at once, finished
+with no rejections, on staging limits and on production limits (measured on the real gateway, November 2026).
+The gateway charges a call's actual output when the call completes, against a bucket that refills at OTPM/60
+per second, and reserves nothing when a call starts (measured on the real gateway, November 2026). That is
+why calls that are accepted now can cause rejections a little later.
 
 | Cause | How to tell | What to do |
 |---|---|---|
@@ -185,8 +209,8 @@ the quota is wrong.
 To see which limit is being hit, read `limit_type` in the `calls` table: `output`, `input` or `queries`. The
 query is in [Monitoring](monitoring.md#rejections-in-the-last-hour).
 
-> **Not yet confirmed:** `duration` mode has not run on the real gateway. That 45,000 gives no rejections in
-> `fixed` mode was measured in the proof of concept on Sonnet 5.5, with calls of about 9 seconds.
+> **Not yet confirmed:** `duration` mode has not run on the real gateway. The runs measured there used `fixed`
+> mode.
 
 ## Jobs stay queued
 
@@ -224,11 +248,14 @@ discarded. Nothing resumes a failed job: fix the cause and run it again.
 | `Request failed: request is N MB; the limit is 16 MB. Use a smaller window.` | The request was larger than `gateway.max_request_mb` and was not sent. | Use a smaller window on the step, or a smaller whole-file reference. |
 | `Request failed: worker error: ...` | The worker could not build or record the call. The log has a traceback under `task N failed inside the worker`. One cause is a file that was removed from the database while the job needed it. | Read the traceback. |
 | `Gateway error (HTTP <status>): ...` | The gateway answered 408, 409, 500, 502, 503, 504 or 529, `worker.max_transient_attempts` times in a row for the same call. | Try again later. Raise `max_transient_attempts` if the endpoint is often unsteady. |
-| `Gateway error: APITimeoutError: ...` | The call took longer than `gateway.request_timeout_s`, on every attempt. | Reduce what the step is asked to write, or its window. |
+| `Gateway error: APITimeoutError: ...` | The call took longer than `gateway.request_timeout_s`, on every attempt. One call that hangs does not fail a job: it is ended by the timeout and tried again. This was seen once, on Haiku, during a run of ten jobs, and the call was recovered by the 600 second timeout and a retry (measured on the real gateway, November 2026). | Reduce what the step is asked to write, or its window. |
 | `Gateway error: APIConnectionError: ...` | The gateway could not be reached, on every attempt. | Check `gateway.base_url` and the network. |
-| `Gateway error: the streamed reply ended before it was complete` | A streamed reply stopped part-way, on every attempt. An error the gateway reports inside a streamed reply, or a connection lost while one is read, is retried the same way. | Try again later. |
+| `Gateway error: the streamed reply ended before it was complete`, or `... before any message was received` | A streamed reply stopped part-way, or brought nothing at all, on every attempt. An error the gateway reports inside a streamed reply, or a connection lost while one is read, is retried the same way. | Try again later. |
 | `Gateway error: could not get a gateway token: RuntimeError: environment variable DATABRICKS_TOKEN is not set (gateway token)` | See [below](#the-token-variable-is-not-set). | Export the token and restart. |
-| `Invalid reply: the reply did not match the output schema: ...` | A step with a schema output got a reply that was not valid for the schema, on every attempt. | Simplify the schema or make the prompt more explicit. A reply cut off at the maximum output is a common cause: raise the step's maximum output. |
+| `Invalid reply: the reply did not match the output schema: ...` | A step with a schema output got a reply that was not valid for the schema, on every attempt. | Simplify the schema or make the prompt more explicit. |
+| `Invalid reply: the reply was cut off at this step's max output tokens (N), so it is not complete. Raise Max output tokens for the step, or use a smaller window.` | A step with a schema output got a reply that reached the step's maximum output, so it could not be read. It is not retried: the same call would be cut off again. | Raise the step's maximum output, or use a smaller window. |
+| `The gateway rejected this call N times in a row (output limit). The call may be larger than the model allows per minute (it sends about N input tokens), or other work is using the model's quota.` | One call was rejected `worker.max_rejections_per_call` times in a row (50). | See [Rejections appear](#rejections-appear). If the call itself is too large for the model's limits, use a smaller window. |
+| `<step>: one call would send about N input tokens, and <model> accepts N per minute. Use a smaller window, attach less as a reference, or summarize the input in an earlier step.` | A call planned for a later step would send more input than the model's `itpm`, so it could never be admitted. The job fails when that step is planned. For a first step the same message refuses the run before a job is created. | Do what the message says. |
 | `Empty reply: the reply held no text (stop_reason ..., blocks [...])` | The model returned no text. With `stop_reason max_tokens`, thinking used the whole maximum output. Not retried. | Raise the step's maximum output, or lower its thinking level. |
 | `this call was returned to the queue N times because the worker sending it stopped each time. It was not sent again.` | The same call lost its worker, or outlived its lease, more than `ledger.max_recoveries_per_call` times (3). The error has the form `<step title>: this call was returned ...`. | Look in the log for why workers stop while they send this call. Then run the job again. |
 | `The model declined this request` | The model stopped with a refusal. Not retried. | Review the step's prompt and the file. The `error` column of the job's row in `calls` holds the category and explanation, when the gateway gave them. |
@@ -266,7 +293,9 @@ These are answers to a submission, not failures of a job. No job is created.
 | `submit between 1 and 50 jobs at a time` | More than 50 jobs, or none, in one submission from the screens. The `load` command refuses the same way for `--jobs` plus `--bulk`. |
 | `<N> jobs at once can saturate the endpoint and slow other applications in the workspace. Confirm to start.` | `server.saturating_jobs` jobs or more. The screens ask **Start a saturating run?**; confirm to go on. A single **Test run** is never asked. |
 | `choose a flow`, `choose a file for <source>`, `the file chosen for <source> was not found` | Something needed was not chosen, or the file has been removed. |
-| `this flow cannot run yet: ...` | The flow has problems; each is listed. One of them is a step that `uses a model that is not configured`, after a model was renamed or removed in the settings. |
+| `this flow cannot run yet: ...` | The flow has problems; each is listed. One of them is a step that `uses a model that is not configured`, after a model was renamed or removed in the settings. Another is a step that `has Max output tokens above 128,000, the most a step can ask for`. |
+| `The flow has N blocks and M connections. The most a flow can have is 500 blocks and 2000 connections.` | The flow is larger than the limit. It cannot be saved, estimated or run. |
+| `<step>: one call would send about N input tokens, and <model> accepts N per minute. ...` | A call of a first step would send more input than the model's `itpm`. |
 | `<file> has N pages and is attached whole to every call of <step>; the limit is 100 pages. Summarize it in a step first and use that step as the reference.` | A [reference](../glossary.md#reference) to a whole file longer than `worker.max_reference_pages`. |
 | `Input "<name>" ...` | A [value input](../guide/value-inputs.md) is missing, of the wrong type, not on its list of choices, or `longer than 20,000 characters` (`worker.max_value_chars`). |
 
@@ -301,6 +330,16 @@ numbers.
 |---|---|
 | `sample files cannot be removed` | The file is one of the installed samples. |
 | `<name> is in use by N runs that have not finished. Remove it when they are done.` | A queued or running job uses the file. |
+
+## A hosted app on Databricks Apps
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| The app does not start, and its log shows `could not get the Postgres credentials` or `postgres connect failed`. | Lakebase is not attached to the app as a resource, the app's token is not accepted as the password, or the database is waking up. | See [The database cannot be reached](#the-database-cannot-be-reached) and [Signing in to Lakebase](databricks.md#signing-in-to-lakebase). The [check application](databricks.md#the-check-application) shows which password works. |
+| The app does not start, and the log shows a database error about permission while the schema is applied. | The app's database role may not create tables in the default schema. | Keep `DOC_ENGINE_PG_SCHEMA` in `app.yaml`. |
+| Every call fails with `Request failed (HTTP 401): ...` or `(HTTP 403): ...`. | The gateway does not accept the app's identity for the model. | Give the app's service principal access to each model, or use a token in an app secret. Check `DOC_ENGINE_GATEWAY_URL` too. See [Signing in to the gateway](databricks.md#signing-in-to-the-gateway). |
+| A sample flow that came with a newer version of the code is not on the **Flows** screen. | Samples install by themselves only on a database that has never held anything. | See [Installing new samples on a hosted database](databricks.md#installing-new-samples-on-a-hosted-database). |
+| The app is slower than expected. | The database is far away or slow, or the process is short of processor time. | Read [`/api/diag`](monitoring.md#apidiag) and compare it with [what the hosted application measured](databricks.md#what-the-hosted-application-measured). |
 
 ## The frontend has not been built
 

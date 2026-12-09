@@ -134,7 +134,7 @@ Sample files have no **Remove** button and cannot be removed.
 
 ## The sample files
 
-Ten fictional files are installed with Document Engine. Every name, date and value in them is invented.
+Eleven fictional files are installed with Document Engine. Every name, date and value in them is invented.
 
 | File | Type | Pages | Used by |
 |---|---|---|---|
@@ -146,10 +146,11 @@ Ten fictional files are installed with Document Engine. Every name, date and val
 | `Purchase order.pdf` | PDF | 2 | **Check an invoice against its order**, the **Purchase order** source |
 | `Delivery note.pdf` | PDF | 2 | **Check an invoice against its order**, the **Delivery note** source |
 | `Invoice.pdf` | PDF | 3 | **Check an invoice against its order**, the **Invoice** source |
+| `Prior authorization record (fictional).pdf` | PDF | 30 | **Medical record summary for prior authorization** and **Fax urgency** |
 | `Purchase order (text export).txt` | Text | | The same purchase order as plain text |
 | `Delivery note, page 1 (scan).png` | Image | 1 | The first page of the same delivery note as a picture |
 
-The last two show the other [file types](file-types.md) at work. To try them, open
+The two that are not PDFs show the other [file types](file-types.md) at work. To try them, open
 **Check an invoice against its order** and choose them for the **Purchase order** and **Delivery note** sources
 in place of the PDFs.
 
@@ -160,6 +161,11 @@ The short files differ from each other on purpose, so the sample flows have some
 - The invoice, against the order and the delivery note: it bills six standing desk frames where five were
   delivered, prices the monitor arm at 68.50 where the order says 62.50, and adds a delivery and handling
   charge of 45.00 that the order excludes.
+
+The prior authorization record is built to be awkward in the way real records are: it is a fax made up of
+several separate records, and most of its pages print a page number of their own that differs from the page's
+place in the file. The step setting [Mark each page with its number](steps.md#mark-each-page-with-its-number) is
+there for such files.
 
 ## See also
 

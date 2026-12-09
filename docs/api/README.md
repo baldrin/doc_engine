@@ -43,8 +43,11 @@ There are no callbacks. The engine never calls your program; your program asks.
 | `GET /api/v1/jobs/{job_id}/results` | Returns the outputs of a finished job |
 | `POST /api/v1/jobs/{job_id}/cancel` | Stops a job |
 | `POST /api/v1/files` | Stores a file for reuse and returns its id |
+| `GET /api/v1/files/{file_id}/pages/{n}` | Returns one page of a stored file, to show beside a page reference |
 
-The [reference](reference.md) describes every field of every request and reply.
+The [reference](reference.md) describes every field of every request and reply. The repository also holds two
+finished callers, a command-line client and a small web application: see
+[Examples](examples.md#ready-made-clients).
 
 ## Before you start
 
@@ -56,9 +59,11 @@ The [reference](reference.md) describes every field of every request and reply.
 3. **Open the API panel.** In the builder, the **API** button shows the exact commands for the flow on the
    canvas, with its own file and value names filled in. Copying from there is the quickest way to begin.
 
-> **Not yet confirmed:** the application has no sign-in of its own. On Databricks Apps the platform sits in
-> front of the application and decides who can reach it; how callers authenticate there will be confirmed in
-> the first deployment. See [Limits](../operations/limits.md).
+The application has no sign-in of its own. On Databricks Apps the platform sits in front of the application
+and decides who can reach it.
+
+> **Not yet confirmed:** how a program outside Databricks authenticates to the application when it is hosted
+> on Databricks Apps. See [Limits](../operations/limits.md).
 
 ## A complete run in three requests
 
@@ -103,12 +108,16 @@ curl 'http://localhost:8000/api/v1/jobs/job_b0bec21258'
 {
   "job_id": "job_b0bec21258",
   "status": "running",
-  "progress": { "calls_done": 2, "calls_planned": 6 },
+  "progress": { "calls_done": 2, "calls_planned": 5, "steps_done": 2, "steps_total": 4, "steps": [ "..." ] },
   "error": null
 }
 ```
 
 (Shortened. The [reference](reference.md#get-apiv1jobsjob_id) lists every field.)
+
+`progress.steps` names every step of the flow with its own status and call counts. The number of steps is
+known from the start, so `steps_done` of `steps_total` is the figure to show as progress; `calls_planned` grows
+while the job runs.
 
 `status` moves from `queued` to `running` and ends at `done`, `failed` or `cancelled`. Poll every few
 seconds; a job on a long file can take minutes, and longer when many jobs are waiting. See
@@ -140,6 +149,16 @@ a schema also carry a `table` with `columns` and `rows`.
 
 Asking for results before the job has finished answers `409` with the code `job_not_finished`.
 
+To show the page behind a page reference such as `[Invoice p. 2]`, take the `file_id` of that input from
+`files` in the status or the results, and fetch the page:
+
+```bash
+curl 'http://localhost:8000/api/v1/files/doc_04decf63b9/pages/2' -o invoice-page-2.pdf
+```
+
+The reply is the page itself: a one-page PDF, the image, or the text of that page. See the
+[reference](reference.md#get-apiv1filesfile_idpagesn).
+
 ## Finding out what a flow needs
 
 A program does not have to be told in advance what a flow takes. It can ask:
@@ -153,6 +172,7 @@ curl 'http://localhost:8000/api/v1/flows/check-an-invoice-against-its-order'
   "name": "Check an invoice against its order",
   "flow_id": "flow_sample_three_way",
   "version": 2,
+  "description": "Three documents: reads the order and the delivery note, then checks each invoice page against both.",
   "files": [ { "name": "Purchase order" }, { "name": "Delivery note" }, { "name": "Invoice" } ],
   "values": [
     { "name": "Price tolerance", "type": "number", "required": false, "default": 0.5,
@@ -207,6 +227,8 @@ job.
   (`flow_sample_three_way`) also works and never changes.
 - **A refused request leaves nothing behind.** Everything is checked before a job exists. If a value is
   wrong or a file cannot be read, no job is created and the files that request brought are not kept.
+- **Every refusal has the same shape:** `{ "error": "...", "code": "..." }`. `error` is a sentence for a
+  person; `code` is what a program should test. The [reference](reference.md#errors) lists the codes.
 - **A file's name is a label.** Two files may share a name. Only the `file_id` identifies a file.
 - **One request, one job.** To run a flow on many files, send one request per file. Each gets its own job id.
 - **Jobs share one queue with everyone else.** A job is `interactive` unless the request says

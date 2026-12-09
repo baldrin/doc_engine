@@ -35,7 +35,7 @@ Submitting a job does all of the following in one database transaction, so a job
 3. **References are checked for size.** A source that is attached whole to a step as a reference may have at most `worker.max_reference_pages` pages (configured default 100).
 4. **The job is stored with its own copy of the flow.** Later edits to the flow do not change a job that is already running, and the copy already holds the values, so nothing later sees a placeholder.
 5. **One row is created for each source, step and output.** Sources are done at once: a source offers one [unit](../glossary.md#unit) per page of its file.
-6. **The first steps are planned**: their tasks are created.
+6. **The first steps are planned**: their tasks are created. If one of those calls would send more input than its model accepts in a minute, the run is refused here and no job is created. See [Failures and recovery](failures-and-recovery.md#a-call-above-the-models-input-limit).
 7. **The workers are woken**, in this process and in every other one.
 
 The job also records its priority, **Interactive** or **Bulk**, and the time it was submitted. Every task of the job carries both. They are what the [ordering rule](queue-and-priority.md#the-ordering-rule) uses.
@@ -79,7 +79,7 @@ A Map step groups consecutive items into windows of a given size, with a given o
 - The overlap is always smaller than the window. A larger value is reduced to one less than the window.
 - The last window may be shorter than the others.
 
-A window of pages is sent in the form of its file: a small PDF holding those pages, the image, or the text with each page marked by its number. See [File types](../guide/file-types.md).
+A window of pages is sent in the form of its file: a small PDF holding those pages, the image, or the text with each page marked by its number. When the step setting **Mark each page with its number** is on, every page of a PDF window also gets a strip along its top edge that reads `[ORIGINAL DOCUMENT PAGE N]`, and the request tells the model to cite by that number only. See [File types](../guide/file-types.md) and [Steps](../guide/steps.md).
 
 ## References
 
@@ -126,7 +126,7 @@ Sources and outputs have rows too. A source is done from the start. An output is
 
 | State | Meaning |
 |---|---|
-| `waiting` | Created, but held back until the warm-up it waits for finishes. Not in the queue. |
+| `waiting` | Created, but held back until the warm-up it waits for finishes or, when `worker.first_wave_size` is set, until the first call released after the warm-up finishes. Not in the queue. |
 | `ready` | In the queue. |
 | `running` | Admitted by the ledger. A worker holds a lease on it and the call is in flight. |
 | `lost` | Returned to the queue more than `ledger.max_recoveries_per_call` times after a lost worker or lease. Not sent again. A worker then marks it failed and fails its job. |
@@ -134,7 +134,7 @@ Sources and outputs have rows too. A source is done from the start. An output is
 | `failed` | The call failed for good. |
 | `cancelled` | The job failed or was cancelled before this task finished. |
 
-A task goes from `running` back to `ready` when the gateway rejects the call with a 429, when a transient error or an invalid reply is retried, and when its worker is lost. A task that comes back this way after its job has ended goes to `cancelled` instead, unless it is a warm-up. [Failures and recovery](failures-and-recovery.md) covers each case.
+A task goes from `running` back to `ready` when the gateway rejects the call with a 429, when a transient error or an invalid reply is retried, and when its worker is lost. A task that is retried after a transient error is `ready` but is not sent again before its waiting time is over; until then the queue passes over it. A task that comes back after its job has ended goes to `cancelled` instead, unless it is a warm-up. [Failures and recovery](failures-and-recovery.md) covers each case.
 
 Each task counts two things separately: **attempts** (transient errors and invalid replies, which are limited) and **rejections** (429s, which never use an attempt).
 
@@ -153,9 +153,10 @@ Every model call writes one row to the `calls` table, whether it succeeded or no
 | Limit named by a 429 | Output, input or queries, read from the message text |
 | Stop reason, and whether the reply was cut off | A reply that stops at max output tokens, or at the model's context limit (`model_context_window_exceeded`), is marked truncated |
 | Input tokens, output tokens, cache read, cache write | As the gateway reported them |
+| Cost | In US dollars, at the prices configured when the call was made. A later change of prices does not change it. |
 | Gateway request id and error body | For following up a failed call |
 
-The task keeps the reply itself: the text, and for a step with an output schema the parsed and validated data.
+The task keeps the reply itself: the text, and for a step with an output schema the parsed and validated data. On the **Run** screen, selecting a step shows every call of the step with its **Reply** and, under **Sent**, the request, built again from the job's records and checked against the size that was sent. See [Run screen](../guide/run-screen.md).
 
 Every state change also writes a row to the `events` table: job submitted, step planned, filter applied, call admitted, call done, call rejected, retry, failure, recovery, step done, job done. The **Run** screen and the replay of a finished run are built from these rows. `python -m doc_engine export --job ID --out DIR` writes a job's rows to CSV files; see [Commands](../operations/commands.md).
 

@@ -28,16 +28,17 @@ The fake gateway is a small web server that answers the same request the applica
 gateway. It lets you start the application, build flows, run jobs, watch the Run screen, and try the
 `load` and `probe bucket` commands without calling a model. Its replies are filler text, not answers.
 
-It is the only gateway this codebase has run against so far.
+The tests in this repository run against it. The application itself has also run on the real gateway; what
+was measured there is in [Limits and what is not confirmed](limits.md#measured-on-the-real-gateway).
 
 ## What it imitates
 
-It imitates what was measured on the real gateway in the proof of concept on Sonnet 5.5, not the gateway's
-documentation:
+It imitates how the real gateway was measured to behave, not the gateway's documentation:
 
 - Nothing is reserved when a call starts. The actual output is charged when the call completes.
-- Output is a token bucket of about 40,000 tokens that refills at OTPM/60 per second. Calls are accepted
-  blindly while the bucket is not empty, then rejected until the debt clears.
+- Output is a token bucket that refills at OTPM/60 per second. Calls are accepted blindly while the bucket is
+  not empty, then rejected until the debt clears. Every model gets a bucket of the same size, 40,000 tokens
+  unless `--bucket` says otherwise.
 - A rejection comes back in about 0.3 seconds as HTTP 429 with only an error code and a message. The message
   names the limit; there is no retry timing and no header.
 - Cache reads do not count against the input limit. Cache writes do.
@@ -55,6 +56,10 @@ What it makes up:
 
 It keeps one output bucket and one input bucket per model name, creates them full on first use, and checks no
 token: any value is accepted.
+
+Its numbers are its own. All models share the same limits and bucket size, set with `--otpm`, `--itpm` and
+`--bucket`. On the real gateway each model has its own: output buckets of about 22,000 tokens for Haiku,
+about 67,000 for Sonnet and about 55,000 for Opus (measured on the real gateway, November 2026).
 
 To see how the application handles a refusal, put the word `FAKE_REFUSE` in a step's system prompt. The fake
 gateway then answers that step with a refusal, and the job fails as described in
@@ -85,7 +90,8 @@ gateway then answers that step with a refusal, and the job fails as described in
    DOC_ENGINE_CONFIG=config.fake.yaml FAKE_TOKEN=x python -m doc_engine serve
    ```
 
-   It prints `Document Engine on http://localhost:8100`. On first start it creates the tables and the samples.
+   It prints `Document Engine on http://127.0.0.1:8100`, or `http://localhost:8100` inside a container. On
+   first start it creates the tables and the samples.
 
 4. Open `http://localhost:8100`.
 
@@ -102,22 +108,29 @@ While it runs, the fake gateway answers two addresses of its own:
 
 | Address | What it does |
 |---|---|
-| `GET http://127.0.0.1:8765/stats` | Counts since start or the last reset: requests, accepted calls, rejections by limit, 400 replies, output tokens, cache reads and writes, calls in flight and their peak, and the tokens left in each model's output bucket. |
+| `GET http://127.0.0.1:8765/stats` | Counts since start or the last reset: requests, accepted calls, rejections by limit, 400 replies, output tokens, cache reads and writes, calls in flight and their peak, the streamed replies made to fail when `--stream-faults` is used, and the tokens left in each model's output bucket. |
 | `POST http://127.0.0.1:8765/reset` | Empties the counts, the buckets and the cache. |
 
 ## config.fake.yaml
 
-`config.fake.yaml` is `config.example.yaml` with these differences and nothing else:
+`config.fake.yaml` is `config.example.yaml` with these differences:
 
 | Setting | `config.example.yaml` | `config.fake.yaml` |
 |---|---|---|
 | `gateway.base_url` | `FILL-IN` | `http://127.0.0.1:8765` |
 | `gateway.token_env_var` | `DATABRICKS_TOKEN` | `FAKE_TOKEN` |
+| `models.haiku.itpm`, `otpm` | `200000`, `20000` | `1000000`, `100000`, the fake gateway's defaults for every model |
+| `models.haiku.bucket_capacity_output` | `20000` | `45000` |
+| `models.<name>.bucket_measured` | `21700`, `66000` and `55000` for Haiku, Sonnet and Opus | `40000` for all three, the fake gateway's default bucket |
 | `ledger.capacity_mode` | `fixed` | `duration` |
+| `worker.retry_delays_s`, `worker.max_rejections_per_call`, `worker.record_lanes` | `[2, 10, 30]`, `50`, `4` | Not in the file. The same values apply, because they are the defaults in the code. |
 | `postgres.host` | `FILL-IN` | `127.0.0.1` |
 | `postgres.dbname`, `postgres.user` | `FILL-IN` | `docengine` |
-| `postgres.sslmode` | `require` | `prefer` |
+| `postgres.sslmode` | empty (`PGSSLMODE`, else `require`) | `prefer` |
+| `postgres.schema` | empty | Not in the file, which means the same: the default schema. |
 | `server.port` | `8000` | `8100` |
+
+The model values in `config.fake.yaml` describe the fake gateway, not any real endpoint.
 
 Port 8100 is also where the frontend's development server (`npm run dev` in `frontend/`) sends its API
 requests.
@@ -205,8 +218,8 @@ gateway.
 - How the real gateway behaves when other applications share the endpoint.
 - Anything about Lakebase or Databricks Apps.
 
-The complete list of what has only been run here is in
-[Limits and what is not confirmed](limits.md#run-only-against-the-fake-gateway).
+What was measured on the real gateway, and the list of what has still only been run here, are in
+[Limits and what is not confirmed](limits.md#measured-on-the-real-gateway).
 
 ## See also
 

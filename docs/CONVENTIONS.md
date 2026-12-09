@@ -46,14 +46,15 @@ another page explains, link it. Link terms to `glossary.md#term` where no page e
 
 ## Evidence
 
-The scheduler design was measured on the real Databricks AI Gateway in an earlier proof of concept, on
-Sonnet 5.5 only. This codebase has so far run only against the fake gateway in `fake_gateway/`.
+The scheduler was measured on the real Databricks AI Gateway in November 2026, with Haiku 5.5, Sonnet 5.5 and
+Opus 5.5, and the application has run hosted on Databricks Apps with Lakebase since then. Tests in this
+repository run against the fake gateway in `fake_gateway/`.
 
 - Never present a number seen on the fake gateway as a fact about the real gateway.
-- A measured fact carries its source: "measured in the proof of concept on Sonnet 5.5".
+- A measured fact carries its source: "measured on the real gateway, November 2026".
 - Mark anything not yet run on the real gateway, Lakebase or Databricks Apps with this callout:
 
-  `> **Not yet confirmed:** what has not been checked, and when it will be.`
+  `> **Not yet confirmed:** what has not been checked.`
 
 - Other callouts: `> **Note:**` and `> **Tip:**`.
 

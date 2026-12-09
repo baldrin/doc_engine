@@ -2,7 +2,7 @@
 
 # Monitoring
 
-What to watch while Document Engine runs: two screens, two addresses, one command, the tables in Postgres,
+What to watch while Document Engine runs: two screens, three addresses, one command, the tables in Postgres,
 and the log. For whoever keeps the application running.
 
 **On this page**
@@ -12,6 +12,7 @@ and the log. For whoever keeps the application running.
 - [The Run screen](#the-run-screen)
 - [/api/health](#apihealth)
 - [/api/quota](#apiquota)
+- [/api/diag](#apidiag)
 - [The jobs command](#the-jobs-command)
 - [The tables in Postgres](#the-tables-in-postgres)
 - [Log lines](#log-lines)
@@ -47,7 +48,8 @@ operator reads from it.
 | **Interactive lane** | **Clear**, or how many calls of interactive jobs are waiting. Interactive calls go before bulk calls. |
 | **Shared quota, by model** | Per model, three bars: **Output tokens per minute** and **Input tokens per minute** (what completed in the last 60 seconds, against the limit) and **Burst budget in use** (output charged plus output expected from calls in flight, against the output cap). The mark on a bar is the ceiling the scheduler stays under. |
 | The line beside a model's name | `N in flight · N ready`, or **paused after a rejection** while admission for that model is held. |
-| The **Jobs** table | Per job: place in the queue, priority, status, progress as calls done out of calls planned, calls in flight, rejections and elapsed time. Click a row to open its Run screen. A queued or running job has a **Cancel** button, which asks for confirmation first. |
+| The **Jobs** table | The 80 most recent jobs. The columns are **Queue** (the place among the jobs that are queued or running), **Job**, **Priority**, **Status**, **Progress** (calls done out of calls planned), **In flight**, **Rejections**, **Submitted**, **Finished**, **Time** (elapsed) and **Cost**. **Submitted** and **Finished** always show the date with the time; holding the pointer over **Submitted** shows when the job's first call started. **Cost** is what the job's calls cost at the configured prices, so far for a job that is still running; an amount under half a cent shows as `<$0.01`. Click a row to open its Run screen. A queued or running job has a **Cancel** button, which asks for confirmation first. |
+| The line under **Submit jobs** | `Admission N ms median`, `N ms p95` and `Peak in flight N`, for the worker inside the instance that answered. It is absent when that instance runs no worker. |
 
 Things to act on:
 
@@ -64,6 +66,10 @@ Things to act on:
 A model that was taken out of the settings leaves these panels at the next start, once none of its calls are
 waiting or in flight.
 
+For comparison (measured on the real gateway, November 2026): hosted on Databricks Apps with Lakebase, one
+admission took about 8 ms median. In a run of ten 150-page jobs at once on production limits, the peak was 128
+calls in flight, which is `worker.concurrency`, and there were no rejections.
+
 ## The Run screen
 
 The **Run** screen shows one job, live. Open it from a row of the **Jobs** table. The
@@ -77,16 +83,28 @@ For an operator the useful parts are:
 |---|---|
 | The status badge | **Queued**, **Running**, **Complete**, **Failed** or **Cancelled**. |
 | **Elapsed** and **Calls done** | Time since submission, and calls done out of calls planned so far. Calls are planned as earlier steps finish, so the planned figure grows. |
-| The **Scheduler** panel | The same quota bars as on **Activity**, for the models this job uses. |
+| The **Scheduler** panel | While the job runs, the same quota bars as on **Activity**, for the models this job uses. Once it has ended, and in a replay, one bar per model: this run's own output in its last 60 seconds. |
 | **In flight**, **Rejections** | For this job only. |
+| **Interactive lane** | For a bulk job, **Going first** while calls of interactive jobs are waiting, otherwise **Clear**. For an interactive job, **This run** while it runs. |
 | **Live events** | The most recent state changes of the job, newest first. |
+| A step on the canvas | Select a step to see every call it made in this run: its pages, tokens, duration and attempts, and two views, **Reply** and **Sent**. The first 200 calls of a step are listed. |
+| The card at the end of a run | **Run complete**, **Run failed** or **Run cancelled**, with the calls, rejections, elapsed time and cost. After a failure or a cancel the cost reads `so far` while calls that were in flight finish. Close the card with **×** to reach the steps behind it. |
+
+**Sent** shows the request of one call: the settings, the system prompt, and each message, with files named by
+their pages and size instead of shown in place. The request is rebuilt from what the job keeps, and its size is
+compared with the size recorded when the call was sent. The line above it reads `Matches what was sent` or
+`Differs from what was sent`. If a file was removed since the run, the request cannot be rebuilt and the
+screen says so: `This request can no longer be rebuilt: ...`.
 
 Lines in **Live events** that matter to operations:
 
 | Line | Meaning |
 |---|---|
-| `Gateway rejected a call (output) · <model> paused 1 s` | A rejection. The limit named is `output`, `input` or `queries`. The call returns to the queue and is sent again. |
-| `<step> · retrying (...)` | A timeout, a gateway error or a reply that did not match its schema. The call is tried again. |
+| `Gateway rejected a call (output) · <model> paused 1 s` | A rejection. The limit named is `output`, `input` or `queries`, and the pause is the one admission for that model is now under. The call returns to the queue and is sent again. |
+| `<step> · retrying in N s (...)` | A timeout or a gateway error. The call is tried again after the pause set by `worker.retry_delays_s`. |
+| `<step> · retrying (...)` | A reply that did not match its schema. The call is tried again at once. |
+| `Scheduler · <model> output budget at N%, holding N tasks` | The ledger is holding calls back because the output cap is nearly used. This is the scheduler working, not a fault. |
+| `Scheduler · <model> paused after a rejection, N tasks waiting` | Admission for the model is paused after a rejection while calls of this job wait. |
 | `<step> · warm-up failed, continuing without the cache` | A warm-up call failed. The step runs without the prompt cache; the job is not affected otherwise. |
 | `<step> · a lost call was returned to the queue` | A worker stopped, or a call outlived its lease, and the call was recovered. |
 | `<step> · this call was returned to the queue N times because the worker sending it stopped each time. It was not sent again.` | The same call was lost more than `ledger.max_recoveries_per_call` times. The job fails. |
@@ -112,7 +130,7 @@ default 30 seconds), over all instances. Each worker reports every 5 seconds.
 | Reply | Meaning |
 |---|---|
 | `"workers"` is 1 or more | The web process and the database are up, and something can make calls. |
-| HTTP 503 with `"ok": false, "workers": 0` | The web process and the database are up, but no worker is alive. Jobs will stay queued. |
+| HTTP 503 with `"ok": false, "workers": 0` and `"problem": "no worker is running, so no job is being processed"` | The web process and the database are up, but no worker is alive. Jobs will stay queued. |
 | An error instead of JSON | The web process could not query the database. |
 
 A monitor can watch the HTTP status alone: 200 means work is being processed, anything else means it is not.
@@ -138,12 +156,52 @@ One snapshot of the ledger and the queue. The screens receive the same data once
 | `models[].ready`, `ready_interactive`, `waiting` | Calls ready to be admitted, how many of those belong to interactive jobs, and calls waiting for a warm-up. |
 | `models[].admissions`, `rejections` | Totals since the model's row was created. |
 | `jobs.running`, `jobs.queued` | Job counts. |
-| `worker` | The worker inside the web process that answered: its id, `concurrency`, `in_flight`, `peak_in_flight`, `admission_ms` (median, p95, max) and `checks` (how often admission answered `admitted`, `blocked`, `held` or `empty`). `null` when `worker.enabled` is `false`. |
+| `ts` | When the snapshot was taken, as seconds since 1970. |
+| `worker` | The worker inside the web process that answered: its id, `concurrency`, `in_flight`, `peak_in_flight`, `admission_ms` (median, p95, max), `checks` (how often admission answered `admitted`, `blocked`, `held` or `empty`), and the finer measurements listed under [/api/diag](#apidiag). `null` when `worker.enabled` is `false`. |
 
 `worker.admission_ms` is the time one admission takes, database round trip included. If it grows, the
 database is slow or far away. Behind several instances, `worker` describes whichever instance answered.
 
 [The quota ledger](../how-it-works/quota-ledger.md) explains what the levels mean.
+
+## /api/diag
+
+```bash
+curl http://localhost:8000/api/diag
+```
+
+Where time goes in this process. Use it to find out why one deployment is slower than another. Each request
+makes about two hundred small queries and opens two extra database connections, so call it when you need it, not
+from a monitor. `?reset=true` clears the worker's measurements after reporting them, so that the next run is
+measured alone.
+
+| Field | Meaning |
+|---|---|
+| `python`, `cpu_count`, `cpu_limit`, `memory_limit`, `load_average` | The Python version and what the process has to run on. The two limits are read from the container's control group and are `null` where there is none. |
+| `database_ms.read_round_trip` | Milliseconds for one small query, averaged over 20. |
+| `database_pool` | `size` (`postgres.pool_size`), and how many connections are `open` and `free`. |
+| `database_settings` | The server's `synchronous_commit`, `jit`, `max_connections`, `server_version` and `tcp_nodelay`, where the server has them. |
+| `round_trip_ms_by_reply_bytes` | The round trip time for replies of 100 to 12,000 bytes, on a `plain` connection and on a `prompt_ack` one. A jump of about 40 or 200 ms at some sizes on `plain`, and none on `prompt_ack`, means replies stall in the network layer; `postgres.prompt_ack` is the remedy and is on by default. |
+| `prompt_ack` | Whether the setting is `enabled`, and whether this operating system supports it (`supported_here`: Linux only). |
+| `sign_in_token` | For `databricks_oauth`: whether the gateway uses the app's own token (`gateway_uses_it`), how often it was fetched (`lookups`), how long the last fetch took, how long the token had left then, how long the kept token will still be used, and three timed fetches made now. Never the token. |
+| `worker` | The worker's summary, or `null` when this process runs none. |
+
+The worker's summary holds, besides what `/api/quota` describes:
+
+| Field | Meaning |
+|---|---|
+| `admission_parts_ms` | An admission split into `waiting_for_a_connection`, the `database_call`, and the part of that call spent `of_which_inside_the_database`. |
+| `admission_reply_bytes` | The size of the admission replies. |
+| `record_a_finished_call_ms` | How long recording one finished call takes. |
+| `waiting_to_be_recorded_ms` | How long a finished call waits for its lane before it is recorded. If this grows while many jobs run, raise `worker.record_lanes`. |
+| `record_lanes` | The setting in use. |
+| `loop_lag_ms` | How late the process wakes from a short sleep. Large values mean the process itself is starved, not the database. |
+| `process_cpu_percent` | Processor use of the process: over the last 5 seconds, and the peak. |
+
+Each of the timings is given as `median`, `p95` and `max`.
+
+Hosted on Databricks Apps with Lakebase, one round trip took 2 to 5 ms and one admission about 8 ms median
+(measured on the real gateway, November 2026).
 
 ## The jobs command
 
@@ -243,8 +301,10 @@ ORDER BY event_id;
 ```
 
 The kinds are `job_submitted`, `job_started`, `step_planned`, `filter_applied`, `task_admitted`,
-`task_progress`, `task_done`, `task_rejected`, `task_retry`, `task_failed`, `task_recovered`, `step_done`,
-`job_done`, `job_failed` and `job_cancelled`.
+`task_progress`, `task_done`, `task_rejected`, `task_retry`, `task_failed`, `task_recovered`,
+`task_late_reply`, `step_done`, `job_done`, `job_failed` and `job_cancelled`. A `task_late_reply` is the reply
+of a call that had already been returned to the queue: the call is kept in `calls`, because it was paid for,
+and changes nothing else.
 
 ### Calls recovered after a lost worker
 
@@ -312,6 +372,7 @@ Warnings and errors, and what they mean:
 | Line | Meaning |
 |---|---|
 | `postgres connect failed (attempt N): ...` | A connection attempt failed. Up to six attempts are made, with growing pauses. |
+| `could not get the Postgres credentials (attempt N): ...` | The password could not be obtained, for example the app's OAuth token with `password_source: databricks_oauth`. It counts as one of the six connection attempts. |
 | `database operation failed (attempt N): ...` | A query lost its connection or hit a deadlock and is being retried, up to three times. |
 | `admission failed: ...` | The worker could not ask the database for the next call. It tries again after a second. |
 | `heartbeat failed: ...` | The worker could not report that it is alive. If this lasts longer than `ledger.dead_worker_after_s`, other workers take over its calls. |
@@ -324,6 +385,8 @@ Warnings and errors, and what they mean:
 | `task N: could not record its reply (...); trying again in N s`, `task N: could not record its reply (...); returning it to the queue` | The database was away while a reply was being recorded. The worker waits through about a minute, then returns the call to the queue. The job does not fail. |
 | `task N: the database was not reachable (...); returning it to the queue` | The database was away while a call was being prepared. The call goes back to the queue and the job does not fail. |
 | `could not record the failure of task N`, `could not return task N to the queue; the reaper will` | The database was unavailable at that moment. The call is recovered later by the check for lost calls. |
+| `stopping with N finished call(s) not recorded; they will be made again` | The worker was stopped while replies were still waiting to be recorded, and ten seconds were not enough to record them. Those calls return to the queue. |
+| `recording task N failed` | A finished call could not be recorded for a reason other than the database being away. A traceback follows. |
 | `worker cleanup failed` | The worker could not tidy up while stopping. Its calls are recovered by another worker. |
 
 A few warnings in a long run are normal. Repeated database warnings mean the database is unreachable or

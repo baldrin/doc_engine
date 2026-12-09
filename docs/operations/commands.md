@@ -55,7 +55,7 @@ These go **before** the command name:
 
 | Option | Meaning |
 |---|---|
-| `--config PATH` | The settings file to use. Default: `DOC_ENGINE_CONFIG`, else `config.yaml` in the repository root. |
+| `--config PATH` | The settings file to use. Default: `DOC_ENGINE_CONFIG`, else `config.yaml` in the repository root. The environment variables that override single settings still apply; see [Settings](settings.md#environment-variables). |
 | `-v`, `--verbose` | Also print informational log lines from the libraries the application uses. The application's own informational lines are always printed. |
 
 ```bash
@@ -95,9 +95,9 @@ python -m doc_engine db reset --yes
 
 | Action | What it does | What it prints |
 |---|---|---|
-| `init` | Applies `sql/001_schema.sql`: creates missing tables, adds new columns, and installs the current functions that admit and complete calls. Then copies each model's limits from the settings into the `quota` table. Keeps all data. | `schema applied; model limits copied from the config:` and one line per model with its gateway name, ITPM, OTPM and output cap (the safety margin already applied). |
-| `check` | Looks for the fourteen tables the application needs. | `all tables present`, or `missing tables: ...` with exit code 1. |
-| `reset` | Removes every Document Engine table and function. All flows, files, jobs and history are lost. | Without `--yes` it only prints a warning and exits with code 2. With `--yes`: ``all Document Engine tables removed. Run `python -m doc_engine db init` next.`` |
+| `init` | Creates the schema named by `postgres.schema` (or `DOC_ENGINE_PG_SCHEMA`) if one is named and missing. Applies `sql/001_schema.sql`: creates missing tables, adds new columns, and installs the current functions that admit and complete calls. Then copies each model's limits from the settings into the `quota` table, and removes the row of a model that is no longer in the settings once none of its calls are waiting or in flight. Keeps all other data. | `schema applied; model limits copied from the config:` and one line per model with its gateway name, ITPM, OTPM and output cap (the safety margin already applied). |
+| `check` | Looks for the fourteen tables the application needs, in the schema the connection works in. | `all tables present`, or `missing tables: ...` with exit code 1. |
+| `reset` | Removes every Document Engine table and function. All flows, files, jobs and history are lost. | Without `--yes` it only prints `This deletes every flow, document, job and all history. Re-run with --yes to do it.` and exits with code 2. With `--yes`: ``all Document Engine tables removed. Run `python -m doc_engine db init` next.`` |
 
 **When to use it.** `init` once at installation and again after every pull. `check` to confirm an
 installation. `reset` only to start again from nothing.
@@ -108,20 +108,32 @@ installation. `reset` only to start again from nothing.
 python -m doc_engine samples [--force]
 ```
 
-Creates the sample flows and the fictional sample files if they are missing. The tables must exist:
-without them it prints ``the database is not set up. Run `python -m doc_engine db init` first.`` and exits
-with code 1.
+Creates the six sample flows and the eleven fictional sample files, each one only if it is missing. The tables
+must exist: without them it prints ``the database is not set up. Run `python -m doc_engine db init` first.``
+and exits with code 1.
 
 | Option | Meaning |
 |---|---|
-| `--force` | Also bring existing samples up to date. A sample flow that has changed in the code is added as a new version, and becomes the published version if the previous latest version was. A sample whose draft has unsaved edits is left alone and named in the output. Nothing is overwritten. |
+| `--force` | Also bring existing samples up to date. A sample flow that has changed in the code is added as a new version, and becomes the published version only if the version before it was the published one. A flow that already matches the sample is left as it is. A sample flow whose draft has unsaved edits, or whose name was changed, is left alone and named in the output. No flow is overwritten. The sample files are built again under the same ids. |
 
-It prints `created N flow(s) and M document(s)`, then every flow and every file in the database with its id,
-and for files the page count and size. With `--force` it also prints one `updated` or `kept` line for each sample flow that had changed. Use those ids with [`load`](#load).
+What it prints, in order:
+
+| Line | Meaning |
+|---|---|
+| `building sample flows and documents (the 150-page document takes a few seconds)...` | Printed first. |
+| `created N flow(s) and M document(s)` | How many flows were created and how many files were stored in this run. With `--force`, `M` counts every sample file, because each is built again. |
+| `updated   <name> (now version N)` | With `--force`: a sample flow that had changed received a new version. |
+| `kept      <name>: its draft has unsaved edits, so the new sample was not installed. Save a version or discard the edits, then run this again.` | With `--force`: a changed sample was not installed because the flow's draft differs from its latest saved version. |
+| `flow      <id> <name>` | One line for every flow in the database, samples or not. |
+| `document  <id> <name>  (N pages, X MB)` | One line for every file in the database. |
+
+Use the ids with [`load`](#load).
 
 **When to use it.** After `db init`, or with `--force` after a pull that changed the samples. `serve` installs
 the samples by itself only on a database that has never held anything: no flows and no files. If every flow
-has been deleted, it does not bring the samples back; run `samples` for that.
+has been deleted, or a newer version of the code brings a new sample, `serve` does not install it; run
+`samples` for that. For a hosted database, see
+[Installing new samples on a hosted database](databricks.md#installing-new-samples-on-a-hosted-database).
 
 ## preflight
 
@@ -172,15 +184,17 @@ preflight ends there with exit code 1. Otherwise, for each configured model:
 
 The last line is `preflight passed` or `preflight found problems (see above)`.
 
-> **Note:** the image call uses the model's configured `thinking_off` form. If that form was refused, the
-> image call fails for the same reason. Fix `thinking_off` and run preflight again before acting on the image
-> line.
+> **Note:** the image call uses the "thinking off" form that worked for the model: the configured one, or the
+> one preflight found in its place. When no form worked, the image is not sent at all.
 
 **When to use it.** Before the first run, after changing the settings, after adding a model, and whenever
 calls start failing in a way that suggests the gateway changed.
 
-> **Not yet confirmed:** preflight has only been run against the fake gateway. Its first run on the real
-> gateway is step 1 of the [first session on the real gateway](first-real-session.md).
+Preflight passes for Haiku 5.5, Sonnet 5.5 and Opus 5.5 with the `thinking_off` forms in
+`config.example.yaml`, and each model accepts adaptive thinking (measured on the real gateway, November 2026).
+
+With `gateway.token_source: databricks_oauth`, preflight needs the app's own identity, so it can only be run
+where the Databricks SDK can sign in.
 
 ## serve
 
@@ -191,12 +205,37 @@ python -m doc_engine serve
 Runs the web application: the screens, the API, and a worker inside the same process (unless
 `worker.enabled` is `false`). It has no options of its own.
 
-It prints `Document Engine on http://localhost:<port>`. With no `server.host` setting it accepts connections from this machine only. On Databricks Apps and inside a container it listens on every network interface, and outside Databricks it prints a warning, because there is no sign-in: publish a container's port to the computer only (`docker run -p 127.0.0.1:8000:8000 ...`). `DOC_ENGINE_HOST` overrides the setting. The port is `DATABRICKS_APP_PORT`, else `PORT`, else
-`server.port` (8000). On start it applies the schema, copies the model limits into the `quota` table, and
-installs the samples if the database holds no flows and no files. A model that was taken out of the settings
-is removed from the `quota` table, and so from the quota panels, once none of its calls are waiting or in
-flight. `db init` does the same. `worker` and `load` do not: see below. Stop it with Ctrl+C: calls in flight are cancelled and their
-[tasks](../glossary.md#task) return to the queue.
+**The address it listens on.** It prints `Document Engine on http://<address>:<port>`. The address is chosen
+in this order:
+
+| Case | Address bound | Printed |
+|---|---|---|
+| `DOC_ENGINE_HOST` is set | That address. | That address, or `localhost` when it is `0.0.0.0` or `::`. |
+| `server.host` is set | That address. | The same. |
+| On Databricks Apps (`DATABRICKS_APP_PORT` is set) | `0.0.0.0`, every network interface. | `http://localhost:<port>` |
+| Inside a container (the file `/.dockerenv` exists) | `0.0.0.0`, every network interface. | `http://localhost:<port>` |
+| Otherwise | `127.0.0.1`: this machine only. | `http://127.0.0.1:<port>` |
+
+The port is `DATABRICKS_APP_PORT`, else `PORT`, else `server.port` (8000).
+
+When it listens on every network interface outside Databricks Apps, it also prints a warning, because there is
+no sign-in:
+
+```text
+  Listening on every network interface. There is no sign-in, so anyone who can reach this machine on port <port> can read the files and results.
+```
+
+The warning ends with `In a container, publish the port to this computer only: docker run -p 127.0.0.1:<port>:<port> ...`
+inside a container, and with `Set server.host to 127.0.0.1 to accept this machine only.` elsewhere.
+
+**What it does at start.** It creates the schema named by `postgres.schema` if one is named and missing,
+applies the database schema, copies the model limits into the `quota` table, and installs the samples if the
+database holds no flows and no files. A model that was taken out of the settings is removed from the `quota`
+table, and so from the quota panels, once none of its calls are waiting or in flight. `db init` does the same.
+`worker` and `load` do not: see below.
+
+Stop it with Ctrl+C: calls in flight are cancelled and their [tasks](../glossary.md#task) return to the queue.
+Replies that had already arrived are recorded first, for up to ten seconds.
 
 [Monitoring](monitoring.md#log-lines) lists the log lines it prints.
 
@@ -232,7 +271,7 @@ settings file and does not remove the row of a model that is missing from it.
 | Option | Default | Meaning |
 |---|---|---|
 | `--flow ID` | required | The flow to run, by its id (for example `flow_sample_medical`). The published version is run; if the flow is not published, the latest saved version; if none has been saved, the draft. The first line of output says which. |
-| `--document ID` | required | The file to run it on, by its id. For a flow with [several sources](../guide/several-files.md), repeat it as `--document "Source name=ID"`, once per source. A bare id is used for every source not named. A `"=ID"` with no name before the `=` sign is refused. |
+| `--document ID` | required | The file to run it on, by its id (for example `doc_sample_medical_150`). For a flow with [several sources](../guide/several-files.md), repeat it as `--document "Source name=ID"`, once per source. A bare id is used for every source not named. A `"=ID"` with no name before the `=` sign is refused. |
 | `--value "Name=value"` | none | A [value input](../guide/value-inputs.md). Repeat for each. An input left out takes its default. A value that is not in the form `Name=value` is refused. |
 | `--jobs N` | `1` | The number of interactive jobs. `--jobs` plus `--bulk` must be between 1 and 50, as on the screens. |
 | `--bulk K` | `0` | The number of bulk jobs, submitted after the interactive ones. |
@@ -286,8 +325,12 @@ Messages when it cannot start:
 
 Each of these exits with code 1, also in a dry run.
 
-**When to use it.** For the ten-job run of the first session, and whenever you want measured numbers for a
-change to the settings. Always run it with `--dry-run` first.
+**When to use it.** For the ten-job run of a [first session on a new gateway](first-real-session.md), and
+whenever you want measured numbers for a change to the settings. Always run it with `--dry-run` first.
+
+Ten 150-page jobs submitted at once finished with no rejections: the last job after 15:00 on staging limits,
+and after 3:17 on production limits, where the peak was 128 calls in flight, the worker's own
+`worker.concurrency` (measured on the real gateway, November 2026).
 
 > **Note:** like the screens, `load` accepts at most 50 jobs in one submission: `--jobs` plus `--bulk`.
 
@@ -338,6 +381,12 @@ After the run, `sent N, accepted N, rejected N`, and if there was a rejection:
 
 If nothing was rejected it prints `no rejection: ...` and suggests `Increase --calls or lower --spacing.`
 
+If no call succeeded it prints `no call succeeded, so nothing was measured. First failure: ...` with the
+outcome, the HTTP status and the gateway's message, then
+`Check gateway.base_url, the token and the model's gateway_name, then run preflight.` The exit code is then 1;
+it is 0 whenever at least one call succeeded. A model that is not in the settings is refused before anything
+is sent: `model '<name>' is not configured (configured: ...)`, exit code 1.
+
 Last, `raw data: <path>`. The file is `results/<UTC date-time>_probe_bucket_<model>.json` in the repository
 root, with the result and one record per call. The `results/` directory is not committed.
 
@@ -346,12 +395,16 @@ prices in `config.example.yaml` it comes to about $0.34 for Haiku, $6.80 for Son
 probe that meets rejections stops early and costs less. The `--dry-run` output gives the figure for your
 settings.
 
-**When to use it.** Once per model before relying on its budget, and again when the endpoint tier changes. See
-[Re-sizing a model](settings.md#re-sizing-a-model).
+**When to use it.** Once per model before relying on its budget, and again when the endpoint's limits change.
+See [Re-sizing a model](settings.md#re-sizing-a-model).
 
-> **Not yet confirmed:** this command has only run against the fake gateway. Its runs for Haiku and Opus are
-> step 3 of the [first session on the real gateway](first-real-session.md). The Sonnet 5.5
-> values in the settings come from the proof of concept, not from this command.
+The `bucket_measured` values in `config.example.yaml` come from this command, one run per model: an output
+bucket of about 22,000 tokens for Haiku, about 67,000 for Sonnet and about 55,000 for Opus (measured on the
+real gateway, November 2026).
+
+The probe measures the room the bucket had when the run started, so run it only when nothing has used the
+model for a while. A second Haiku probe 20 minutes after the first found far less room. How long the gateway
+takes to recover from a saturating run is not known; allow 30 minutes or more.
 
 ## jobs
 

@@ -41,7 +41,8 @@ For developers whose programs run published flows.
 
 - [Running a flow from code](api/README.md): the model, and a complete run in three requests
 - [Reference](api/reference.md): every request, reply and error code
-- [Examples](api/examples.md): complete clients in Python and shell
+- [Examples](api/examples.md): complete clients in Python and shell, and the two ready-made clients in the
+  repository's `client/` folder
 
 ### [How it works](how-it-works/README.md)
 
@@ -70,6 +71,9 @@ For the people who install, configure and look after the application.
 
 - Every page begins with a line showing where it sits, and ends with **See also**.
 - Words with a special meaning link to the page that explains them, or to the [glossary](glossary.md).
+- A figure marked **measured on the real gateway, November 2026** was observed on the Databricks AI Gateway.
+  The tests in the repository run against the [fake gateway](operations/fake-gateway.md), and no figure from
+  it is presented as a fact about the real one.
 - A box that begins **Not yet confirmed** marks behaviour that has not yet been checked against the real model
   gateway or on Databricks. [Limits](operations/limits.md) gathers all of these in one place.
 - Screenshots are being added. Until then, a box that begins **Screenshot to add** describes the picture that

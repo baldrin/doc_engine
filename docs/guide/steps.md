@@ -26,12 +26,12 @@ Select a step on the canvas. The right-hand panel shows its name and four tabs:
 
 | Tab | Settings |
 |---|---|
-| **Prompt** | **System**, **Task**, inserting flow inputs; and, for convenience, **Output contract** and **Cite pages in the text**. |
+| **Prompt** | **System**, **Task**, inserting flow inputs; **Mark each page with its number**; and, for convenience, **Output contract** and **Cite pages in the text**. |
 | **Model** | **Model**, **Max output tokens**, **Thinking**, **Expected output tokens per call**. |
 | **Input** | The [instruction](instructions.md) and the step's [references](several-files.md#references). These belong to the connections into the step, and are explained on those pages. |
 | **Output** | **Output contract**, the schema **Fields**, **Cite pages in the text**, and the **View last outputs** button. |
 
-**Output contract** and **Cite pages in the text** appear on two tabs. They are the same setting; change it in either place. **Model** and **Max output tokens** are on the **Model** tab only.
+**Output contract** and **Cite pages in the text** appear on two tabs. They are the same setting; change it in either place. **Model** and **Max output tokens** are on the **Model** tab only, and **Mark each page with its number** is on the **Prompt** tab only.
 
 A step makes one call for each window, item or set of items its instruction gives it. Every call of a step uses the same settings. What differs between calls is only the material: which pages, or which earlier outputs.
 
@@ -104,7 +104,7 @@ The **Model** tab shows, under the settings, the chosen model's limits (output a
 
 ## Max output tokens
 
-**Max output tokens** is the most the model may write in one call. A new step has 1500. An empty field or 0 is reported as a problem: *step* **needs Max output tokens above zero.** The flow cannot run until a value is entered.
+**Max output tokens** is the most the model may write in one call. A new step has 1500. An empty field or 0 is reported as a problem: *step* **needs Max output tokens above zero.** The flow cannot run until a value is entered. The most a step can ask for is 128,000; a higher value is reported as a problem too.
 
 - If a reply reaches the limit, it is cut off there. A cut-off text reply is kept and marked as cut off (**cut off at max output** in [View last outputs](#view-last-outputs)). A cut-off schema reply is usually incomplete JSON, so it fails the [schema check](#when-a-reply-does-not-match).
 - [Thinking](#thinking) counts against this limit. A step that thinks needs room for the thinking and the reply. If thinking uses the whole limit and no reply text is left, the call counts as an empty reply and the job fails.
@@ -133,7 +133,7 @@ A realistic first value helps the first run: set too low, the engine may start m
 | **Off** | No thinking, in the form the model accepts. This is the setting of a new step. |
 | **Low**, **Medium**, **High** | Thinking, with that level of effort. |
 
-Thinking counts against **Max output tokens** and against the model's output quota. Raise **Max output tokens** when you switch it on.
+Thinking counts against **Max output tokens** and against the model's output quota, as the note under the control says: **Counts against max output and the output quota.** Raise **Max output tokens** when you switch it on.
 
 Some models cannot turn thinking off. For such a model, the tab says **This model always thinks. Off sends the lowest effort.** How "off" is expressed for each model is part of the installation's [settings](../operations/settings.md).
 
@@ -167,9 +167,9 @@ Each field has a name, a type and a description. **+ Add field** adds one; the c
 | `boolean` | True or false. | |
 | `one of` | Exactly one of the values you list. | **Allowed values, comma separated**. Required. |
 | `list` | A list of texts. | |
-| `table` | A list of rows. Every row has every column, and each cell is text, a number or empty. | **Columns, comma separated**. Spaces in column names become underscores. |
+| `table` | A list of rows. Every row has every column, and each cell is text, a number or empty. | **Columns, comma separated**. Spaces in column names become underscores. Two columns of one table cannot share a name. |
 
-Every field you define is required in the reply. A schema output needs at least one named field.
+Every field you define is required in the reply. A schema output needs at least one named field. The model is shown the fields, and the columns of a table, in the order you list them, and tends to write them in that order: put a field that states evidence before the field that draws a conclusion from it. Under the fields, the tab notes **Replies are checked against these fields.**
 
 **Example.** A step that reads one invoice page could have these fields:
 
@@ -220,7 +220,7 @@ Switch it off for a text step whose output should carry no bracketed citations, 
 
 ## Mark each page with its number
 
-On the **Prompt** tab, under **Cite pages in the text**. Off unless you switch it on.
+A switch at the bottom of the **Prompt** tab, shown for every step, whatever its output contract. It is described there as **Adds a strip above every PDF page that states its page number, so the model cites by that and not by a number printed on the page**. Off unless you switch it on.
 
 Records often carry page numbers of their own that disagree with a page's place in the file: a printed
 "Page 5" in a corner, a fax line that says 11, on what is in fact page 10 of the PDF. A model that sees those
@@ -231,12 +231,16 @@ reads `[ORIGINAL DOCUMENT PAGE 10]`, with the page's true number in the file. Th
 it was uploaded: nothing is covered and nothing is resized. The engine also tells the model that the strip is
 the only page number to cite by.
 
-- It applies to PDF pages, including a whole file attached as a reference. Images are one page and need no
-  strip; pages of a text file are already numbered.
+- It applies to PDF pages, including a whole PDF attached as a reference. Images are one page and get no
+  strip, also when images are [sent as PDFs](file-types.md#sending-images-as-pdfs); pages of a text file are
+  already numbered.
 - The stored file is not changed. The strip is added to the copy that is sent.
 - The page view on the Results screen shows the page without the strip.
+- On the [Run screen](run-screen.md#what-a-step-did-reply-and-sent), the **Sent** view of a call notes
+  **pages marked with their numbers** beside a file that was sent this way.
 
-Switch it on for scanned and faxed records, and wherever the pages print numbers of their own.
+Switch it on for scanned and faxed records, and wherever the pages print numbers of their own. The four
+extracting steps of the sample flow **Medical record summary for prior authorization** have it on.
 
 ## Test this step
 
@@ -248,7 +252,7 @@ Start it from the button at the bottom of the step's panel, from the step's righ
 - a value for each value input that this step, or a step before it, uses;
 - a **Priority**, **Interactive** or **Bulk**.
 
-It shows the estimate for this partial run. **Start** submits the job and opens the [Run screen](run-screen.md). The job is labelled **Step test:** followed by the step's name, and the tested step's results appear under an output named after the step.
+Under its title the dialog reads **Runs the flow up to this step.** It shows the estimate for this partial run. **Start** saves the draft, submits the job and opens the [Run screen](run-screen.md). The job is labelled **Step test:** followed by the step's name, and the tested step's results appear under an output named after the step.
 
 A step test runs every step the tested step depends on, so testing the third step of a chain runs the first two as well. Unlike **Test run**, it does not require the rest of the flow to be free of problems: only the part being run must be valid. See [Test runs](test-runs.md).
 
@@ -258,7 +262,9 @@ A step test runs every step the tested step depends on, so testing the third ste
 
 The dialog **Last outputs of** _step name_ shows up to 60 outputs from the most recent run of this flow in which the step completed a call. Each is headed by the pages it covers and the number of output tokens, with **cut off at max output** when the reply hit the limit. A text output is shown as text, a schema output as JSON. **Open that run** goes to the run they come from.
 
-If the step has not run yet, the dialog says so. Outputs belong to the step in this flow: a duplicated step, or a step in a duplicated flow, starts with none.
+If the step has not run yet, the dialog says **This step has not run yet.** Outputs belong to the step in this flow: a duplicated step, or a step in a duplicated or imported flow, starts with none.
+
+To see more than the replies, open the run and select the step there: the [Run screen](run-screen.md#what-a-step-did-reply-and-sent) lists every call of the step, including calls that failed, and shows for each one both the reply and the request that was sent.
 
 ## See also
 

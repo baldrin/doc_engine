@@ -74,8 +74,9 @@ def wait(base: str, job_id: str, every_s: float = 3.0, timeout_s: float = 3600.0
             raise FlowError(f"job {job_id} {status['status']}: {status['error']}", f"job_{status['status']}")
         if time.monotonic() > deadline:
             raise FlowError(f"job {job_id} is still {status['status']} after {timeout_s:.0f} s", "timeout")
-        done, planned = status["progress"]["calls_done"], status["progress"]["calls_planned"]
-        print(f"  {status['status']}: {done} of {planned} calls so far", file=sys.stderr)
+        p = status["progress"]
+        print(f"  {status['status']}: {p['steps_done']} of {p['steps_total']} steps done, "
+              f"{p['calls_done']} of {p['calls_planned']} calls so far", file=sys.stderr)
         time.sleep(every_s)
 
 

@@ -40,7 +40,9 @@ Four words are used throughout. A **source** is a block that stands for one file
 
    The builder saves your work by itself a moment after every change. You do not need a save button to keep a draft.
 
-> **Screenshot to add:** `images/builder-empty-canvas.png`. The builder just after **New flow**: the library on the left, the empty canvas with the message "This flow is empty", the right-hand panel showing the flow panel, and the badge "New · Draft" beside the flow name.
+3. Optionally, in the **Description** box of the right-hand panel, type a sentence about what the flow does, for example `Summarizes a patient record with page references.` The description is shown on the flow's card on the Flows screen.
+
+> **Screenshot to add:** `images/builder-empty-canvas.png`. The builder just after **New flow**: the library on the left, the empty canvas with the message "This flow is empty", the right-hand panel showing the flow panel with its Description box, Export button and Inputs section, and the badge "New · Draft" beside the flow name.
 
 ## Part 2: Add a file source
 
@@ -79,13 +81,13 @@ The file you choose here is used for the estimate and for test runs only. When t
    Write notes on the pages you were given.
    ```
 
-5. Leave the other settings as they are: **Output contract** on **Text** and **Cite pages in the text** switched on. On the **Model** tab, **Model** stays on Claude Sonnet and **Max output tokens** at 1500.
+5. Leave the other settings as they are: **Output contract** on **Text**, **Cite pages in the text** switched on and **Mark each page with its number** switched off. On the **Model** tab, **Model** stays on Claude Sonnet and **Max output tokens** at 1500.
 
 **Cite pages in the text** makes the engine add a rule to the prompt that asks the model to cite the page behind each statement, in the form `[p. 12]`. Those page references become links on the [Results screen](results-screen.md). [Steps](steps.md) explains every setting on this panel.
 
 Until the step is connected, its block shows a warning and the bar under the canvas reports problems. That is expected at this stage.
 
-> **Screenshot to add:** `images/builder-step-prompt-tab.png`. A step named "Note the pages" selected, with the right-hand panel on the Prompt tab: the System and Instructions blocks filled in, the Output contract set to Text, and Cite pages in the text switched on.
+> **Screenshot to add:** `images/builder-step-prompt-tab.png`. A step named "Note the pages" selected, with the right-hand panel on the Prompt tab: the System and Task blocks filled in, the Output contract set to Text, Cite pages in the text switched on, and Mark each page with its number switched off.
 
 ## Part 4: Connect the source to the step (Map)
 
@@ -93,7 +95,7 @@ Until the step is connected, its block shows a warning and the bar under the can
 
    A connection appears with a label on it: **Map 4 / 1**, and under it **24 → 8 items**. The right-hand panel switches to the step's **Input** tab.
 
-2. Read the **Input** tab. **Instruction** is set to **Map**, **Window size** is 4 and **Overlap** is 1.
+2. Read the **Input** tab. **Instruction** is set to **Map**, with the line **One call per window of consecutive items.** under it. **Window size** is 4 and **Overlap** is 1.
 
 This is what the label means. [Map](instructions.md#map) makes one call for each window of consecutive pages. With a window of 4 pages and an overlap of 1, each window starts 3 pages after the one before, so neighbouring windows share one page:
 
@@ -171,7 +173,9 @@ The top bar now shows the estimate for the chosen file: **9 calls**, an approxim
 
 The [Run screen](run-screen.md) opens and shows the job as it runs: the 8 calls of **Note the pages**, then the single call of **Overall summary**. When the job is done, open its results to read the summary; each page reference opens that page of the file beside the text. [Test runs](test-runs.md) describes the dialog and what follows in detail.
 
-To go back to the flow, choose **Flows** in the top bar and open it again. A test run uses the flow as it is on the canvas at that moment, saved version or not.
+On the Run screen, select a step to see every call it made, with the reply and the request that was sent; see [What a step did](run-screen.md#what-a-step-did-reply-and-sent).
+
+To go back to the flow, select its name in the trail above the Run screen's title, or choose **Flows** in the top bar and open it again. A test run uses the flow as it is on the canvas at that moment, saved version or not.
 
 > **Screenshot to add:** `images/builder-test-run-dialog.png`. The Test run dialog over the builder: the File list set to the 24-page sample, Priority with Interactive selected, the line "This run: 9 calls · ~… output tokens · about $…", and the Cancel and Start buttons.
 
@@ -187,7 +191,7 @@ A version is a numbered copy of the flow as it is now. **Save version** checks t
 
 A [value input](value-inputs.md) is a small value that is sent with each run, so the same flow can behave differently without being edited. Here you add one that says who the summary is for.
 
-1. Click an empty part of the canvas, so that nothing is selected. The right-hand panel shows the flow panel, with the section **Inputs**.
+1. Click an empty part of the canvas, so that nothing is selected. The right-hand panel shows the flow panel, with the section **Inputs** under the description.
 
 2. Choose **Add an input**. A new input called **Input 1** appears.
 
@@ -197,7 +201,7 @@ A [value input](value-inputs.md) is a small value that is sent with each run, so
 
 4. Click the step **Overall summary** and open its **Prompt** tab. Click at the end of the **Task** block and type ` Write for `, then, under the blocks, beside **Insert a flow input:**, click **Audience**.
 
-   The text `{{Audience}}` is inserted where the cursor is. The instructions now read: `Write the summary in under 400 words. Write for {{Audience}}`.
+   The text `{{Audience}}` is inserted where the cursor is. The **Task** block now reads: `Write the summary in under 400 words. Write for {{Audience}}`.
 
 5. Choose **Test run**. The dialog now has a **Values** section with a field **Audience**, marked **Default: a general reader**. Leave it empty to use the default, or type another value such as `a hospital pharmacist`, then choose **Start**.
 
@@ -215,13 +219,13 @@ A [Filter](instructions.md#filter) lets a step run only on the items that match 
 
 2. Drag from the right dot of the source block to the left dot of **Classify page type**.
 
-   The connection starts as **Map 4 / 1**. This step classifies single pages, so on the **Input** tab set **Overlap** to 0, then **Window size** to 1. The label becomes **Map 1 / 0** with **24 → 24 items**: one call per page.
+   The connection starts as **Map 4 / 1**. This step classifies single pages, so on the **Input** tab set **Window size** to 1. **Overlap** drops to 0 with it, because the overlap must stay below the window size. The label becomes **Map 1 / 0** with **24 → 24 items**: one call per page.
 
 3. Add a **Blank step** and name it `Describe the reports`. Give it a prompt, for example in **System**: `You are given one page of a patient record that holds a report. State what kind of report it is, its date, and its main findings, exactly as printed.` and in **Task**: `Describe this report.`
 
 4. Drag from the right dot of **Classify page type** to the left dot of **Describe the reports**. The connection starts as **Reduce**.
 
-5. On the **Input** tab, set **Instruction** to **Filter**. Under **Keep items where**, choose the field **page_type**, the comparison **equals**, and the value **report**.
+5. On the **Input** tab, set **Instruction** to **Filter**. Under **Keep items where**, choose the field **page_type**, the comparison **equals**, and the value **report**. Until the rule is complete, the bar under the canvas reports that the filter needs a rule.
 
    **What each call receives** changes to **Their pages**: the step receives the page itself, not the classification.
 
@@ -242,7 +246,7 @@ The flow has one source, four steps and two outputs:
 | Classify page type | Map, window 1, overlap 0 | 24 |
 | Describe the reports | Filter, `page_type` equals `report` | one per page kept |
 
-Choose **Save version** again to keep this state as the next version.
+Choose **Save version** again to keep this state as the next version. To keep a copy of the flow outside Document Engine, or to move it to another installation, click an empty part of the canvas and choose **Export** in the flow panel; **Import** on the [Flows screen](flows-screen.md#import-a-flow) creates a flow from the exported file.
 
 ## See also
 

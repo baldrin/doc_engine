@@ -51,8 +51,8 @@ From top to bottom:
 | **This run:** | The estimate: calls, output tokens and cost. |
 | **Cancel** and **Start** | Close the dialog, or start the run. |
 
-The line under the title says what will happen: the whole flow runs through the scheduler, with live progress,
-on one file, or on one file for each source when the flow has several.
+When the flow has several sources, a line under the title reads **Choose one file for each source.** A flow
+with one source has no such line.
 
 ### The file for each source
 
@@ -108,7 +108,7 @@ time you open this dialog or choose the flow in the Activity screen's **Submit j
 | **Interactive** | The default. Interactive jobs go ahead of bulk jobs when the quota is busy. |
 | **Bulk** | The run waits behind interactive work. Use it to see how the flow behaves as background work, or to keep out of the way of others. |
 
-Priority only matters when there is more work than the quota allows at once.
+The note under the control reads **Interactive jobs run ahead of bulk jobs.** Priority only matters when there is more work than the quota allows at once.
 [Queue and priority](../how-it-works/queue-and-priority.md) explains the order in full.
 
 ### The estimate
@@ -127,7 +127,7 @@ It is an estimate, not a quote. A filter's share of pages is not known before th
 step is predicted from what the step is set to expect or has produced before.
 [Estimates](../how-it-works/estimates.md) explains how each figure is reached.
 
-Under the estimate, the dialog names the gateway the calls go to and says that they **are billed**.
+Under the estimate, the dialog names the gateway the calls go to and says that they are billed: **Calls to** *gateway address* **are billed.**
 
 ## Start the run
 
@@ -139,10 +139,14 @@ Under the estimate, the dialog names the gateway the calls go to and says that t
 
 When you select **Start**, Document Engine does three things in order:
 
-1. It saves the flow as it is on the canvas, with its name. A test run therefore also saves your work. It does
-   not create a new version; see [Publishing](publishing.md) for versions.
+1. It saves the draft: the flow as it is on the canvas, with its name and description. A test run therefore
+   also saves your work. It does not create a new version; see [Publishing](publishing.md) for versions.
 2. It checks the flow, the files and the values, and creates one job labelled **Test run**.
 3. It opens the [Run screen](run-screen.md) for that job.
+
+If that save is refused because the flow was
+[changed somewhere else](builder.md#when-the-flow-was-changed-somewhere-else), no job is created: a message
+says so, and the builder's top bar shows **Changed somewhere else** with a **Reload** button.
 
 **Cancel**, the close button, the Escape key and a click outside the dialog all close it without starting
 anything.
@@ -162,6 +166,7 @@ The dialog is the same, with these differences:
 | | In a step test |
 |---|---|
 | Title | **Test "step name"** |
+| Line under the title | **Runs the flow up to this step.** |
 | What runs | The flow up to and including this step, then it stops. That is the step itself, every step before it, and everything its [references](several-files.md) need. Steps after it, and branches it does not depend on, do not run. |
 | File fields | Only the sources this step depends on. |
 | **Values** | Only the value inputs that this part of the flow uses. |
@@ -213,9 +218,12 @@ Starting a run takes you to its [Run screen](run-screen.md), where the flow is d
 there:
 
 - when the run is complete, **View results** opens the [Results screen](results-screen.md);
+- selecting a step on the Run screen lists every call the step made, with its reply and the request it was
+  sent; see [What a step did](run-screen.md#what-a-step-did-reply-and-sent);
 - the run is listed on the [Activity screen](activity-screen.md) with every other job, under its label
   (**Test run** or **Step test: step name**), and can be reopened from there at any time;
-- the browser's Back button returns to the builder, where the flow is as you left it.
+- the flow's name in the trail above the Run screen's title, or the browser's Back button, returns to the
+  builder, where the flow is as you left it.
 
 ## See also
 

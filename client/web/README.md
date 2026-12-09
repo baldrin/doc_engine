@@ -1,7 +1,7 @@
 # Record Review
 
 A small web application built on the Document Engine. A person uploads a medical record; the page starts a
-job, follows it, and shows the finished summary as a document a reviewer can read, with every page reference
+job, follows it, and shows the finished summary as a report a reviewer can read, with every page reference
 opening the source page beside it.
 
 It is here to show what an application that uses the engine looks like. It talks to the engine's public
@@ -22,7 +22,7 @@ and open `http://localhost:8200`.
 | `--engine`, `DOC_ENGINE_URL` | `http://localhost:8000` | Address of the Document Engine. |
 | `--port`, `PORT` | `8200` | Port this application listens on. |
 | `--host` | `127.0.0.1` | Address to listen on. The default accepts this machine only. |
-| `--allowed-host` | none | Another name or address the page may be opened under. By default it answers only as `localhost` or `127.0.0.1`. |
+| `--allowed-host` | none | Another name or address the page may be opened under. By default it answers only as `localhost`, `127.0.0.1` or `[::1]`. |
 | `DOC_ENGINE_TOKEN` | none | A bearer token, if a sign-in stands in front of the engine. Added by the server, never sent to the browser. |
 
 ## What is in it
@@ -36,10 +36,10 @@ and open `http://localhost:8200`.
 
 | Address | Used for |
 |---|---|
-| `GET /api/v1/flows` | Finding the summary flow and the name of its file input. |
+| `GET /api/v1/flows` | Finding the summary flow and the name of its file input. Among the published flows that take one file, it uses the sample flow **Medical record summary for prior authorization** (`flow_sample_pa_summary`) if it is there, otherwise the first whose name contains "medical" or "record", otherwise the first. |
 | `POST /api/v1/flows/{flow}/jobs` | Starting a job with the uploaded file. |
 | `GET /api/v1/jobs/{job_id}` | Progress, until the job has ended: one request at a time, 1.2 seconds after the last answer. A failed request is tried again with a growing pause (up to 30 seconds). After 8 failures in a row, or when the engine answers that the job does not exist, the page stops and says why. |
-| `GET /api/v1/jobs/{job_id}/results` | The sections of the summary and the structured data. |
+| `GET /api/v1/jobs/{job_id}/results` | The sections of the summary and the structured data, fetched once the status is `done`. |
 | `GET /api/v1/files/{file_id}/pages/{n}` | The source page shown when a page reference is selected. |
 | `POST /api/v1/jobs/{job_id}/cancel` | The Cancel button. |
 
@@ -47,7 +47,7 @@ and open `http://localhost:8200`.
 
 - The header (patient, date of birth, age, requested medication, prescriber, diagnosis) and the identity alert
   come from the flow's structured **Case facts** output, not from parsing prose.
-- Each text output of the flow is one section, in the flow's order. The flow returns its document as one
+- Each text output of the flow is one section, in the flow's order. The flow returns its summary as one
   output per section, and this page is where they are put together.
 - Page references in the text become buttons. Selecting one opens that page of the record in a side panel. A
   reference to a page the file does not have opens the panel with a note saying so, and shows no page.
@@ -62,8 +62,8 @@ and open `http://localhost:8200`.
 - **Download** saves the sections as one Markdown file. **Print** prints the summary without the controls.
 - The address keeps the job id, so reloading the page returns to the same summary.
 
-It works with any published flow that takes one file. With the medical record summary flow it shows the
-header and the identity alert as well.
+It works with any published flow that takes one file. With the sample flow **Medical record summary for prior
+authorization**, which has the **Case facts** output, it shows the header and the identity alert as well.
 
 ## Limits
 

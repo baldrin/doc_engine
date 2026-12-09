@@ -44,8 +44,9 @@ More: [Several files in one flow](../guide/several-files.md).
 
 ## Step
 
-A **step** is a block that calls a model. It has a prompt that says what to do, a choice of model, and a
-description of what the answer should look like: free text, or named fields that the engine checks.
+A **step** is a block that calls a model. It has a prompt, a choice of model, and a description of what the
+answer should look like: free text, or named fields that the engine checks. The prompt is written in two
+boxes: **System** says who the model is and how it should work, and **Task** says what to do with each input.
 More: [Steps](../guide/steps.md).
 
 ## Items
@@ -78,8 +79,8 @@ More: [Several files in one flow](../guide/several-files.md).
 ## Value input
 
 A **value input** is a small value that a run supplies alongside its files: a number, a choice, a yes or no, a
-short text. The flow's author declares it and writes `{{Name}}` in a prompt where the value should appear. A
-tolerance, a language or a report date are typical.
+short text or a piece of JSON. The flow's author declares it and writes `{{Name}}` in a prompt or a filter rule
+where the value should appear. A tolerance, a language or a report date are typical.
 More: [Value inputs](../guide/value-inputs.md).
 
 ## Output
@@ -90,9 +91,14 @@ More: [Results screen](../guide/results-screen.md).
 
 ## Versions and publishing
 
-The canvas is a draft. **Save version** keeps a numbered copy. **Publish** keeps a numbered copy and also makes
-it the one that outside programs run. Later edits stay private until the flow is published again.
-More: [Publishing a flow](../guide/publishing.md).
+The canvas is a draft, and the builder saves it as you work. **Save version** keeps a numbered copy.
+**Publish** keeps a numbered copy and also makes it the one that outside programs run. Later edits stay
+private until the flow is published again, and **Discard changes** puts the draft back to the latest version.
+
+A flow also has a **Description**, shown on its card on the Flows screen and to callers of the API. **Export**
+in the builder saves the flow as a `.flow.json` file, and **Import** on the Flows screen makes a new draft
+from such a file.
+More: [Publishing a flow](../guide/publishing.md) and [Flow builder](../guide/builder.md).
 
 ## Job, task and call
 

@@ -11,6 +11,7 @@ print the results. They are also in the repository as files, under `docs/api/exa
 - [Shell](#shell)
 - [Running a flow on many files](#running-a-flow-on-many-files)
 - [Advice for a production client](#advice-for-a-production-client)
+- [Ready-made clients](#ready-made-clients)
 
 ## Python
 
@@ -104,8 +105,9 @@ def wait(base: str, job_id: str, every_s: float = 3.0, timeout_s: float = 3600.0
             raise FlowError(f"job {job_id} {status['status']}: {status['error']}", f"job_{status['status']}")
         if time.monotonic() > deadline:
             raise FlowError(f"job {job_id} is still {status['status']} after {timeout_s:.0f} s", "timeout")
-        done, planned = status["progress"]["calls_done"], status["progress"]["calls_planned"]
-        print(f"  {status['status']}: {done} of {planned} calls so far", file=sys.stderr)
+        p = status["progress"]
+        print(f"  {status['status']}: {p['steps_done']} of {p['steps_total']} steps done, "
+              f"{p['calls_done']} of {p['calls_planned']} calls so far", file=sys.stderr)
         time.sleep(every_s)
 
 
@@ -161,6 +163,8 @@ What to notice:
   works, so the caller does not need to know what the input is called.
 - `wait` treats `failed` and `cancelled` as final, the same as `done`. A loop that waits only for `done`
   never ends when a job fails.
+- `wait` reports progress in steps first. The number of steps is fixed from the start, while the number of
+  planned calls grows as the job runs. `progress.steps` in the same reply names each step with its status.
 - `requests` sends a `Content-Length` header with the form, which the endpoint requires. A client that sends
   a form without one is answered `411` with the code `length_required`.
 
@@ -196,7 +200,7 @@ while true; do
     done) break ;;
     failed|cancelled) echo "$state: $(jq -r '.error' <<<"$status")" >&2; exit 1 ;;
   esac
-  echo "  $state: $(jq -r '"\(.progress.calls_done) of \(.progress.calls_planned) calls so far"' <<<"$status")" >&2
+  echo "  $state: $(jq -r '"\(.progress.steps_done) of \(.progress.steps_total) steps done, \(.progress.calls_done) of \(.progress.calls_planned) calls so far"' <<<"$status")" >&2
   sleep 3
 done
 
@@ -252,11 +256,18 @@ model endpoint would otherwise have. See [Under heavy load](../how-it-works/heav
   inputs. A flow's author can add an optional value without breaking callers, but a new required value or a
   renamed file input will be refused until the caller sends it.
 
-## A ready-made client
+## Ready-made clients
 
-The repository has a complete client in one file, [`client/docengine_client.py`](../../client/README.md). It
-needs only Python and uses nothing but the addresses on this page: it lists flows, runs one job and follows it
-until it is done, and runs one job per file for a whole folder.
+The repository has two finished callers in its `client/` folder. Both use nothing but the addresses of this
+API.
+
+- [`client/docengine_client.py`](../../client/README.md) is a command-line client in one file that needs only
+  Python. It lists flows, runs one job and follows it until it is done, runs one job per file for a set of
+  files, and can write the results to a folder as JSON, Markdown and CSV.
+- [`client/web/`](../../client/web/README.md) is **Record Review**, a small web application. A person uploads
+  a medical record; the page starts a job, shows progress by step from `progress.steps`, and presents the
+  finished summary with every page reference opening its page, fetched with
+  `GET /api/v1/files/{file_id}/pages/{n}`.
 
 ## See also
 

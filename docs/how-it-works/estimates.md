@@ -50,7 +50,7 @@ The input of one call is the sum of:
 
 | Part | How it is estimated |
 |---|---|
-| The static prompt | The characters of the static prompt as it is sent, divided by 3.6, plus an allowance of 150 tokens. That is the step's system prompt and instructions, and the output contract (for a Schema output) or the rule for citing pages (for a Text output with **Cite pages in the text** on). |
+| The static prompt | The characters of the static prompt as it is sent, divided by 3.6, plus an allowance of 150 tokens. That is the step's **System** and **Task** texts, and the output contract (for a Schema output) or the rule for citing pages (for a Text output with **Cite pages in the text** on). |
 | Pages | The pages in one call, times the tokens per page of the file. A Map call holds one window of pages, a Filter call the pages of one item of the step before it, and a Reduce step that reads pages directly holds all of them. |
 | Earlier outputs | The items in one call, times the output per call of the step they come from |
 | References | A source used as a reference: all its pages, times its tokens per page. A step used as a reference: all its outputs, times its output per call. |
@@ -59,17 +59,19 @@ References are added to every call of the step. The builder shows the reference 
 
 Token counts for text are approximate everywhere: one token per 3.6 characters.
 
+The scheduler makes its own input estimate for each call when a step is planned during a run. By then the earlier outputs exist, so it sizes them by their real text instead of by the expected output per call. See [The quota ledger](quota-ledger.md#the-input-bucket).
+
 ## Tokens per page, by file type
 
 | File | Tokens per page | Where the figure comes from |
 |---|---|---|
-| PDF | `models.<name>.input_tokens_per_page` for the step's model. The configured default is 1,728. | Measured in the proof of concept on Sonnet 5.5: 1,832 tokens for a one-page window and 1,623 per page in four-page windows. The configured value lies between them. |
+| PDF | `models.<name>.input_tokens_per_page` for the step's model. The configured default is 1,728. | Measured on the real gateway with Sonnet 5.5: 1,832 tokens for a one-page window and 1,623 per page in four-page windows. The configured value lies between them. |
 | Image | The image's width times its height in pixels, divided by 750, after it has been scaled down to at most `documents.image_max_px` (configured default 1,568) on its long edge. An image is one page. | A formula in the code |
 | Text | The average number of characters per page of the file, divided by 3.6, plus 12. Pages hold about `documents.text_page_chars` characters (configured default 3,000), which is about 845 tokens. | A formula in the code |
 
 For images and text the figure is worked out once, when the file is uploaded, and stored with the file. The estimate and the scheduler's input estimate for each call both use it. For a PDF both use the model's figure. See [File types](../guide/file-types.md).
 
-> **Not yet confirmed:** images and text files have not been sent to the real gateway from this codebase, so their token formulas have not been compared with what the gateway counts. The preflight check sends each model one small image to see whether image input is accepted. No date is set for comparing the token figures.
+> **Not yet confirmed:** image files have not been run as input on the real gateway, and the token formulas for images and text files have not been compared with what the gateway counts. The preflight check sends each model one small image to see whether image input is accepted.
 
 ## Cost
 
@@ -81,7 +83,7 @@ The cost of a step is its tokens times the prices configured for its model under
 
 The estimate assumes caching by the planner's own rule: the static prompt is marked for caching when its estimated size reaches three quarters of the model's `cache_min_tokens` (see [Prompt caching](prompt-caching.md#the-minimum-cacheable-size)), and the step has at least two calls.
 
-**Warm-up calls.** A cached step with at least `worker.warmup_min_tasks` calls (configured default 3) gets a [warm-up call](prompt-caching.md#the-warm-up-call), unless `worker.cache_warmup` is off. The warm-up writes the static prompt to the cache, so every call of the step then reads it. The step's cost includes that: one cache write, and a cache read on every call. Without a warm-up, the first call writes the prompt and the others read it. Warm-ups are not added to the calls figure. The builder shows them apart, in a line under the per-step table: "Plus N small warm-up call(s) that store a long prompt for reuse. Skipped when another run has just done it."
+**Warm-up calls.** A cached step with at least `worker.warmup_min_tasks` calls (configured default 3) gets a [warm-up call](prompt-caching.md#the-warm-up-call), unless `worker.cache_warmup` is off. The warm-up writes the static prompt to the cache, so every call of the step then reads it. The step's cost includes that: one cache write, and a cache read on every call. Without a warm-up, the first call writes the prompt and the others read it. Warm-ups are not added to the calls figure. The builder shows them apart, in a line under the per-step table: "Plus N cache warm-up call(s)." A run sends fewer when another run has just warmed the same prompt.
 
 The prices are configuration, not something the engine reads from the gateway. If the prices of the endpoint change, change them in the [settings](../operations/settings.md). Haiku is configured at its short-context rate.
 
@@ -122,11 +124,11 @@ The command `python -m doc_engine load --dry-run` prints the same calculation fo
 | Output tokens | The least certain. As good as the step's setting before real runs, and as good as the step is consistent after them. |
 | Cost | Follows from the others and from the configured prices |
 
-Measured in the proof of concept on Sonnet 5.5: the output of a final summary varied by a factor of 3.7 on identical input, so the output of a Reduce step is uncertain even when it has been learned. With thinking set to high, configured expectations were too low: 1,400 expected against 1,609 actual for a map step, and 6,000 against 10,304 for a reduce step.
+The output of a step with a single call, such as a Reduce step, stays uncertain even when it has been learned: one reply can be much longer or shorter than the mean. With thinking on, a step produces more output than its visible reply, and a configured expectation that leaves thinking out is too low.
 
-Use the estimate to see the order of magnitude and to compare two designs of a flow, for example a window of 4 against a window of 8. Do not use it as a quote. After a run, the real figures are on record for every call, and the job shows its actual cost.
+Use the estimate to see the order of magnitude and to compare two designs of a flow, for example a window of 4 against a window of 8. Do not use it as a quote. After a run, the real figures are on record for every call, each with its cost at the prices configured when it was made, and the job shows its actual cost.
 
-> **Not yet confirmed:** this codebase's estimate has been compared only with runs on the fake gateway, whose token counts are invented. It has not been compared with a run on the real gateway. The first session against the real gateway is the first opportunity.
+> **Not yet confirmed:** the estimate has not been compared, figure by figure, with a run on the real gateway. The runs on the fake gateway say nothing here, because its token counts are invented.
 
 > **Tip:** run the flow once on a small file with **Test run** before estimating a large one. After that run, the steps with at least three calls use learned output, and the filter's share is real.
 

@@ -30,7 +30,10 @@ Within a model's queue, tasks are ordered by:
 2. **Job submission time.** Within the same priority, the job submitted earlier comes first.
 3. **Task order.** Within a job, tasks come in the order they were created.
 
-The task at the front after this ordering is the **head**. It is the only task the ledger considers. There is one exception: a task that another transaction is changing at that very moment, for example because its job is being cancelled, is passed over, and the next task is taken as the head for that one check.
+The task at the front after this ordering is the **head**. It is the only task the ledger considers. Two kinds of task are passed over, and the next task is taken as the head:
+
+- a task that another transaction is changing at that very moment, for example because its job is being cancelled. It is passed over for that one check;
+- a task that failed with a gateway error and is waiting to be tried again. It is passed over until its waiting time is over (see [Timeouts and server errors](failures-and-recovery.md#timeouts-and-server-errors)), so a retry that is not yet due holds nothing up.
 
 A task keeps its place when it returns to the queue. A call that the gateway rejected, a call being retried, and a call recovered from a lost worker all go back to where the rule puts them, which is normally the front of their job, not the end of the queue.
 
@@ -52,7 +55,7 @@ The reason is fairness to large calls and to priority. If small calls were allow
 
 The cost is that the queue stands still while the head's room appears. The ledger's level drains continuously, so room keeps appearing. The [worked example](quota-ledger.md#a-worked-example) shows the arithmetic.
 
-One exception keeps a very large call from blocking the queue for ever. A call whose expected output is larger than the whole cap is still sent, once nothing else is in flight on that model and the level has drained to zero.
+One exception keeps a very large call from blocking the queue for ever. A call whose expected output is larger than the whole cap is still sent, once nothing else is in flight on that model and the level has drained to zero. The same holds for a call whose input estimate is larger than the input cap.
 
 ## Several models at once
 
@@ -72,7 +75,7 @@ Each process has one dispatcher loop. It is the only thing in the process that a
 | Answer | Meaning | What the dispatcher does |
 |---|---|---|
 | Admitted | The head fits. Here is the task. | Starts the call and asks again at once |
-| Blocked | The head does not fit yet | Sleeps for the time the ledger says the head could fit, between 0.05 and 1 second |
+| Blocked | The head does not fit yet, or the only ready tasks are waiting to be retried | Sleeps for the time the ledger says the head could fit or the first retry is due, between 0.05 and 1 second |
 | Held | The model is paused after a 429 | Sleeps until the pause ends |
 | Empty | No task is ready | Sleeps for up to 1 second |
 
@@ -85,9 +88,7 @@ So a blocked queue costs one check per completion or per short interval, from on
 
 If the notification channel is lost or not available, the dispatcher logs it, carries on with the timed checks alone (never longer than 1 second), and tries to listen again every 5 seconds.
 
-> **Note:** the single dispatcher replaces the design of the proof of concept, where every idle worker checked a blocked queue about every 0.25 seconds. Measured in the proof of concept on Sonnet 5.5, that made 108,000 to 178,000 blocked checks in one saturated run.
-
-The number of blocked checks and admissions per model is counted in the `quota` table, and each process reports its admission round-trip times. See [Monitoring](../operations/monitoring.md).
+The number of blocked checks and admissions per model is counted in the `quota` table, and each process reports its admission round-trip times. Measured hosted on Databricks Apps with Lakebase, November 2026: an admission takes about 8 ms at the median. See [Monitoring](../operations/monitoring.md).
 
 ## Interactive and bulk for a user
 
@@ -108,9 +109,7 @@ What the choice means:
 
 On the **Run** screen, the **Interactive lane** tile shows a bulk job when interactive work is going ahead of it.
 
-Measured in the proof of concept on Sonnet 5.5: interactive jobs submitted while bulk load was running took 64 to 74 seconds, against 60 to 67 seconds with nothing else running. Without the scheduler, the same jobs took 142 to 254 seconds. Each configuration was run once, so small differences between runs are not significant.
-
-> **Not yet confirmed:** this codebase has shown the same ordering on the fake gateway only. The interactive timings above are from the proof of concept's scheduler, not from this code. They are to be repeated in the first session against the real gateway.
+> **Not yet confirmed:** how long an interactive job takes while bulk jobs are running has not been measured on the real gateway. The ordering on this page is what the code does.
 
 ## See also
 

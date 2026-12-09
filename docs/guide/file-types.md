@@ -49,6 +49,7 @@ So "text" means any file that holds readable characters, whatever its ending. Th
 
 - **Pages.** Every page of the PDF is one page. A 150-page PDF gives a step 150 [items](../glossary.md#item) to work through.
 - **Sending.** For each call, the engine builds a small PDF that holds only the pages of that call's window, and sends that. With Map and a window of 4, each call receives a 4-page PDF. The call is also told which pages of the original file those are, so page references use the original page numbers.
+- **Page numbers on the page.** When a step has **Mark each page with its number** switched on, each PDF page it is sent carries a strip above it that reads `[ORIGINAL DOCUMENT PAGE N]`. The stored file is not changed. See [Steps](steps.md#mark-each-page-with-its-number).
 - **Scans.** A scanned PDF, in which each page is a picture, is sent the same way as any other PDF.
 - **Size in tokens.** For the estimate, a PDF page counts as a fixed number of input tokens, set for each model (`models.<name>.input_tokens_per_page`). See [Estimates](../how-it-works/estimates.md).
 
@@ -60,7 +61,7 @@ So "text" means any file that holds readable characters, whatever its ending. Th
 - **Only the first frame.** For an animated GIF or a multi-page TIFF, only the first frame or page is used. To process a multi-page scan, convert it to a PDF.
 - **Sending.** A call receives the image itself, and is told that it is page 1 of the file.
 
-> **Not yet confirmed:** Image input has run only against the fake gateway. It has not been sent to the real gateway. Preflight checks it for each model; if a model refuses images, see [Sending images as PDFs](#sending-images-as-pdfs).
+> **Not yet confirmed:** Image files as input on the real gateway. No run on the real gateway has used an image file as a source. Preflight checks image input for each model; if a model refuses images, see [Sending images as PDFs](#sending-images-as-pdfs).
 
 ## Text
 
@@ -111,12 +112,12 @@ A refused upload stores nothing. The message says why.
 
 | File | Message |
 |---|---|
-| An empty file | The upload was empty. |
+| An empty file | **the upload was empty** |
 | Word, Excel, PowerPoint and other office files | *name* **is an office file, which is not supported. Save it as a PDF and upload that.** |
 | A zip archive | *name* **is a zip archive, which is not supported. Upload the files inside it one at a time.** |
-| A file with an image ending that is not a readable image | *name* **could not be read as an image.** |
+| A file with an image ending that is not a readable image, or a damaged image | *name* **could not be read as an image**, with the reason when there is one. |
 | An image above 60 million pixels | *name* **is** *width* **by** *height* **pixels, which is too large. The limit is 60 million pixels.** |
-| A file ending in `.pdf` that is not a readable PDF, or a damaged PDF | *name* **could not be read as a PDF.** |
+| A file ending in `.pdf` that is not a readable PDF, or a damaged PDF | *name* **could not be read as a PDF**, with the reason when there is one. |
 | A PDF with no pages | *name* **has no pages** |
 | Any other binary file, such as a program or an archive that is not a zip | *name* **is not a file type this can read. Send a PDF, an image (PNG, JPEG, GIF, WebP, BMP, TIFF) or a text file.** |
 | A text file over 5 MB | *name* **is larger than 5 MB of text. Split it, or send it as a PDF.** |
@@ -134,9 +135,9 @@ worker:
   send_images_as: pdf      # image (the default) | pdf
 ```
 
-With `pdf`, every image is wrapped in a one-page PDF at the moment it is sent, both as the pages a step works through and as a reference. Nothing changes in the builder, in the stored file, or in how pages are counted and cited: an image is still one page.
+With `pdf`, every image is wrapped in a one-page PDF at the moment it is sent, both as the pages a step works through and as a reference. Nothing changes in the builder, in the stored file, or in how pages are counted and cited: an image is still one page. An image sent this way gets no page-number strip, whatever the step's **Mark each page with its number** setting.
 
-Use this when preflight reports that a model refuses image input. PDF input is the form that was measured in the proof of concept on Sonnet 5.5, so it is the safe fallback. The setting applies to the whole installation, not to one flow. See [Settings](../operations/settings.md).
+Use this when preflight reports that a model refuses image input. PDF input is the form the runs on the real gateway used (measured on the real gateway, November 2026), so it is the safe fallback. The setting applies to the whole installation, not to one flow. See [Settings](../operations/settings.md).
 
 ## Sample files to try
 

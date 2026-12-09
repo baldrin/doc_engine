@@ -64,6 +64,7 @@ flowchart LR
 `python -m doc_engine serve` starts one process that contains the web server, a worker and the event stream together.
 
 - **The worker** has one dispatcher loop and up to `worker.concurrency` model calls in flight (the configured default is 128). The dispatcher is the only thing in the process that asks for admission, so a blocked queue is checked by one waiter, not by every idle slot. [The queue and priority](queue-and-priority.md#how-workers-wait) explains how it waits.
+- **Finished calls are recorded by a few lanes.** Each lane records one call at a time, and all the calls of one job use the same lane. `worker.record_lanes` sets the number (configured default 4). Without the lanes, many calls of one job that finish together would each open a transaction and wait for the job's row.
 - **The event stream** checks the `events` table four times a second, and only while at least one browser is connected. Once a second it also sends a snapshot of the quota for every model. A browser that connects for one job first receives that job's earlier events from the table, so a page opened late, or reopened after a lost connection, shows the same history.
 - **The worker can be switched off** in the web process with `worker.enabled: false`. Then `python -m doc_engine worker` runs workers as separate processes. The same command adds extra worker processes beside an app that already runs one.
 
@@ -96,8 +97,8 @@ Two database functions do the scheduling. `de_admit` picks the next task and adm
 Model calls go to the Databricks AI Gateway through one client per process.
 
 - The client never retries by itself. Every rejection and every error comes back to the engine, which decides what to do. See [Failures and recovery](failures-and-recovery.md).
-- The access token is read again for every request, so short-lived tokens keep working.
-- A call may run for up to `gateway.request_timeout_s` (configured default 600 seconds).
+- The access token is looked up for every request, so short-lived tokens keep working. With `gateway.token_source: env` it is read from the environment each time. With `databricks_oauth`, the application's own token on Databricks Apps, it is kept and reused for up to 10 minutes, and never to within 2 minutes of its expiry. Measured hosted on Databricks Apps: fetching the token before every call was slow.
+- A call may run for up to `gateway.request_timeout_s` (configured default 600 seconds). Opening the connection may take at most 30 seconds of that.
 - The client keeps at most `gateway.max_connections` connections (configured default 512). The engine refuses to start if this does not exceed `worker.concurrency`.
 - Each reply is classified as one of: success, rejection (HTTP 429), transient error, permanent error, refusal, or empty reply.
 
@@ -105,27 +106,39 @@ Model calls go to the Databricks AI Gateway through one client per process.
 
 Several app instances, or an app and extra worker processes, can run at once against the same Postgres database. They share the queue and the ledger:
 
-- Admission locks the model's row in `quota`, so two processes cannot both admit a call into the same free space.
+- Admission locks the rows of `quota`, so two processes cannot both admit a call into the same free space.
 - Each process copies the model limits from its configuration into `quota` when it starts. The ledger's level is kept.
 - A completed call in one process wakes the dispatchers of the others through a Postgres notification. If notifications are not available, dispatchers fall back to timed checks.
 - The live screens read the `events` table, so they show the same thing on every instance.
 
 More processes add calls that can be in flight and survive the loss of one process. They do not add throughput beyond the model quota. [Under heavy load](heavy-load.md#several-worker-processes-or-app-instances) goes into this.
 
-> **Not yet confirmed:** several worker processes and the recovery of a killed worker pass on the fake gateway only. They have not run on the real gateway, on Lakebase, or on Databricks Apps. Whether Postgres notifications are available on Lakebase is reported by the preflight check and is to be confirmed in the first deployment.
+> **Not yet confirmed:** several hosted instances sharing one database have not been run under load, and the recovery of a killed worker has been tested against the fake gateway only. Whether Postgres notifications are available on a given database is reported by the preflight check.
 
 ## What has been measured and what has not
 
-The scheduler design was measured on the real Databricks AI Gateway in an earlier proof of concept, on Sonnet 5.5 only, at limits of 1,000,000 input tokens per minute and 100,000 output tokens per minute. This codebase has so far run only against the [fake gateway](../operations/fake-gateway.md).
+The scheduler was measured on the real Databricks AI Gateway in November 2026, with Haiku 5.5, Sonnet 5.5 and Opus 5.5, and the application has run hosted on Databricks Apps with Lakebase since then. The tests in the repository run against the [fake gateway](../operations/fake-gateway.md), and nothing seen there is a fact about the real gateway.
 
-In this section, a fact about the real gateway carries the words "measured in the proof of concept on Sonnet 5.5". Everything else describes what the code does. Numbers that come from configuration are called configured defaults. Where a behaviour has not been run on the real gateway, a **Not yet confirmed** note says so.
+Measured on the real gateway, November 2026:
+
+| What | Result |
+|---|---|
+| How the gateway charges output | It reserves nothing when a request starts and charges the actual output tokens when a call completes. The output limit is a token bucket that refills every second by the limit per minute divided by 60. |
+| Prompt caching | Cache reads do not count against the input tokens per minute; cache writes do. The warm-up call works: cache reads were observed on real runs. |
+| One 150-page file through the sample flow **Medical record summary** | No rejections. 0:55 on the production limits, and 1:07 hosted on Databricks Apps with Lakebase against the staging limits. |
+| Ten jobs of 150 pages each, submitted at once | No rejections. On the staging limits the last job was done at 15:00. On the production limits the run took 3:17. |
+| Hosted on Databricks Apps with Lakebase (staging) | A round trip to Lakebase takes 2 to 5 ms, and an admission about 8 ms at the median. |
+
+[Under heavy load](heavy-load.md#what-the-real-runs-measured) gives the limits these runs used and the rest of what they showed.
+
+In this section, a fact about the real gateway carries the words "measured on the real gateway, November 2026". Everything else describes what the code does. Numbers that come from configuration are called configured defaults. Where a behaviour has not been run on the real gateway, on Lakebase or on Databricks Apps, a **Not yet confirmed** note says so.
 
 ## Reading order
 
 1. [Jobs and tasks](jobs-and-tasks.md): what happens from submission to results.
 2. [The queue and priority](queue-and-priority.md): which task goes next, and what interactive and bulk mean.
 3. [The quota ledger](quota-ledger.md): how the engine decides that a call fits. This is the heart of the design.
-4. [Under heavy load](heavy-load.md): ten large jobs at once, step by step, and where the ceiling is.
+4. [Under heavy load](heavy-load.md): ten large jobs at once, step by step, what the real runs measured, and where the ceiling is.
 5. [Prompt caching](prompt-caching.md): the warm-up call and what it saves.
 6. [Failures and recovery](failures-and-recovery.md): every failure path, what the engine does and what the user sees.
 7. [Estimates](estimates.md): how the builder predicts calls, tokens and cost.

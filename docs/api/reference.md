@@ -15,12 +15,16 @@ Every request and reply of the public endpoint, with its fields and error codes.
 - [GET /api/v1/jobs/{job_id}/results](#get-apiv1jobsjob_idresults)
 - [POST /api/v1/jobs/{job_id}/cancel](#post-apiv1jobsjob_idcancel)
 - [POST /api/v1/files](#post-apiv1files)
+- [GET /api/v1/files/{file_id}/pages/{n}](#get-apiv1filesfile_idpagesn)
 - [Errors](#errors)
 - [The internal API](#the-internal-api)
 
 ## Conventions
 
-- All addresses begin with `/api/v1`. Replies are JSON in UTF-8.
+- All addresses begin with `/api/v1`. Replies are JSON in UTF-8, except a page of a file, which is returned in
+  its own form.
+- A refusal has one shape everywhere under `/api/v1`: `{ "error": "...", "code": "..." }`. See
+  [Errors](#errors).
 - Times are ISO 8601 with a time zone offset, for example `2026-11-18T12:13:26.108966-06:00`.
 - `{flow}` is a flow's **name** or its **flow id**. In a name, case, spacing and punctuation do not matter, so
   a name can be written with hyphens in place of spaces. Letters and digits of every script count, so names in
@@ -85,7 +89,7 @@ naming files that are already stored.
 | `values` | Optional. A JSON object of value input name to value: `{"Price tolerance": 10}` |
 | *the name of a value input* | Optional. One value as plain text, for example `Price tolerance=10`. An alternative to `values`. |
 | `priority` | Optional. `interactive` (the default) or `bulk` |
-| `label` | Optional. A short text shown beside the job on the Activity screen. The default is `API`. |
+| `label` | Optional. A short text shown beside the job on the Activity screen. The default is `API`. A label longer than 200 characters is cut. |
 
 A form request must carry a `Content-Length` header; without one the reply is `411 length_required`. A form
 whose declared length is more than 200 MB for each file input of the flow, plus 4 MB, is refused with
@@ -107,9 +111,10 @@ whose declared length is more than 200 MB for each file input of the flow, plus 
 | `files` | object | File input name to file id. For a flow with one source, the key `file` is accepted. |
 | `values` | object | Optional. Value input name to value. |
 | `priority` | string | Optional. `interactive` or `bulk`. |
-| `label` | string | Optional. |
+| `label` | string | Optional. As in a form. |
 
-A JSON body may be at most 2 MB. A larger one answers `413 request_too_large`.
+Any body that is not `multipart/form-data` is read as JSON. A JSON body may be at most 2 MB. A larger one
+answers `413 request_too_large`.
 
 ### How values are read
 
@@ -132,9 +137,10 @@ Everything is checked before the job is created. The request is refused, and not
 - a field is not a file input, a value input, `values`, `priority` or `label`;
 - a value is missing, has the wrong type, or is not one of the choices;
 - a file id does not exist;
-- a file is empty, larger than 200 MB, or not a PDF, an image or a text file.
+- a file is empty, larger than 200 MB, or not a PDF, an image or a text file;
+- `priority` is neither `interactive` nor `bulk`.
 
-When several things are wrong with the values, the message lists all of them.
+When several things are wrong with the values, the message lists all of them. Files that the refused request brought are not kept. A file that was already stored stays.
 
 **Reply `202`**
 
@@ -168,18 +174,49 @@ Reports where a job stands. This is the address to poll.
 | `submitted_at` | time | When the job was accepted |
 | `started_at` | time or null | When its first call was sent |
 | `finished_at` | time or null | When it reached `done`, `failed` or `cancelled` |
-| `progress.calls_done` | number | Model calls finished |
-| `progress.calls_planned` | number | Model calls planned so far |
-| `progress.steps_done`, `progress.steps_total` | number | Steps of the flow that have finished, and how many it has |
-| `progress.steps` | array | Every step in the order it runs: `step` (its title), `instruction` (`map`, `reduce` or `filter`), `status` (`waiting`, `running`, `done`, `failed`, `cancelled`), `calls_done`, `calls_planned` |
+| `progress` | object | How far the job is. See the next table. |
 | `error` | string or null | Why the job failed or was cancelled |
 | `files` | array | The files the job ran on: `input`, `file_id`, `name`, `kind` (`pdf`, `image`, `text`), `pages` |
 | `values` | object | The values the job ran with, defaults included |
 | `status_url`, `results_url` | string | The job's two addresses |
 
+The fields of `progress`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `calls_done` | number | Model calls finished, over all steps |
+| `calls_planned` | number | Model calls planned so far, over all steps |
+| `steps_done` | number | Steps of the flow whose status is `done` |
+| `steps_total` | number | Steps the job has |
+| `steps` | array | One entry per step, in the order the steps run. See below. |
+
+Each entry of `progress.steps`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `step` | string | The step's title |
+| `instruction` | string | `map`, `reduce` or `filter`: how the step's input arrives |
+| `status` | string | `waiting`, `running`, `done`, `failed` or `cancelled` |
+| `calls_done` | number | Calls of this step that have finished |
+| `calls_planned` | number | Calls of this step planned so far |
+
+```json
+"progress": {
+  "calls_done": 3, "calls_planned": 5, "steps_done": 2, "steps_total": 4,
+  "steps": [
+    { "step": "Read the order", "instruction": "reduce", "status": "done", "calls_done": 1, "calls_planned": 1 },
+    { "step": "Read the delivery", "instruction": "reduce", "status": "done", "calls_done": 1, "calls_planned": 1 },
+    { "step": "Check the invoice", "instruction": "map", "status": "running", "calls_done": 1, "calls_planned": 3 },
+    { "step": "Verdict", "instruction": "reduce", "status": "waiting", "calls_done": 0, "calls_planned": 0 }
+  ]
+}
+```
+
 `calls_planned` grows while a job runs. The calls of a step are planned when the steps before it have finished,
 because a filter decides how many items the next step receives. Treat the call counts as a sign of life, not as a
-percentage. The number of steps is fixed from the start, so `steps_done` of `steps_total` is the figure to show as progress. See [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
+percentage. The number of steps is fixed from the start, so `steps_done` of `steps_total` is the figure to show
+as progress. When a job fails or is cancelled, its steps that were not yet `done` take the status `failed` or
+`cancelled`. See [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
 
 | Status | Meaning | Final |
 |---|---|---|
@@ -216,7 +253,7 @@ Each entry of `items`:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `pages` | array of numbers | The pages of the file this result covers |
+| `pages` | array of numbers | The pages of the file this result covers. Each can be fetched with [`GET /api/v1/files/{file_id}/pages/{n}`](#get-apiv1filesfile_idpagesn). |
 | `input` | string | Present when the flow has several sources: the file input those pages belong to |
 | `text` | string | The model's reply |
 | `data` | object or null | The reply as structured data, when the step has a schema |
@@ -235,7 +272,8 @@ replies carry `job_status`.
 Stops a job. Calls that are already with the model finish and are discarded; nothing further is sent.
 Cancelling a job that has already ended changes nothing.
 
-**Reply `200`:** the job's status, as from `GET /api/v1/jobs/{job_id}`.
+**Reply `200`:** the job's status, as from `GET /api/v1/jobs/{job_id}`. For a job that was cancelled this way,
+`status` is `cancelled` and `error` is `cancelled by the user`.
 
 **Errors:** `404 job_not_found`.
 
@@ -272,9 +310,35 @@ tag, and can be removed there. They do not appear in the builder's file pickers,
 the same file under the same name from a screen.
 
 A form upload must carry a `Content-Length` header, and its declared length may be at most 200 MB plus 4 MB.
+A file sent as the request body needs a name: without `?name=` the reply is `400 invalid_request`.
 
-**Errors:** `400 invalid_request` (no name), `400 invalid_file`, `411 length_required` (a form with no
-`Content-Length` header), `413 file_too_large`.
+**Errors:** `400 invalid_request` (no name, or a form with no part named `file`), `400 invalid_file`,
+`411 length_required` (a form with no `Content-Length` header), `413 file_too_large`.
+
+## GET /api/v1/files/{file_id}/pages/{n}
+
+Returns one page of a stored file, as a person sees it. It lets a caller show the page behind a page reference
+in a result: the `file_id` of each file is in the job's status and results, under `files`.
+
+`{n}` is the page number, counted from 1.
+
+```bash
+curl 'http://localhost:8000/api/v1/files/doc_04decf63b9/pages/2' -o invoice-page-2.pdf
+```
+
+**Reply `200`:** the page itself, not JSON. The `Content-Type` header says which form it has.
+
+| Kind of file | What is returned | `Content-Type` |
+|---|---|---|
+| `pdf` | A PDF holding that one page | `application/pdf` |
+| `image` | The image as the engine stores it, scaled if it was large. An image has page 1 only. | `image/png` or `image/jpeg` |
+| `text` | The text of that page | `text/plain; charset=utf-8` |
+
+The reply carries `Cache-Control: no-store`, so that a browser keeps no copy of the page, and
+`X-Content-Type-Options: nosniff`.
+
+**Errors:** `404 page_not_found` (the file has no such page, or no file has that id),
+`400 invalid_request` (`{n}` is not a whole number).
 
 ## Errors
 
@@ -284,28 +348,31 @@ Every error reply has the same shape:
 { "error": "Input \"Price tolerance\" must be a number.", "code": "invalid_values" }
 ```
 
-`error` is a sentence for a person. `code` is stable and is what a program should test.
+`error` is a sentence for a person. `code` is stable and is what a program should test. Some refusals carry
+one more field, named in the table.
 
 | Status | Code | Meaning | What to do |
 |---|---|---|---|
-| 400 | `invalid_request` | A field is missing, unknown or malformed | Read the message; compare with the flow's description |
+| 400 | `invalid_request` | A field is missing, unknown or malformed; a form cannot be read; or a part of the address has the wrong type, such as a page number that is not a number | Read the message; compare with the flow's description |
 | 400 | `invalid_values` | A value is missing, of the wrong type, or not declared by the flow | Fix the values named in the message |
 | 400 | `invalid_file` | A file is empty or of a type that cannot be read | Send a PDF, an image or a text file |
 | 400 | `file_not_found` | No file has the id that was sent | Store the file again, or send it with the job |
 | 404 | `flow_not_found` | No published flow has that name or id | Check the name with `GET /api/v1/flows` |
 | 404 | `flow_not_published` | The flow exists but is not published | Publish it in the builder |
 | 404 | `job_not_found` | No job has that id | Check the id |
-| 404 | `not_found` | There is no such address under `/api/v1` | Check the address |
+| 404 | `page_not_found` | The file has no page with that number, or no file has that id | Check `pages` and `file_id` in the job's `files` |
+| 404 | `not_found` | There is no such address under `/api/v1` | Check the address and the method |
+| 405 | `method_not_allowed` | The request used a method the endpoint does not take | Use `GET` or `POST` as this page shows |
 | 409 | `flow_name_ambiguous` | Several published flows match the name. The reply lists `flow_ids`. | Use a flow id |
-| 409 | `job_not_finished` | Results were asked for too early | Keep polling the status |
-| 409 | `job_failed` | Results were asked for, but the job failed. `error` holds the reason. | Read the reason; see [Troubleshooting](../operations/troubleshooting.md) |
-| 409 | `job_cancelled` | Results were asked for, but the job was cancelled | Start a new job |
-| 411 | `length_required` | A form upload came without a `Content-Length` header | Send the header |
+| 409 | `job_not_finished` | Results were asked for too early. The reply carries `job_status`. | Keep polling the status |
+| 409 | `job_failed` | Results were asked for, but the job failed. `error` holds the reason. The reply carries `job_status`. | Read the reason; see [Troubleshooting](../operations/troubleshooting.md) |
+| 409 | `job_cancelled` | Results were asked for, but the job was cancelled. The reply carries `job_status`. | Start a new job |
+| 411 | `length_required` | A form upload came without a `Content-Length` header, or a request that is not a file upload was sent in pieces (with a `Transfer-Encoding` header) | Send the request with a `Content-Length` header |
 | 413 | `file_too_large` | A file is larger than 200 MB, or a form request is larger than 200 MB for each file input of the flow, plus 4 MB | Split the file |
 | 413 | `request_too_large` | A JSON body on the job-start address is larger than 2 MB, or another request that is not a file upload is larger than 20 MB | Send long content as a file |
 
-A reply with status `5xx` is a fault in the application, not in the request. Try again later. A job id
-exists only in a `202` reply, so a request that failed this way has no job to poll.
+A reply with status `5xx` is a fault in the application, not in the request, and its body may not be JSON. Try
+again later. A job id exists only in a `202` reply, so a request that failed this way has no job to poll.
 
 ## The internal API
 
@@ -319,3 +386,4 @@ should use only `/api/v1`.
 - [Examples](examples.md): complete clients to copy
 - [Value inputs](../guide/value-inputs.md): how values are declared and used
 - [Results screen](../guide/results-screen.md): the same outputs as a person sees them
+- [Limits](../operations/limits.md): every size limit in one place
