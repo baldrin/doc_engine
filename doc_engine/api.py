@@ -772,6 +772,28 @@ def create_app(cfg: Section) -> FastAPI:
             raise HTTPException(404, "job not found")
         return J(out)
 
+    @app.get("/api/jobs/{job_id}/checks/others")
+    async def job_checks_others(job_id: str) -> Response:
+        """Finished runs of a file this run read: what it can be compared with."""
+        from . import checks
+        out = await checks.other_runs(db, job_id)
+        if out is None:
+            raise HTTPException(404, "job not found")
+        return J(out)
+
+    @app.get("/api/jobs/{job_id}/checks/compare")
+    async def job_checks_compare(job_id: str, other: str) -> Response:
+        """This run beside another run of the same file: the pages one refers to and the other does not, in the
+        outputs and step by step. Worked out when asked for; nothing is stored. See checks.compare_jobs."""
+        from . import checks
+        try:
+            out = await checks.compare_jobs(db, job_id, other)
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        if out is None:
+            raise HTTPException(404, "job not found")
+        return J(out)
+
     @app.get("/api/jobs/{job_id}/tasks/{task_id}/request")
     async def task_request(job_id: str, task_id: int) -> Response:
         """What this call was sent, rebuilt from what the job keeps, with a check against the size recorded

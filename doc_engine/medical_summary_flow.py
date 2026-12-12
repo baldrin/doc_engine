@@ -243,7 +243,7 @@ def _edge(eid: str, s: str, t: str, data: dict | None = None) -> dict:
 def _extractor(nid: str, y: int, title: str, system: str, fields: list[dict], expected: int) -> dict:
     return _node(nid, "step", 320, y, {
         "title": title, "system": system, "instructions": "Record what these pages contain.", "model": "sonnet",
-        "max_tokens": 6000, "expected_output": expected, "thinking": "off", "stamp_pages": True, "track_pages": True,
+        "max_tokens": 12000, "expected_output": expected, "thinking": "off", "stamp_pages": True, "track_pages": True,
         "output": {"type": "schema", "fields": fields}})
 
 

@@ -120,7 +120,8 @@ def _data_pages(data: Any) -> list[tuple[str, int]]:
 
 async def check_job(db: Db, job_id: str) -> dict | None:
     job = await db.fetchone(
-        "SELECT job_id, state, graph, document_id, document_name, pages, documents FROM jobs WHERE job_id = %s", (job_id,))
+        "SELECT job_id, state, graph, document_id, document_name, pages, documents, flow_id, flow_name, flow_version, "
+        "label, submitted_at FROM jobs WHERE job_id = %s", (job_id,))
     if job is None:
         return None
     graph = job["graph"]
@@ -130,7 +131,8 @@ async def check_job(db: Db, job_id: str) -> dict | None:
     # Steps whose output a reader sees: those connected to an output block.
     shown = {e["source"] for e in graph.get("edges", []) if nodes.get(e["target"], {}).get("type") == "output"}
     tasks = await db.fetch(
-        "SELECT task_id, node_id, state, pages, payload, output_text, output_data, attempts, rejections, stop_reason, error "
+        "SELECT task_id, node_id, state, pages, payload, output_text, output_data, output_tokens, attempts, rejections, "
+        "stop_reason, error "
         "FROM tasks WHERE job_id = %s AND kind = 'call' ORDER BY seq", (job_id,))
     calls = await db.fetch(
         "SELECT node_id, outcome, count(*) AS n, count(*) FILTER (WHERE truncated) AS cut FROM calls "
@@ -142,12 +144,18 @@ async def check_job(db: Db, job_id: str) -> dict | None:
     cited: dict[str, set[int]] = {sid: set() for sid in sources}       # source id -> pages some shown output refers to
     no_ref: list[dict] = []
     no_ref_total = 0
+    # What each step referred to, whether or not a reader sees its output: node id -> sound references, output
+    # tokens, and the pages referred to per source. Two runs of one file are compared on this (compare_jobs).
+    per_step: dict[str, dict] = {}
     for t in tasks:
         if t["state"] != "done":
             continue
         node = nodes.get(t["node_id"])
         if node is None:
             continue
+        mine = per_step.setdefault(t["node_id"], {"references": 0, "output_tokens": 0, "calls": 0, "pages": {}})
+        mine["calls"] += 1
+        mine["output_tokens"] += int(t.get("output_tokens") or 0)
         title = flows.node_title(node)
         payload = t.get("payload") or {}
         own_src = payload.get("src") or (flows.lineage_source(graph, t["node_id"]) if sources else None)
@@ -174,6 +182,9 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                             why = "the file has no such page" if page < 1 or page > last else "this call was not shown that page"
                         if ok:
                             refs_ok += 1
+                            mine["references"] += 1
+                            if src in cited:
+                                mine["pages"].setdefault(src, set()).add(page)
                             if t["node_id"] in shown and src in cited:
                                 cited[src].add(page)
                         elif len(bad) < MAX_LISTED:
@@ -190,6 +201,9 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                 data_total += 1
                 if page in seen:
                     data_ok += 1
+                    mine["references"] += 1
+                    if own_src in cited:
+                        mine["pages"].setdefault(own_src, set()).add(page)
                     if t["node_id"] in shown and own_src in cited:
                         cited[own_src].add(page)
                 elif len(bad) < MAX_LISTED:
@@ -220,8 +234,16 @@ async def check_job(db: Db, job_id: str) -> dict | None:
             by_node[c["node_id"]]["invalid_replies"] += int(c["n"])
     health = [{"step": flows.node_title(nodes[nid]), **h} for nid in flows.topo_order(graph) if (h := by_node.get(nid)) and nid in nodes]
 
+    steps = [{"node_id": nid, "step": flows.node_title(nodes[nid]), "shown": nid in shown,
+              "references": m["references"], "output_tokens": m["output_tokens"], "calls": m["calls"],
+              "pages": {(documents.get(sid) or {}).get("document_id") or sid: sorted(pp) for sid, pp in m["pages"].items()}}
+             for nid in flows.topo_order(graph) if (m := per_step.get(nid)) and nid in nodes]
+
     return {
         "job_id": job_id, "state": job["state"],
+        "flow_id": job.get("flow_id"), "flow_name": job.get("flow_name"), "flow_version": job.get("flow_version"),
+        "label": job.get("label") or "", "submitted_at": job.get("submitted_at"),
+        "steps": steps,
         "references": {"in_text": refs_total, "in_text_sound": refs_ok, "in_data": data_total, "in_data_sound": data_ok,
                        "unsound": bad, "unsound_count": (refs_total - refs_ok) + (data_total - data_ok)},
         "coverage": never,
@@ -232,6 +254,95 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                    "invalid_replies": sum(h["invalid_replies"] for h in by_node.values()),
                    "rejections": sum(h["rejections"] for h in by_node.values())},
     }
+
+
+async def other_runs(db: Db, job_id: str) -> list[dict] | None:
+    """Finished runs that read a file this run read: the runs it can be compared with, newest first."""
+    job = await db.fetchone("SELECT job_id, flow_id, graph, document_id, document_name, pages, documents FROM jobs "
+                            "WHERE job_id = %s", (job_id,))
+    if job is None:
+        return None
+    ids = sorted({d.get("document_id") for d in planner.job_documents(job).values() if d.get("document_id")})
+    rows = await db.fetch(
+        "SELECT job_id, flow_id, flow_name, flow_version, label, state, document_name, pages, submitted_at FROM jobs j "
+        "WHERE job_id <> %s AND state IN ('done', 'failed') AND (document_id = ANY(%s) OR EXISTS "
+        "(SELECT 1 FROM jsonb_each(j.documents) d WHERE d.value->>'document_id' = ANY(%s))) "
+        "ORDER BY submitted_at DESC LIMIT 50", (job_id, ids, ids))
+    return [dict(r, same_flow=bool(job.get("flow_id")) and r["flow_id"] == job.get("flow_id")) for r in rows]
+
+
+def _headline(c: dict) -> dict:
+    r, t = c["references"], c["totals"]
+    return {"job_id": c["job_id"], "state": c["state"], "flow_name": c.get("flow_name"), "flow_version": c.get("flow_version"),
+            "label": c.get("label"), "submitted_at": c.get("submitted_at"),
+            "references": r["in_text"] + r["in_data"], "references_sound": r["in_text_sound"] + r["in_data_sound"],
+            "pages": sum(x["pages"] for x in c["coverage"]),
+            "pages_never_cited": sum(len(x["never_cited"]) for x in c["coverage"]),
+            "lines_without_reference": c["lines_without_reference"]["count"],
+            "output_tokens": sum(s["output_tokens"] for s in c["steps"]),
+            "calls": t["calls"], "sent_again": t["sent_again"], "cut_off": t["cut_off"], "failed": t["failed"]}
+
+
+async def compare_jobs(db: Db, a_id: str, b_id: str) -> dict | None:
+    """Two runs of the same file, side by side: which pages one refers to and the other does not, in the outputs
+    a reader sees and step by step. A page a step refers to in one run only shows where the two runs parted:
+    in the steps that read the pages, or in the steps that write from what was read.
+
+    Raises ValueError when the two runs share no file. None when either run is not there."""
+    a, b = await check_job(db, a_id), await check_job(db, b_id)
+    if a is None or b is None:
+        return None
+    files_a = {x["file_id"]: x for x in a["coverage"] if x.get("file_id")}
+    files_b = {x["file_id"]: x for x in b["coverage"] if x.get("file_id")}
+    common = [f for f in files_a if f in files_b]
+    if not common:
+        raise ValueError("These two runs did not read the same file.")
+
+    def only(x: set[int], y: set[int]) -> dict:
+        d = sorted(x - y)
+        return {"count": len(d), "ranges": flows_ranges(d)}
+
+    files = []
+    for f in common:
+        xa, xb = files_a[f], files_b[f]
+        every = set(range(1, int(xa["pages"]) + 1))
+        ca, cb = every - set(xa["never_cited"]), every - set(xb["never_cited"])
+        neither = sorted(every - ca - cb)
+        files.append({"file": xa.get("file") or xa.get("input"), "file_id": f, "pages": xa["pages"],
+                      "both": len(ca & cb), "only_a": only(ca, cb), "only_b": only(cb, ca),
+                      "neither": {"count": len(neither), "ranges": flows_ranges(neither)}})
+
+    # Steps are matched by their id in the flow, then by title (two versions of a flow, or two flows).
+    sa, sb = {s["node_id"]: s for s in a["steps"]}, {s["node_id"]: s for s in b["steps"]}
+    by_title_b = {s["step"]: s for s in b["steps"]}
+    used: set[str] = set()
+    steps = []
+    for s in a["steps"]:
+        o = sb.get(s["node_id"]) or by_title_b.get(s["step"])
+        if o is not None and o["node_id"] in used:
+            o = None
+        if o is not None:
+            used.add(o["node_id"])
+        steps.append((s, o))
+    steps += [(None, o) for o in b["steps"] if o["node_id"] not in used]
+    out_steps = []
+    for s, o in steps:
+        pa = {(f, p) for f in common for p in ((s or {}).get("pages") or {}).get(f, [])}
+        pb = {(f, p) for f in common for p in ((o or {}).get("pages") or {}).get(f, [])}
+        diff = []
+        for f in common:
+            x, y = {p for g, p in pa if g == f}, {p for g, p in pb if g == f}
+            if x != y:
+                diff.append({"file": files_a[f].get("file") or files_a[f].get("input"), "only_a": only(x, y), "only_b": only(y, x)})
+        side = lambda v, n: None if v is None else {"references": v["references"], "output_tokens": v["output_tokens"],  # noqa: E731
+                                                    "calls": v["calls"], "pages": n}
+        out_steps.append({"step": (s or o)["step"], "shown": bool((s or o)["shown"]), "a": side(s, len(pa)), "b": side(o, len(pb)),
+                          "only_a": len(pa - pb), "only_b": len(pb - pa), "differences": diff})
+
+    return {"a": _headline(a), "b": _headline(b),
+            "same_flow": bool(a.get("flow_id")) and a.get("flow_id") == b.get("flow_id"),
+            "same_version": bool(a.get("flow_id")) and a.get("flow_id") == b.get("flow_id") and a.get("flow_version") == b.get("flow_version"),
+            "several_files": len(common) > 1, "files": files, "steps": out_steps}
 
 
 def flows_ranges(pages: Any) -> str:

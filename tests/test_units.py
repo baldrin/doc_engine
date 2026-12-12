@@ -689,3 +689,60 @@ def test_page_references_are_found_as_the_results_screen_finds_them():
     assert [(r["name"], r["pages"]) for r in citations("[ORIGINAL DOCUMENT PAGE 3]")[0]["refs"]] == [("", [3])]
     text = "### Heading\n\nThe patient was started on ustekinumab in the autumn after two earlier agents failed.\n- Calprotectin rose to 890 [p. 15].\n| Test | Value | 15 |\nNAME: x\nNOTE: Infliximab reason stopped: \"loss of response\" (p. 8); no reason stated (p. 22).\n"
     assert uncited_lines(text) == ["The patient was started on ustekinumab in the autumn after two earlier agents failed."]
+
+
+def test_two_runs_of_one_file_are_compared_page_by_page_and_step_by_step():
+    """The first run's reading step skipped page 3 and its writer left out page 2; the second run has both."""
+    import asyncio
+    from doc_engine import checks
+
+    graph = {"nodes": [
+        {"id": "src", "type": "source", "data": {"title": "Record"}},
+        {"id": "read", "type": "step", "data": {"title": "Read", "output": {"type": "schema", "fields": []}}},
+        {"id": "write", "type": "step", "data": {"title": "Write", "output": {"type": "text"}}},
+        {"id": "out", "type": "output", "data": {"title": "Summary"}},
+    ], "edges": [
+        {"id": "e1", "source": "src", "target": "read", "data": {"instruction": "map", "window": 2}},
+        {"id": "e2", "source": "read", "target": "write", "data": {"instruction": "reduce"}},
+        {"id": "e3", "source": "write", "target": "out", "data": {}},
+    ]}
+
+    def run(read_pages: list[list[int]], text: str) -> list[dict]:
+        rows = [{"task_id": i + 1, "node_id": "read", "state": "done", "pages": w, "payload": {"src": "src"}, "output_text": None,
+                 "output_data": {"rows": [{"fact": "x", "page": p} for p in found]}, "output_tokens": 100, "attempts": 0,
+                 "rejections": 0, "stop_reason": "end_turn", "error": None}
+                for i, (w, found) in enumerate(zip([[1, 2], [3, 4]], read_pages))]
+        rows.append({"task_id": 9, "node_id": "write", "state": "done", "pages": [1, 2, 3, 4], "payload": {"src": "src"},
+                     "output_text": text, "output_data": None, "output_tokens": 50, "attempts": 0, "rejections": 0,
+                     "stop_reason": "end_turn", "error": None})
+        return rows
+
+    runs = {"job_a": run([[1, 2], [4]], "A fact from the first page of the record is stated here [p. 1].\nAnother [p. 4]."),
+            "job_b": run([[1, 2], [3, 4]], "A fact from the first page of the record is stated here [p. 1].\nMore [pp. 2-4].")}
+
+    class Db:
+        async def fetchone(self, sql, params=()):
+            jid = params[0]
+            if jid not in runs:
+                return None
+            return {"job_id": jid, "state": "done", "graph": graph, "document_id": "doc_1", "document_name": "r.pdf", "pages": 4,
+                    "documents": {}, "flow_id": "flow_1", "flow_name": "F", "flow_version": 1, "label": "", "submitted_at": None}
+
+        async def fetch(self, sql, params=()):
+            return runs[params[0]] if "FROM tasks" in sql else []
+
+    c = asyncio.run(checks.compare_jobs(Db(), "job_a", "job_b"))
+    assert c["same_flow"] and c["same_version"] and not c["several_files"]
+    assert (c["a"]["references"], c["a"]["references_sound"], c["a"]["pages_never_cited"]) == (5, 5, 2)
+    assert (c["b"]["references"], c["b"]["references_sound"], c["b"]["pages_never_cited"]) == (8, 8, 0)
+    f = c["files"][0]
+    assert f["both"] == 2 and f["only_a"]["count"] == 0 and f["only_b"] == {"count": 2, "ranges": "2-3"} and f["neither"]["count"] == 0
+    read, write = c["steps"]
+    # page 3 was read in the second run only: the runs parted in the reading step
+    assert read["step"] == "Read" and not read["shown"] and (read["only_a"], read["only_b"]) == (0, 1)
+    assert read["differences"][0]["only_b"]["ranges"] == "3"
+    # page 2 was read in both and written in the second only: left out when writing
+    assert write["shown"] and (write["only_a"], write["only_b"]) == (0, 2) and write["differences"][0]["only_b"]["ranges"] == "2-3"
+    assert (write["a"]["output_tokens"], read["b"]["references"]) == (50, 4)
+    # a run that is not there, and two runs of different files
+    assert asyncio.run(checks.compare_jobs(Db(), "job_a", "nope")) is None

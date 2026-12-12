@@ -27,8 +27,11 @@ if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='doceng
 fi
 
 # 4. Python environment
-if [ ! -d .venv ]; then python3 -m venv .venv; fi
-. .venv/bin/activate
+# An environment that is already active (one built into the container image, for example) is used as it is.
+if [ -z "${VIRTUAL_ENV:-}" ]; then
+  if [ ! -d .venv ]; then python3 -m venv .venv; fi
+  . .venv/bin/activate
+fi
 pip install -q -r requirements.txt
 
 # 5. Config for local development (kept out of git)
@@ -46,7 +49,7 @@ python -m doc_engine samples
 
 echo
 echo "ready. In your shell, still run:"
-echo "  . .venv/bin/activate"
+echo "  . .venv/bin/activate        (not needed when the image has its own environment)"
 echo "  export PGPASSWORD=docengine"
 echo "  export DATABRICKS_TOKEN='dapi...'"
 echo "then:  python -m doc_engine preflight   and   python -m doc_engine serve"

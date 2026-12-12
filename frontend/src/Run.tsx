@@ -4,7 +4,7 @@ import {
   Position, ReactFlow, ReactFlowProvider,
 } from "@xyflow/react";
 import {
-  api, AppConfig, EngineEvent, fmtClock, fmtInt, fmtK, fmtSecs, INSTRUCTION_COLOR, Job, modelLabel, navigate, pageRanges, Quota,
+  api, AppConfig, EngineEvent, fmtClock, fmtInt, fmtK, fmtSecs, fmtWhen, INSTRUCTION_COLOR, Job, modelLabel, navigate, pageRanges, Quota,
   QuotaModel, useConfig,
 } from "./lib";
 import { Icon, Link, Modal, toast, TopBar } from "./ui";
@@ -273,6 +273,20 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
   const [c, setC] = useState<any | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => { api(`/api/jobs/${jobId}/checks`).then(setC).catch((e: any) => setErr(e.message || "Could not be loaded.")); }, [jobId]);
+  // Another run of the same file, to set beside this one.
+  const [others, setOthers] = useState<any[]>([]);
+  const [other, setOther] = useState("");
+  const [cmp, setCmp] = useState<any | null>(null);
+  const [cmpErr, setCmpErr] = useState("");
+  useEffect(() => { api<any[]>(`/api/jobs/${jobId}/checks/others`).then(setOthers).catch(() => setOthers([])); }, [jobId]);
+  useEffect(() => {
+    setCmp(null); setCmpErr("");
+    if (!other) return;
+    let live = true;
+    api(`/api/jobs/${jobId}/checks/compare?other=${encodeURIComponent(other)}`)
+      .then((x) => { if (live) setCmp(x); }).catch((e: any) => { if (live) setCmpErr(e.message || "Could not be compared."); });
+    return () => { live = false; };
+  }, [jobId, other]);
   const pct = (a: number, b: number) => (b ? `${Math.floor((a / b) * 1000) / 10}%` : "none");
   return (
     <Modal title="Checks on this run" onClose={onClose} wide>
@@ -290,6 +304,60 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
               <div><b className={c.lines_without_reference.count ? "warn" : "ok"}>{fmtInt(c.lines_without_reference.count)}</b><span>lines without a reference</span><small>in the outputs</small></div>
               <div><b className={t.failed || t.cut_off ? "warn" : "ok"}>{fmtInt(t.sent_again)}</b><span>calls sent again</span><small>{fmtInt(t.cut_off)} cut off · {fmtInt(t.failed)} failed</small></div>
             </div>
+
+            <div className="sent-h">Beside another run of the same file</div>
+            {!others.length ? <p className="empty">No other finished run has read this file. Run it again to see how far two runs agree.</p> : (
+              <select className="select" value={other} onChange={(e) => setOther(e.target.value)} aria-label="The run to compare with" style={{ maxWidth: 560 }}>
+                <option value="">Choose a run to compare with…</option>
+                {others.map((o: any) => (
+                  <option key={o.job_id} value={o.job_id}>{fmtWhen(o.submitted_at)} · {o.flow_name}{o.flow_version ? ` v${o.flow_version}` : ""}{o.same_flow ? "" : " (another flow)"}{o.label ? ` · ${o.label}` : ""}{o.state === "failed" ? " · failed" : ""}</option>
+                ))}
+              </select>
+            )}
+            {cmpErr ? <p className="empty">{cmpErr}</p> : other && !cmp ? <p className="empty">Comparing…</p> : cmp ? (
+              <div className="checks-cmp">
+                {!cmp.same_flow ? <p className="hint">The other run used another flow, so the steps are matched by name where they can be.</p>
+                  : !cmp.same_version ? <p className="hint">The other run used another version of this flow, so some difference is expected.</p> : null}
+                <table className="table" style={{ fontSize: 12 }}>
+                  <thead><tr><th></th><th className="num">This run</th><th className="num">The other run</th></tr></thead>
+                  <tbody>
+                    <tr><td>Started</td><td className="num">{fmtWhen(cmp.a.submitted_at)}</td><td className="num">{fmtWhen(cmp.b.submitted_at)}</td></tr>
+                    <tr><td>Page references, sound of all</td><td className="num">{fmtInt(cmp.a.references_sound)} of {fmtInt(cmp.a.references)}</td><td className="num">{fmtInt(cmp.b.references_sound)} of {fmtInt(cmp.b.references)}</td></tr>
+                    <tr><td>Pages nothing refers to</td><td className="num">{fmtInt(cmp.a.pages_never_cited)}</td><td className="num">{fmtInt(cmp.b.pages_never_cited)}</td></tr>
+                    <tr><td>Lines without a reference</td><td className="num">{fmtInt(cmp.a.lines_without_reference)}</td><td className="num">{fmtInt(cmp.b.lines_without_reference)}</td></tr>
+                    <tr><td>Output tokens written</td><td className="num">{fmtInt(cmp.a.output_tokens)}</td><td className="num">{fmtInt(cmp.b.output_tokens)}</td></tr>
+                    <tr><td>Calls sent again · cut off · failed</td><td className="num">{cmp.a.sent_again} · {cmp.a.cut_off} · {cmp.a.failed}</td><td className="num">{cmp.b.sent_again} · {cmp.b.cut_off} · {cmp.b.failed}</td></tr>
+                  </tbody>
+                </table>
+                <p style={{ margin: "8px 0 2px", fontWeight: 600 }}>Pages the outputs refer to in one run and not in the other</p>
+                {cmp.files.map((f: any, i: number) => (
+                  <div key={i} style={{ margin: "2px 0 6px" }}>
+                    {cmp.several_files ? <div className="hint">{f.file}</div> : null}
+                    {!f.only_a.count && !f.only_b.count ? <p style={{ margin: 0 }}>None: both runs refer to the same {fmtInt(f.both)} of {fmtInt(f.pages)} pages.</p> : (
+                      <>
+                        <p style={{ margin: "2px 0" }}>Only this run: {f.only_a.count ? <>pages <b>{f.only_a.ranges}</b> ({f.only_a.count})</> : "none"}</p>
+                        <p style={{ margin: "2px 0" }}>Only the other run: {f.only_b.count ? <>pages <b>{f.only_b.ranges}</b> ({f.only_b.count})</> : "none"}</p>
+                        <p className="hint" style={{ margin: "2px 0" }}>Both: {fmtInt(f.both)} of {fmtInt(f.pages)} pages{f.neither.count ? ` · neither: pages ${f.neither.ranges}` : ""}</p>
+                      </>
+                    )}
+                  </div>
+                ))}
+                <p style={{ margin: "8px 0 2px", fontWeight: 600 }}>Step by step</p>
+                <table className="table" style={{ fontSize: 12 }}>
+                  <thead><tr><th>Step</th><th className="num">References<br />this · other</th><th className="num">Output tokens<br />this · other</th><th className="num">Pages referred to<br />this · other</th><th>Pages only this run</th><th>Pages only the other run</th></tr></thead>
+                  <tbody>{cmp.steps.map((s: any, i: number) => {
+                    const v = (k: string) => `${s.a ? fmtInt(s.a[k]) : "–"} · ${s.b ? fmtInt(s.b[k]) : "–"}`;
+                    const list = (side: "only_a" | "only_b") => s.differences.filter((d: any) => d[side].count)
+                      .map((d: any) => `${cmp.several_files ? `${d.file}: ` : ""}${d[side].ranges}`).join("; ");
+                    return (
+                      <tr key={i}><td>{s.step}{s.shown ? "" : <span className="hint"> (not an output)</span>}</td><td className="num">{v("references")}</td><td className="num">{v("output_tokens")}</td><td className="num">{v("pages")}</td>
+                        <td>{s.only_a ? <><b>{list("only_a")}</b> ({s.only_a})</> : "none"}</td><td>{s.only_b ? <><b>{list("only_b")}</b> ({s.only_b})</> : "none"}</td></tr>
+                    );
+                  })}</tbody>
+                </table>
+                <p className="hint">How to read it: a page that a reading step refers to in one run only was read differently. A page the reading steps agree on, and a writing step refers to in one run only, was left out when writing. Neither says which run is right: open the page.</p>
+              </div>
+            ) : null}
 
             <div className="sent-h">Page references that are not sound ({fmtInt(r.unsound_count)})</div>
             {!r.unsound_count ? <p className="empty">Every reference names a page its call was shown.</p> : (
