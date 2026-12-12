@@ -1008,14 +1008,14 @@ function BuilderInner({ flowId }: { flowId: string }) {
   return (
     <BuilderCtx.Provider value={ctx}>
       <div className="screen" style={{ height: "100%" }} onClick={() => menu && setMenu(null)}>
-        <TopBar
+        <TopBar pinned
           crumbs={<><Link to="/">Document Engine</Link><span>/</span><Link to="/">Flows</Link></>}
-          title={<input className="title-input" aria-label="Flow name" value={name} size={Math.max(6, name.length)} onChange={(e) => setName(e.target.value)} />}
+          title={<input className="title-input" aria-label="Flow name" title={name} value={name} size={Math.max(6, name.length)} onChange={(e) => setName(e.target.value)} />}
           badge={<>{badge}<span className="hint" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : ""}</span>{saved === "conflict" && <span className="hint" role="alert" style={{ color: "var(--red, #b3261e)", fontWeight: 600 }}>Changed somewhere else. Your edits here are not being saved. <button className="btn" onClick={() => window.location.reload()}>Reload</button></span>}</>}
           middle={
             <div className="estimate" title="Estimated from each step's settings, and from real calls once a step has run.">
               <Icon name="chart" color="var(--text-2)" />
-              <span>Estimate for</span>
+              <span className="est-label">Estimate for</span>
               {multi ? (
                 <span title="Choose the file for each source on its block">{sourceNodes.length} files · {fmtInt(estimate?.pages ?? 0)} pages</span>
               ) : !sourceNodes.length ? (
@@ -1026,10 +1026,11 @@ function BuilderInner({ flowId }: { flowId: string }) {
                   {docs.map((d) => <option key={d.document_id} value={d.document_id}>{docSize(d)} · {d.name}</option>)}
                 </select>
               )}
-              {sourceNodes.length && !allChosen ? <span>{multi ? "choose a file for every source to see the figures" : "to see the figures"}</span> : <>
-                <strong>{estimate ? `${fmtInt(estimate.calls)} calls` : "…"}</strong><span className="dot">·</span>
-                <strong>{estimate ? `~${fmtK(estimate.output_tokens)} output tokens` : "…"}</strong><span className="dot">·</span>
-                <strong>{estimate ? `about ${fmtCost(estimate.cost)}` : "…"}</strong>
+              {/* Each figure has a slot of its own width, so the buttons beside it stay where they are as figures change. */}
+              {sourceNodes.length && !allChosen ? <span className="est-msg">{multi ? "choose a file for every source to see the figures" : "to see the figures"}</span> : <>
+                <span className="est-calls"><strong className="est-n">{estimate ? `${fmtInt(estimate.calls)} calls` : "…"}</strong><span className="dot">·</span></span>
+                <span className="est-tokens"><strong className="est-n">{estimate ? `~${fmtK(estimate.output_tokens)} output tokens` : "…"}</strong><span className="dot">·</span></span>
+                <span className="est-cost"><strong className="est-n">{estimate ? `about ${fmtCost(estimate.cost)}` : "…"}</strong></span>
               </>}
             </div>
           }>

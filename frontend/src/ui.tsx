@@ -50,13 +50,14 @@ export function Link({ to, children, className }: { to: string; children: ReactN
   );
 }
 
-export function TopBar({ crumbs, title, badge, children, middle }: {
-  crumbs: ReactNode; title: ReactNode; badge?: ReactNode; children?: ReactNode; middle?: ReactNode;
+/** `pinned`: the buttons keep their place whatever the name and the middle hold; the name gives way first. */
+export function TopBar({ crumbs, title, badge, children, middle, pinned }: {
+  crumbs: ReactNode; title: ReactNode; badge?: ReactNode; children?: ReactNode; middle?: ReactNode; pinned?: boolean;
 }) {
   const path = usePath();
   const theme = useTheme();
   return (
-    <header className="topbar">
+    <header className={pinned ? "topbar pinned" : "topbar"}>
       <div className="brand">
         <button className="logo" aria-label="Document Engine home" onClick={() => navigate("/")}>
           <Icon name="logo" size={18} color="#fff" />

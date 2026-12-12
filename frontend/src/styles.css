@@ -168,6 +168,35 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid
 .estimate strong { color: var(--text); }
 .estimate .dot { color: var(--faint); }
 .estimate select { border: none; background: transparent; font-size: 12px; color: var(--text-2); padding: 0; max-width: 190px; }
+.estimate .est-calls, .estimate .est-tokens, .estimate .est-cost { display: inline-flex; align-items: center; gap: 8px; }
+.estimate .est-n { font-variant-numeric: tabular-nums; }
+/* A header whose buttons keep their place. One row; the name is cut short first, then the estimate says less.
+   Below 1040px there is no room for one row and the header wraps as the others do. */
+@media (min-width: 1040px) {
+  .topbar.pinned { flex-wrap: nowrap; }
+  .topbar.pinned .brand { flex: 1 1 0; min-width: 170px; }
+  .topbar.pinned .title-row { flex-wrap: nowrap; }
+  .topbar.pinned .title-row > * { flex: 0 0 auto; }
+  .topbar.pinned .title-input { flex: 0 1 auto; min-width: 110px; text-overflow: ellipsis; }
+  .topbar.pinned .title-row > [role="alert"] { flex: 0 1 auto; min-width: 0; }
+  .topbar.pinned .nav, .topbar.pinned .actions { flex: 0 0 auto; }
+  .topbar.pinned .actions { flex-wrap: nowrap; }
+  .topbar.pinned .estimate { flex: 0 0 auto; flex-wrap: nowrap; white-space: nowrap; }
+  .topbar.pinned .estimate select { width: 170px; max-width: 170px; text-overflow: ellipsis; }
+  .topbar.pinned .estimate .est-n { display: inline-block; }
+  .topbar.pinned .estimate .est-calls .est-n { min-width: 7.5ch; }
+  .topbar.pinned .estimate .est-tokens .est-n { min-width: 16.5ch; }
+  .topbar.pinned .estimate .est-cost .est-n { min-width: 9.5ch; }
+  .topbar.pinned .estimate .est-msg { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+}
+/* On a narrower window the estimate says less, a step at a time, so the name keeps room and nothing wraps.
+   The full estimate is always in the panel on the right when no block is selected. */
+@media (min-width: 1040px) and (max-width: 2099px) { .topbar.pinned .estimate .est-label { display: none; } }
+@media (min-width: 1040px) and (max-width: 1899px) { .topbar.pinned .estimate .est-tokens { display: none; } }
+@media (min-width: 1040px) and (max-width: 1539px) { .topbar.pinned .estimate select { width: 110px; max-width: 110px; } }
+@media (min-width: 1040px) and (max-width: 1479px) { .topbar.pinned .estimate .est-calls { display: none; } }
+@media (min-width: 1040px) and (max-width: 1389px) { .topbar.pinned .estimate select, .topbar.pinned .estimate > span:not([class]) { display: none; } }
+@media (min-width: 1040px) and (max-width: 1259px) { .topbar.pinned .estimate { display: none; } }
 
 /* ---------------------------------------------------------------- builder */
 .builder { display: flex; flex: 1 1 auto; min-height: 0; align-items: stretch; }
