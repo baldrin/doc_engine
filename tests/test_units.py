@@ -888,57 +888,62 @@ def test_review5_a_reference_that_arrives_through_another_step_is_sound():
 
 # ------------------------------------------------------------ a step that runs only if (the gate)
 
-def _gated_graph(run_if: dict) -> dict:
+def _gated_graph(rule: dict, source: str = "decide", over: str | None = None) -> dict:
     schema = {"type": "schema", "fields": [{"name": "route", "type": "enum", "values": ["URGENT", "ROUTINE"]},
                                            {"name": "rows", "type": "table", "columns": ["a"]}]}
-    step = lambda nid, title, out, extra=None: {"id": nid, "type": "step", "data": {  # noqa: E731
-        "title": title, "model": "sonnet", "max_tokens": 500, "system": "s", "instructions": "i", "output": out, **(extra or {})}}
+    step = lambda nid, title, out: {"id": nid, "type": "step", "data": {  # noqa: E731
+        "title": title, "model": "sonnet", "max_tokens": 500, "system": "s", "instructions": "i", "output": out}}
+    cond = {"role": "condition", "rule": rule, **({"over": over} if over else {})}
     return {"nodes": [
         {"id": "src", "type": "source", "data": {"title": "Fax"}},
         step("decide", "Decide", schema),
-        step("extra", "Extra work", {"type": "text", "fields": []}, {"run_if": run_if}),
+        step("extra", "Extra work", {"type": "text", "fields": []}),
         {"id": "o1", "type": "output", "data": {"title": "Decision"}}, {"id": "o2", "type": "output", "data": {"title": "Extra"}},
     ], "edges": [
         {"id": "e1", "source": "src", "target": "decide", "data": {"instruction": "map", "window": 50}},
         {"id": "e2", "source": "src", "target": "extra", "data": {"instruction": "map", "window": 50}},
         {"id": "e3", "source": "decide", "target": "o1", "data": {}}, {"id": "e4", "source": "extra", "target": "o2", "data": {}},
+        {"id": "c1", "source": source, "target": "extra", "data": cond},
     ]}
 
 
 def test_a_step_can_run_only_if_another_steps_result_matches():
     from doc_engine import flows
-    ok = {"step": "decide", "field": "route", "op": "not_equals", "value": "URGENT"}
+    ok = {"field": "route", "op": "not_equals", "value": "URGENT"}
     g = _gated_graph(ok)
     assert [p for p in flows.validate(g, ["sonnet"]) if p["level"] == "error"] == []
-    cond = flows.run_condition(flows.nodes_by_id(g)["extra"])
-    assert cond == {**ok, "over": "any"}
+    cond = flows.run_condition(g, "extra")
+    assert cond == {**ok, "step": "decide", "over": "any", "edge_id": "c1"} and flows.run_condition(g, "decide") is None
+    # the condition is a connection of its own kind: not what the step works through, and not a reference
+    assert flows.material_edge(g, "extra")["id"] == "e2" and flows.reference_edges(g, "extra") == []
     assert flows.condition_holds(cond, [{"route": "ROUTINE"}]) and not flows.condition_holds(cond, [{"route": "URGENT"}])
     assert not flows.condition_holds(cond, [])                       # nothing to look at: it does not run
-    # over several results: any by default, all when asked
-    eq = {"step": "decide", "field": "route", "op": "equals", "value": "URGENT", "over": "any"}
+    eq = {"field": "route", "op": "equals", "value": "URGENT", "over": "any"}
     assert flows.condition_holds(eq, [{"route": "ROUTINE"}, {"route": "URGENT"}])
     assert not flows.condition_holds({**eq, "over": "all"}, [{"route": "ROUTINE"}, {"route": "URGENT"}])
+    assert flows.run_condition(_gated_graph(ok, over="all"), "extra")["over"] == "all"
     assert flows.describe_condition(cond, "Decide").startswith("Decide: route")
-    # the step that decides is waited for, and comes first, though no connection joins the two
-    assert "decide" in flows.needs(g, "extra") and [n["id"] for n in flows.conditioned_on(g, "decide")] == ["extra"]
+    # the step that decides comes first, and a step test of the conditioned step keeps it
     order = flows.topo_order(g)
     assert order.index("decide") < order.index("extra")
-    # a step test of the conditioned step keeps the step that decides
     assert "decide" in {n["id"] for n in flows.prune_to(g, "extra")["nodes"]}
     # a value input may be used in the condition
     g2 = _gated_graph({**ok, "value": "{{Skip when}}"})
     g2["inputs"] = [{"name": "Skip when", "type": "text", "default": "URGENT"}]
-    assert ("skip when", "Skip when", "extra", None) in flows.value_uses(g2)
-    assert flows.run_condition(flows.nodes_by_id(flows.apply_values(g2, {"Skip when": "ROUTINE"}))["extra"])["value"] == "ROUTINE"
+    assert ("skip when", "Skip when", "extra", "c1") in flows.value_uses(g2)
+    assert flows.run_condition(flows.apply_values(g2, {"Skip when": "ROUTINE"}), "extra")["value"] == "ROUTINE"
 
-    def errors(run_if):
-        return [p["message"] for p in flows.validate(_gated_graph(run_if), ["sonnet"]) if p["level"] == "error"]
+    def errors(rule, source="decide"):
+        return [p["message"] for p in flows.validate(_gated_graph(rule, source), ["sonnet"]) if p["level"] == "error"]
     assert any("no field named" in m for m in errors({**ok, "field": "nope"}))
+    assert any("choose the field" in m for m in errors({**ok, "field": ""}))
     assert any("is a table" in m for m in errors({**ok, "field": "rows"}))
-    assert any("no longer in the flow" in m for m in errors({**ok, "step": "gone"}))
-    assert any("cannot decide for itself" in m for m in errors({**ok, "step": "extra"}))
+    assert any("must come from a step" in m for m in errors(ok, source="src"))
     assert any("needs a value" in m for m in errors({**ok, "value": ""}))
-    # two steps that each wait for the other's decision are a loop
+    # a condition that closes a loop is a loop
     loop = _gated_graph(ok)
-    flows.nodes_by_id(loop)["decide"]["data"]["run_if"] = {"step": "extra", "field": "x", "op": "is_true"}
+    loop["edges"].append({"id": "c2", "source": "extra", "target": "decide", "data": {"role": "condition", "rule": {"field": "x", "op": "is_true"}}})
     assert any("loops back" in p["message"] for p in flows.validate(loop, ["sonnet"]))
+    two = _gated_graph(ok)
+    two["edges"].append({"id": "c3", "source": "decide", "target": "extra", "data": {"role": "condition", "rule": ok}})
+    assert any("more than one" in p["message"] for p in flows.validate(two, ["sonnet"]))

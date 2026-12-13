@@ -4,7 +4,7 @@ import {
   Position, ReactFlow, ReactFlowProvider,
 } from "@xyflow/react";
 import {
-  api, AppConfig, EngineEvent, fmtClock, fmtCost, fmtInt, fmtK, fmtSecs, fmtWhen, INSTRUCTION_COLOR, Job, modelLabel, navigate, pageRanges, Quota,
+  api, AppConfig, EngineEvent, fmtClock, fmtCost, fmtInt, fmtK, fmtSecs, fmtWhen, INSTRUCTION_COLOR, ruleText, Job, modelLabel, navigate, pageRanges, Quota,
   QuotaModel, useConfig,
 } from "./lib";
 import { Icon, Link, Modal, toast, TopBar } from "./ui";
@@ -12,7 +12,9 @@ import { Icon, Link, Modal, toast, TopBar } from "./ui";
 // ---------------------------------------------------------------- state built from events
 
 interface NState {
-  state: "idle" | "run" | "done" | "failed";
+  state: "idle" | "run" | "done" | "failed" | "skipped";
+  /** Why it did not run, when its condition did not hold or what it works through did not run. */
+  reason?: string;
   total: number;
   done: number;
   inflight: number;
@@ -130,6 +132,13 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
       if (n) n.inflight = Math.max(0, n.inflight - 1);
       say(`${title} · a lost call was returned to the queue`, C.orange);
       break;
+    case "step_skipped":
+      if (n) {
+        n.state = "skipped"; n.reason = d.reason;
+        // The condition is said once, by the step it belongs to; what follows it is only marked.
+        if (!d.output && !/ did not run/.test(String(d.reason || "").split(", because ")[0])) say(`${title} · not run: ${d.reason}`, C.orange);
+      }
+      break;
     case "step_done":
       if (n) {
         n.state = "done";
@@ -182,14 +191,15 @@ function RunNode({ id, type, data }: NodeProps<Node<any>>) {
     : single ? Math.min(95, (n.tokens / Math.max(1, data.expected_output || data.max_tokens * 0.6)) * 100)
     : n.total ? (n.done / n.total) * 100 : 0;
   const status = n.state === "idle" ? "Waiting"
+    : n.state === "skipped" ? "Not run"
     : n.state === "failed" ? "Failed"
     : type === "source" ? "Ready"
     : type === "output" ? (n.state === "done" ? "Ready" : "Saving")
     : n.state === "done" ? (n.total === 0 ? "Skipped" : `${fmtInt(n.done)} done`)
     : single ? (n.tokens ? `${fmtInt(n.tokens)} tok` : "Working") : `${fmtInt(n.done)} / ${fmtInt(n.total)}`;
-  const sColor = n.state === "idle" ? "var(--faint)" : n.state === "done" ? C.green : n.state === "failed" ? C.red : color;
+  const sColor = n.state === "idle" ? "var(--faint)" : n.state === "skipped" ? C.orange : n.state === "done" ? C.green : n.state === "failed" ? C.red : color;
   return (
-    <div className={`rnode t-${type} ${n.state}`} style={{ ["--c" as any]: color, ["--g" as any]: mix(color, 40) }}>
+    <div className={`rnode t-${type} ${n.state}`} title={n.state === "skipped" ? `Not run: ${n.reason || ""}` : undefined} style={{ ["--c" as any]: color, ["--g" as any]: mix(color, 40) }}>
       {type !== "source" ? <Handle type="target" position={Position.Left} className="rport" isConnectable={false} /> : null}
       <div className="top">
         <span className="lab">{type === "source" ? "SOURCE" : type === "output" ? "OUTPUT" : "STEP"}</span>
@@ -216,16 +226,21 @@ function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   const tn = ctx.st.nodes[target];
   const sn = ctx.st.nodes[source];
-  const ref = data?.role === "reference";      // sent whole with every call of the target step
+  const cond = data?.role === "condition";     // decides whether the target step runs
+  const ref = data?.role === "reference" || cond;      // neither carries items; both are drawn as a side line
   const ins: string | undefined = ref ? undefined : data?.instruction;
-  const color = ref ? "var(--muted)" : ins ? INS(ins) : C.green;
-  const bright = ref ? "var(--ins-ref)" : ins === "reduce" ? "var(--ins-reduce)" : ins === "filter" ? "var(--ins-filter)" : "var(--ins-map)";
+  const color = cond ? "var(--ins-cond)" : ref ? "var(--muted)" : ins ? INS(ins) : C.green;
+  const bright = cond ? "var(--ins-cond)" : ref ? "var(--ins-ref)" : ins === "reduce" ? "var(--ins-reduce)" : ins === "filter" ? "var(--ins-filter)" : "var(--ins-map)";
   const st = !tn ? "idle" : tn.state === "run" ? "run" : tn.state === "done" ? "done" : "idle";
   const active = st === "run";
   let title = "", line = "";
-  if (ref) {
+  if (cond) {
+    title = "Run only if";
+    const rule = `${data?.over === "all" ? "every " : ""}${ruleText(data?.rule)}`;
+    line = sn?.state === "skipped" ? "not decided" : sn?.state !== "done" ? rule : tn?.state === "skipped" ? `${rule}: no` : `${rule}: yes`;
+  } else if (ref) {
     title = "Reference";
-    line = sn?.state !== "done" ? "waiting for it" : st === "idle" ? "ready" : st === "run" ? "on every call" : "used";
+    line = sn?.state === "skipped" ? "did not run" : sn?.state !== "done" ? "waiting for it" : st === "idle" ? "ready" : st === "run" ? "on every call" : "used";
   } else if (ins === "map") {
     title = `Map ${data.window ?? 1} / ${data.overlap ?? 0}`;
     line = tn?.total ? `${fmtInt(tn.done)} / ${fmtInt(tn.total)} ${(data.window ?? 1) > 1 ? "windows" : "pages"}` : "waiting";
@@ -689,7 +704,9 @@ function RunInner({ jobId }: { jobId: string }) {
     })
     : quota.models.filter((q) => usedModels.includes(q.model));
   const lane = !replay && quota ? quota.models.reduce((a, q) => a + q.ready_interactive, 0) : 0;
-  const outputs = (job.graph?.nodes || []).filter((n) => n.type === "output").length;
+  const outputNodes = (job.graph?.nodes || []).filter((n) => n.type === "output");
+  const notWritten = outputNodes.filter((n) => shown.nodes[n.id]?.state === "skipped").length;    // their step did not run
+  const outputs = outputNodes.length - notWritten;
   const multi = Object.keys(job.documents || {}).length > 1;
   const ctx: RunCtxT = { st: shown, cfg, docName: job.document_name, pages: job.pages, docs: job.documents || {}, multi };
 
@@ -749,7 +766,7 @@ function RunInner({ jobId }: { jobId: string }) {
                   <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 auto", minWidth: 0 }}>
                     <h3>{complete ? "Run complete" : view === "failed" ? "Run failed" : "Run cancelled"}</h3>
                     <p>{fmtInt(shown.calls)} calls · {shown.rejections} rejections · {fmtClock(clock)}{job.cost != null && !replay ? ` · ${fmtCost(job.cost)}${settling ? " so far" : ""}` : ""}</p>
-                    <p>{complete ? `${outputs} output${outputs === 1 ? "" : "s"} ready` : shown.error}</p>
+                    <p>{complete ? `${outputs} output${outputs === 1 ? "" : "s"} ready${notWritten ? ` · ${notWritten} not written (a step did not run)` : ""}` : shown.error}</p>
                   </div>
                   {complete && !replay ? <button className="btn primary" onClick={() => navigate(`/runs/${jobId}/results`)}>Results</button> : null}
                 </div>

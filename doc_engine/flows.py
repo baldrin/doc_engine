@@ -73,7 +73,7 @@ def outgoing(graph: dict, node_id: str) -> list[dict]:
 def edge_data(edge: dict, source_type: str) -> dict:
     """Edge settings with defaults filled in."""
     d = dict(edge.get("data") or {})
-    d["role"] = "reference" if d.get("role") == "reference" else "material"
+    d["role"] = d.get("role") if d.get("role") in ("reference", "condition") else "material"
     d.setdefault("instruction", "map")
     d.setdefault("window", 1)
     d.setdefault("overlap", 0)
@@ -88,17 +88,30 @@ def is_reference(edge: dict) -> bool:
     return (edge.get("data") or {}).get("role") == "reference"
 
 
-def run_condition(node: dict | None) -> dict | None:
-    """The condition a step runs under, or None when it always runs:
-    {"step": the id of the step that decides, "field", "op", "value", "over": "any" | "all"}.
+def is_condition(edge: dict) -> bool:
+    return (edge.get("data") or {}).get("role") == "condition"
 
-    The deciding step's result is looked at when it has finished. If it made several calls (a Map), the condition
-    holds when any of their results matches ("any") or when every one does ("all")."""
-    c = ((node or {}).get("data") or {}).get("run_if")
-    if not isinstance(c, dict) or not c.get("step"):
+
+def condition_edges(graph: dict, node_id: str) -> list[dict]:
+    nodes = nodes_by_id(graph)
+    return [e for e in incoming(graph, node_id) if e["source"] in nodes and is_condition(e)]
+
+
+def run_condition(graph: dict, node_id: str) -> dict | None:
+    """The condition a step runs under, or None when it always runs:
+    {"step": the id of the step that decides, "field", "op", "value", "over": "any" | "all", "edge_id"}.
+
+    It is drawn as a connection from the step that decides. That step's result is looked at when it has finished.
+    If it made several calls (a Map), the condition holds when any of their results matches ("any") or when every
+    one does ("all")."""
+    edges = condition_edges(graph, node_id)
+    if not edges:
         return None
-    return {"step": str(c["step"]), "field": str(c.get("field") or "").strip(), "op": c.get("op") or "equals",
-            "value": c.get("value"), "over": "all" if c.get("over") == "all" else "any"}
+    e = edges[0]
+    d = e.get("data") or {}
+    rule = d.get("rule") if isinstance(d.get("rule"), dict) else {}
+    return {"step": e["source"], "field": str(rule.get("field") or "").strip(), "op": rule.get("op") or "equals",
+            "value": rule.get("value"), "over": "all" if d.get("over") == "all" else "any", "edge_id": e.get("id")}
 
 
 def condition_holds(cond: dict, results: list[Any]) -> bool:
@@ -114,25 +127,9 @@ def describe_condition(cond: dict, deciding_title: str) -> str:
     return f"{many}{deciding_title}: {describe_rule(cond)}"
 
 
-def conditioned_on(graph: dict, node_id: str) -> list[dict]:
-    """The steps whose condition is decided by this node."""
-    return [n for n in graph.get("nodes", []) if n.get("type") == "step" and (run_condition(n) or {}).get("step") == node_id]
-
-
-def needs(graph: dict, node_id: str) -> list[str]:
-    """Every node this one waits for: what it works through, what it references, and the step that decides its
-    condition."""
-    nodes = nodes_by_id(graph)
-    out = [e["source"] for e in incoming(graph, node_id) if e["source"] in nodes]
-    cond = run_condition(nodes.get(node_id))
-    if cond and cond["step"] in nodes and cond["step"] not in out:
-        out.append(cond["step"])
-    return out
-
-
 def material_edges(graph: dict, node_id: str) -> list[dict]:
     nodes = nodes_by_id(graph)
-    return [e for e in incoming(graph, node_id) if e["source"] in nodes and not is_reference(e)]
+    return [e for e in incoming(graph, node_id) if e["source"] in nodes and not is_reference(e) and not is_condition(e)]
 
 
 def material_edge(graph: dict, node_id: str) -> dict | None:
@@ -406,10 +403,8 @@ def value_uses(graph: dict) -> list[tuple[str, str, str | None, str | None]]:
         d = n.get("data") or {}
         for text in (d.get("system"), d.get("instructions")):
             out += [(value_key(p), p, n["id"], None) for p in placeholders(text)]
-        for text in _rule_texts(run_condition(n)):
-            out += [(value_key(p), p, n["id"], None) for p in placeholders(text)]
     for e in graph.get("edges", []):
-        if (e.get("data") or {}).get("instruction") != "filter":
+        if (e.get("data") or {}).get("instruction") != "filter" and not is_condition(e):
             continue          # a rule left behind on a connection that is no longer a filter is not used
         for text in _rule_texts((e.get("data") or {}).get("rule")):
             out += [(value_key(p), p, e["target"], e["id"]) for p in placeholders(text)]
@@ -544,10 +539,6 @@ def apply_values(graph: dict, values: dict[str, Any]) -> dict:
         rule = (e.get("data") or {}).get("rule")
         if rule and "value" in rule:
             rule["value"] = [fill(x) for x in rule["value"]] if isinstance(rule["value"], list) else fill(rule["value"])
-    for n in g.get("nodes", []):
-        cond = (n.get("data") or {}).get("run_if")
-        if isinstance(cond, dict) and "value" in cond:
-            cond["value"] = [fill(x) for x in cond["value"]] if isinstance(cond["value"], list) else fill(cond["value"])
     return g
 
 
@@ -688,7 +679,7 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
             out.append(problem(f"{title} is a kind of block this version does not know ({n['type']}). Remove it.", n["id"]))
             continue
         refs = [e for e in inc if is_reference(e)]
-        mats = [e for e in inc if not is_reference(e)]
+        mats = [e for e in inc if not is_reference(e) and not is_condition(e)]
         if len(inc) == 0:
             out.append(problem(f"{title} has no input. Connect something to it.", n["id"]))
             continue
@@ -786,33 +777,41 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
     out += _validate_values(graph, nodes, max_value_chars)
 
     # conditions: a step that runs only if another step's result matches a rule
+    for e in graph.get("edges", []):
+        if is_condition(e) and nodes.get(e["target"], {}).get("type") != "step":
+            out.append(problem("A \"run only if\" connection must end at a step.", edge_id=e.get("id")))
     for n in steps:
-        cond = run_condition(n)
+        cond = run_condition(graph, n["id"])
         if cond is None:
             continue
         title = node_title(n)
+        eid = cond["edge_id"]
+        if len(condition_edges(graph, n["id"])) > 1:
+            out.append(problem(f"{title} has more than one \"run only if\" connection. A step takes one.", n["id"], eid))
         decider = nodes.get(cond["step"])
         if decider is None or decider.get("type") != "step":
-            out.append(problem(f"{title} runs only if a step that is no longer in the flow says so. Choose the step again, "
-                               f"or remove the condition.", n["id"]))
+            out.append(problem(f"{title}: a \"run only if\" connection must come from a step, whose result decides. "
+                               f"A file cannot decide.", n["id"], eid))
             continue
         if decider["id"] == n["id"]:
-            out.append(problem(f"{title} cannot decide for itself whether it runs. Choose another step.", n["id"]))
+            out.append(problem(f"{title} cannot decide for itself whether it runs. Choose another step.", n["id"], eid))
             continue
         dd = step_data(decider)
         fields = {str(f.get("name") or "").strip(): f for f in dd["output"].get("fields") or []} if dd["output"].get("type") == "schema" else {}
         if not fields:
             out.append(problem(f"{title} runs only if {node_title(decider)} says so, and {node_title(decider)} has no schema "
-                               f"output to look at. Give it one, or choose another step.", n["id"]))
+                               f"output to look at. Give it one, or choose another step.", n["id"], eid))
+        elif not cond["field"]:
+            out.append(problem(f"{title}: choose the field of {node_title(decider)} that decides whether it runs.", n["id"], eid))
         elif cond["field"] not in fields:
             out.append(problem(f"{title}: {node_title(decider)} has no field named \"{cond['field']}\". Choose a field of its "
-                               f"schema.", n["id"]))
+                               f"schema.", n["id"], eid))
         elif fields[cond["field"]].get("type") == "table":
-            out.append(problem(f"{title}: \"{cond['field']}\" is a table. A condition looks at a single value.", n["id"]))
+            out.append(problem(f"{title}: \"{cond['field']}\" is a table. A condition looks at a single value.", n["id"], eid))
         if cond["op"] not in RULE_OPS:
-            out.append(problem(f"{title}: its condition has a comparison the engine does not know.", n["id"]))
+            out.append(problem(f"{title}: its condition has a comparison the engine does not know.", n["id"], eid))
         elif cond["op"] not in ("is_true", "is_false") and cond["value"] in (None, "", []):
-            out.append(problem(f"{title}: its condition needs a value to compare with.", n["id"]))
+            out.append(problem(f"{title}: its condition needs a value to compare with.", n["id"], eid))
 
     # cycles
     if _has_cycle(graph, nodes):
@@ -829,9 +828,8 @@ def _has_cycle(graph: dict, nodes: dict[str, dict]) -> bool:
         if state.get(nid) == 2:
             return False
         state[nid] = 1
-        after = [e["target"] for e in outgoing(graph, nid)] + [n["id"] for n in conditioned_on(graph, nid)]
-        for t in after:
-            if t in nodes and visit(t):
+        for e in outgoing(graph, nid):
+            if e["target"] in nodes and visit(e["target"]):
                 return True
         state[nid] = 2
         return False
@@ -848,8 +846,9 @@ def topo_order(graph: dict) -> list[str]:
         if nid in seen:
             return
         seen.add(nid)
-        for before in needs(graph, nid):
-            visit(before)
+        for e in incoming(graph, nid):
+            if e["source"] in nodes:
+                visit(e["source"])
         order.append(nid)
 
     for n in nodes:
@@ -867,10 +866,7 @@ def prune_to(graph: dict, node_id: str) -> dict:
     feeders: dict[str, list[str]] = {}          # built once: looking the edges over for every block is quadratic
     for e in graph.get("edges", []):
         feeders.setdefault(e["target"], []).append(e["source"])
-    for n in graph.get("nodes", []):
-        cond = run_condition(n)
-        if cond:                                    # the step that decides whether this one runs is needed too
-            feeders.setdefault(n["id"], []).append(cond["step"])
+
     while todo:                       # the step, its material chain, and everything its references need
         cur = todo.pop()
         if cur in keep or cur not in nodes:

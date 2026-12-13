@@ -50,6 +50,7 @@
   --ins-filter: #b4500b;
   --ins-fold: #6b3fc9;
   --ins-ref: #4a5361;
+  --ins-cond: #8a6100;
   --ok-bg: #e3f6ea;
   --schema-bg: #fdf0e6;
   --schema-text: #9a4309;
@@ -98,6 +99,7 @@
   --ins-map: #8cb4ff;
   --ins-reduce: #5ed8c7;
   --ins-filter: #ffb26b;
+  --ins-cond: #f2c14e;
   --ins-fold: #c3aeff;
   --ins-ref: #c9d1dc;
   --ok-bg: rgba(61, 214, 140, 0.12);
@@ -203,6 +205,7 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid
 .problems-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .problems-ok { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ok); }
 /* The estimate, in the bar under the canvas. One line; its end is cut when the bar is narrow. */
+.rnode.skipped { opacity: .62; border-style: dashed; }
 .canvas-foot { flex-wrap: nowrap; }
 .canvas-foot > .problems-btn, .canvas-foot > .problems-ok { flex: 0 1 auto; min-width: 0; white-space: nowrap; }
 .canvas-foot > .zoom { flex: 0 0 auto; }

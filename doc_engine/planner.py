@@ -164,9 +164,8 @@ async def plan_from(conn: psycopg.AsyncConnection, cfg: Section, job: dict, node
     graph = job["graph"]
     nodes = flows.nodes_by_id(graph)
     seen: set[str] = set()
-    # What comes after it by a connection, and the steps whose condition it decides.
-    after = [e["target"] for e in flows.outgoing(graph, node_id)] + [n["id"] for n in flows.conditioned_on(graph, node_id)]
-    for target in after:
+    # What comes after it by a connection: what works through it, what references it, and the steps it decides for.
+    for target in [e["target"] for e in flows.outgoing(graph, node_id)]:
         if target in nodes and target not in seen:
             seen.add(target)
             await try_plan(conn, cfg, job, nodes[target])
@@ -180,7 +179,7 @@ async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, targe
     if edge is None:
         return
     needed = [edge["source"]] + [r["source"] for r in flows.reference_edges(graph, target["id"])]
-    cond = flows.run_condition(target) if target["type"] == "step" else None
+    cond = flows.run_condition(graph, target["id"]) if target["type"] == "step" else None
     waits_for = needed + ([cond["step"]] if cond and cond["step"] not in needed else [])
     cur = await conn.execute(
         "SELECT node_id, state, planned, items, title, skip_reason FROM job_steps WHERE job_id = %s AND node_id = ANY(%s)",

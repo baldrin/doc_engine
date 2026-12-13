@@ -30,8 +30,11 @@ export interface Rule {
   value?: any;
 }
 export interface EdgeData {
-  /** "material": what the step works through. "reference": sent whole with every call of the step. */
-  role?: "material" | "reference";
+  /** "material": what the step works through. "reference": sent whole with every call of the step.
+      "condition": the step runs only if the result of the step this comes from matches `rule`. */
+  role?: "material" | "reference" | "condition";
+  /** For a condition, when the deciding step gave several results: any of them, or every one. */
+  over?: "any" | "all";
   instruction?: Instruction;
   window?: number;
   overlap?: number;
@@ -319,9 +322,11 @@ export const INSTRUCTION_COLOR: Record<string, { line: string; text: string; bri
   filter: { line: "#C2570C", text: "var(--ins-filter)", bright: "#FF9A3C" },
   fold: { line: "#6B3FC9", text: "var(--ins-fold)", bright: "#A07CFF" },
   reference: { line: "#7A8494", text: "var(--ins-ref)", bright: "#B6C0CE" },
+  condition: { line: "#A8790B", text: "var(--ins-cond)", bright: "#F2C14E" },
   none: { line: "#9AA3AE", text: "var(--muted)", bright: "#3DD68C" },
 };
 export const isRef = (e: { data?: EdgeData | null }): boolean => e.data?.role === "reference";
+export const isCond = (e: { data?: EdgeData | null }): boolean => e.data?.role === "condition";
 
 export function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;

@@ -272,7 +272,8 @@ export default function Results({ jobId }: { jobId: string }) {
                   {out.items.some((i) => i.text) ? <button className="btn small" onClick={() => download(`${out.title}.md`, out.items.map((i) => i.text || "").join("\n\n"), "text/markdown")}><Icon name="download" />Text</button> : null}
                 </span>
               </div>
-              {!out.items.length ? <p className="empty">This output is empty. No items reached it.</p> : null}
+              {(out as any).skipped ? <p className="empty">This output was not written. {(out as any).skip_reason ? `${(out as any).skip_reason}.` : "The step that writes it did not run."}</p>
+                : !out.items.length ? <p className="empty">This output is empty. No items reached it.</p> : null}
               {out.format === "table" && out.table && out.items.some((i) => i.truncated) ? (
                 <div className="notice" style={{ marginBottom: 12 }}>At least one reply behind this table was cut off at the step's max output tokens, so rows may be missing. Raise it and run again.</div>
               ) : null}

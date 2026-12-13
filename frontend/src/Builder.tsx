@@ -6,7 +6,7 @@ import {
 } from "@xyflow/react";
 import {
   api, ApiError, AppConfig, defaultStep, Doc, EdgeData, Estimate, Field, Flow, fmtCost, fmtInt, fmtK, Graph,
-  INSTRUCTION_COLOR, Instruction, isRef, modelLabel, navigate, Problem, ruleText, StepData, uid, useConfig,
+  INSTRUCTION_COLOR, Instruction, isCond, isRef, modelLabel, navigate, Problem, ruleText, StepData, uid, useConfig,
   docSize, UPLOAD_ACCEPT, inputsFor, placeholder, placeholdersIn, renamePlaceholder, ValueInput, valueKey,
 } from "./lib";
 import ApiPanel from "./ApiPanel";
@@ -98,11 +98,15 @@ function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
   const { setEdges, setNodes } = useReactFlow();
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   const ref = data?.role === "reference";
-  const ins = ref ? undefined : data?.instruction;
+  const cond = data?.role === "condition";
+  const ins = ref || cond ? undefined : data?.instruction;
   const per = estimate?.per_node?.[target];
-  const color = INSTRUCTION_COLOR[ref ? "reference" : ins || "none"];
+  const color = INSTRUCTION_COLOR[cond ? "condition" : ref ? "reference" : ins || "none"];
   let title = "", sub = "";
-  if (ref) {
+  if (cond) {
+    title = "Run only if";
+    sub = `${data?.over === "all" ? "every " : ""}${ruleText(data?.rule)}`;
+  } else if (ref) {
     title = "Reference";
     sub = "whole, on every call";
   } else if (ins === "map") {
@@ -125,9 +129,9 @@ function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd}
-        style={{ stroke: color.line, strokeWidth: ref ? 1.75 : 2, strokeDasharray: ref ? "2 5" : ins === "filter" ? "6 4" : undefined }} />
+        style={{ stroke: color.line, strokeWidth: ref ? 1.75 : 2, strokeDasharray: cond ? "10 4 2 4" : ref ? "2 5" : ins === "filter" ? "6 4" : undefined }} />
       <EdgeLabelRenderer>
-        {ins || ref ? (
+        {ins || ref || cond ? (
           <button className={"edge-chip nodrag nopan" + (selectedEdge === id ? " on" : "")} onClick={select}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, borderColor: color.line }}>
             <span className="t" style={{ color: color.text }}>{title}</span>
@@ -244,11 +248,14 @@ function SchemaEditor({ fields, onChange, cfg }: { fields: Field[]; onChange: (f
 }
 
 interface RefInfo { id: string; title: string; fromSource: boolean }
+/** The connection that decides whether a step runs: the step it comes from, that step's fields, and its rule. */
+interface CondInfo { id: string; title: string; fields: Field[]; hasSchema: boolean; rule?: EdgeData["rule"]; over?: "any" | "all" }
 
-function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab, setTab, update, updateEdge, onTest, onDone, estimate, titleRef, inputs, onManageInputs, onViewOutputs }: {
+function StepPanel({ node, inEdge, upstream, refs, cond, updateCond, setRole, removeEdge, cfg, tab, setTab, update, updateEdge, onTest, onDone, estimate, titleRef, inputs, onManageInputs, onViewOutputs }: {
+  cond: CondInfo | null; updateCond: (patch: Partial<EdgeData>) => void;
   inputs: ValueInput[]; onManageInputs: () => void; onViewOutputs: () => void;
   node: FNode; inEdge: FEdge | null; upstream: FNode | null; cfg: AppConfig | null; tab: string; setTab: (t: string) => void;
-  refs: RefInfo[]; setRole: (edgeId: string, role: "material" | "reference") => void; removeEdge: (edgeId: string) => void;
+  refs: RefInfo[]; setRole: (edgeId: string, role: "material" | "reference" | "condition") => void; removeEdge: (edgeId: string) => void;
   update: (patch: Partial<StepData>) => void; updateEdge: (patch: Partial<EdgeData>) => void; onTest: () => void; onDone: () => void;
   estimate: Estimate | null; titleRef: React.RefObject<HTMLInputElement>;
 }) {
@@ -483,6 +490,50 @@ function StepPanel({ node, inEdge, upstream, refs, setRole, removeEdge, cfg, tab
             {per ? <p className="hint">For this file: {fmtInt(per.items_in)} items in, {fmtInt(per.calls)} calls, about {fmtK(per.output_tokens)} output tokens.</p> : null}
           </>
         )}
+          <div className="field">
+            <span className="label">Run only if</span>
+            {cond ? (() => {
+              const rule = cond.rule || { field: "", op: "equals", value: "" };
+              const set = (patch: any) => updateCond({ rule: { ...rule, ...patch } });
+              const f = cond.fields.find((x) => x.name === rule.field);
+              const noValue = rule.op === "is_true" || rule.op === "is_false";
+              return (
+                <>
+                  <div className="ref-row">
+                    <span className="who" title={`${cond.title} decides whether this step runs`}><Icon name="step" size={15} /><span>{cond.title}</span></span>
+                    <button className="btn small" title="Hand its output to this step instead, and always run" onClick={() => setRole(cond.id, "reference")}>Make reference</button>
+                    <button className="icon-btn" aria-label={`Remove the condition from ${cond.title}`} onClick={() => removeEdge(cond.id)}><Icon name="x" /></button>
+                  </div>
+                  {!cond.hasSchema ? <p className="hint" style={{ color: "var(--warn-text)" }}>{cond.title} needs a schema output for a condition to read.</p> : null}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <select className="select" aria-label="Field that decides" value={rule.field || ""} onChange={(e) => set({ field: e.target.value })}>
+                      <option value="">Choose a field</option>
+                      {cond.fields.filter((x) => x.type !== "table").map((x) => <option key={x.name} value={x.name}>{x.name}</option>)}
+                    </select>
+                    <select className="select" aria-label="Comparison for the condition" value={rule.op || "equals"} onChange={(e) => set({ op: e.target.value })}>
+                      {(cfg?.rule_ops || ["equals"]).map((o) => <option key={o} value={o}>{o.replace(/_/g, " ")}</option>)}
+                    </select>
+                  </div>
+                  {noValue ? null : f?.type === "enum" && rule.op !== "in" ? (
+                    <select className="select" aria-label="Value for the condition" value={rule.value ?? ""} onChange={(e) => set({ value: e.target.value })}>
+                      <option value="">Choose a value</option>
+                      {(f.values || []).map((v) => <option key={v} value={v}>{v}</option>)}
+                      {named.length ? <optgroup label="Sent with each run">{named.map((i) => <option key={i.name} value={placeholder(i.name)}>Input: {i.name}</option>)}</optgroup> : null}
+                    </select>
+                  ) : (
+                    <input className="input" aria-label="Value for the condition" placeholder="Value" value={rule.value ?? ""} onChange={(e) => set({ value: e.target.value })} />
+                  )}
+                  <div className="seg small" role="group" aria-label="When the deciding step gave several results">
+                    <button aria-pressed={cond.over !== "all"} onClick={() => updateCond({ over: "any" })}>Any result</button>
+                    <button aria-pressed={cond.over === "all"} onClick={() => updateCond({ over: "all" })}>Every result</button>
+                  </div>
+                  <p className="hint">This step waits for {cond.title}. When the condition does not hold it makes no calls, and it and whatever works through it are reported as not run, with this reason. The run still finishes. "Any result" and "Every result" differ only when {cond.title} made several calls.</p>
+                </>
+              );
+            })() : (
+              <p className="hint">Always runs. To run this step only when an earlier step's result says so: connect that step to this one, right-click the new connection and choose <strong>Run only if</strong>.</p>
+            )}
+          </div>
           <div className="field">
             <span className="label">References</span>
             {refs.map((r) => (
@@ -761,7 +812,15 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const selEdge = edges.find((e) => e.selected) || null;
   const focusNode = selNode || (selEdge ? nodes.find((n) => n.id === selEdge.target) || null : null);
   // The connection a block works through, and the references beside it.
-  const inEdge = focusNode ? edges.find((e) => e.target === focusNode.id && !isRef(e)) || null : null;
+  const inEdge = focusNode ? edges.find((e) => e.target === focusNode.id && !isRef(e) && !isCond(e)) || null : null;
+  const condEdge = focusNode ? edges.find((e) => e.target === focusNode.id && isCond(e)) || null : null;
+  const cond: CondInfo | null = (() => {
+    if (!condEdge) return null;
+    const s = nodes.find((n) => n.id === condEdge.source);
+    const out = s?.type === "step" ? (s.data as StepData).output : undefined;
+    return { id: condEdge.id, title: s?.data.title || "Block", fields: out?.type === "schema" ? (out.fields || []) : [],
+             hasSchema: out?.type === "schema", rule: condEdge.data?.rule, over: condEdge.data?.over };
+  })();
   const upstream = inEdge ? nodes.find((n) => n.id === inEdge.source) || null : null;
   const refs: RefInfo[] = focusNode ? edges.filter((e) => e.target === focusNode.id && isRef(e)).map((e) => {
     const s = nodes.find((n) => n.id === e.source);
@@ -787,10 +846,19 @@ function BuilderInner({ flowId }: { flowId: string }) {
     return { role: "reference", ...(Object.keys(settings).length ? { was: settings } : {}) } as EdgeData;
   };
   // Which connection a step works through. Making one the input turns the step's other connections into references.
-  const setRole = useCallback((edgeId: string, role: "material" | "reference") => {
+  const setRole = useCallback((edgeId: string, role: "material" | "reference" | "condition") => {
     setEdges((es) => {
       const me = es.find((e) => e.id === edgeId);
       if (!me) return es;
+      if (role === "condition") {
+        // The connection now decides whether its step runs. Its rule starts empty; the Input tab asks for it.
+        // A rule it had before (it was a condition, then a reference) comes back with it.
+        const { role: _r, was: before, rule: _x, over: _o, ...rest } = (me.data || {}) as any;
+        const { rule: oldRule, over: oldOver, ...kept } = { ...(before || {}), ...rest } as any;
+        return es.map((e) => (e.id !== edgeId ? e : { ...e, selected: true,
+          data: { role: "condition", rule: me.data?.rule || oldRule || { field: "", op: "equals", value: "" }, over: me.data?.over || oldOver || "any",
+                  ...(Object.keys(kept).length ? { was: kept } : {}) } as EdgeData }));
+      }
       const fromSource = nodes.find((n) => n.id === me.source)?.type === "source";
       return es.map((e) => {
         if (e.id === edgeId) {
@@ -801,7 +869,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
             : { ...was, role: "material", instruction: was.instruction || e.data?.instruction || (fromSource ? "map" : "reduce"), window: was.window ?? e.data?.window ?? 1, overlap: was.overlap ?? e.data?.overlap ?? 0 };
           return { ...e, data };
         }
-        if (role === "material" && e.target === me.target && !isRef(e)) return { ...e, data: asReference(e.data) };
+        if (role === "material" && e.target === me.target && !isRef(e) && !isCond(e)) return { ...e, data: asReference(e.data) };
         return e;
       });
     });
@@ -840,7 +908,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
     if (tgt.type === "output" && src.type !== "step") { toast("An output is fed by a step."); return; }
     if (src.type === "output") { toast("An output is the end of a flow."); return; }
     // A step works through one input. Anything else connected to it is a reference.
-    const asRef = tgt.type === "step" && existing.some((e) => !isRef(e));
+    const asRef = tgt.type === "step" && existing.some((e) => !isRef(e) && !isCond(e));
     const data: EdgeData = tgt.type === "output" ? {} : asRef ? { role: "reference" }
       : src.type === "source" ? (docFor(src.id)?.pages === 1 ? { instruction: "map", window: 1, overlap: 0 } : { instruction: "map", window: 4, overlap: 1 })
       : { instruction: "reduce" };
@@ -893,7 +961,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const errors = problems.filter((p) => p.level === "error");
   const warnings = problems.filter((p) => p.level !== "error");
   const decorated = useMemo(() => edges.map((e) => {
-    const color = INSTRUCTION_COLOR[isRef(e) ? "reference" : e.data?.instruction || "none"].line;
+    const color = INSTRUCTION_COLOR[isCond(e) ? "condition" : isRef(e) ? "reference" : e.data?.instruction || "none"].line;
     return { ...e, markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 } };
   }), [edges]);
   const ctx: Ctx = useMemo(() => ({
@@ -1133,7 +1201,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
 
           <aside className="props" aria-label="Properties">
             {focusNode?.type === "step" ? (
-              <StepPanel key={focusNode.id} node={focusNode} inEdge={inEdge} upstream={upstream} refs={refs} setRole={setRole} removeEdge={(id) => remove(id, true)} cfg={cfg} tab={tab} setTab={setTab} estimate={estimate} titleRef={titleRef} inputs={inputs} onManageInputs={deselect} onViewOutputs={() => setDialog({ kind: "outputs", id: focusNode.id })}
+              <StepPanel key={focusNode.id} node={focusNode} inEdge={inEdge} upstream={upstream} refs={refs} cond={cond} updateCond={(patch) => condEdge && updateEdge(condEdge.id, patch)} setRole={setRole} removeEdge={(id) => remove(id, true)} cfg={cfg} tab={tab} setTab={setTab} estimate={estimate} titleRef={titleRef} inputs={inputs} onManageInputs={deselect} onViewOutputs={() => setDialog({ kind: "outputs", id: focusNode.id })}
                 update={(p) => updateNode(focusNode.id, p)} updateEdge={(p) => inEdge && updateEdge(inEdge.id, p)}
                 onTest={() => setDialog({ kind: "run", only: focusNode.id })}
                 onDone={() => { setNodes((ns) => ns.map((n) => ({ ...n, selected: false }))); setEdges((es) => es.map((e) => ({ ...e, selected: false }))); }} />
@@ -1213,7 +1281,13 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 return (
                   <>
                     {toStep && ed && isRef(ed) ? <button className="first" onClick={close(() => setRole(menu.id, "material"))}><span>Use as the step's input</span></button> : null}
-                    {toStep && ed && !isRef(ed) ? <button className="first" onClick={close(() => setRole(menu.id, "reference"))}><span>Use as a reference</span></button> : null}
+                    {toStep && ed && isRef(ed) && nodes.find((x) => x.id === ed.source)?.type === "step" ? (
+                      edges.some((e) => e.target === ed.target && isCond(e))
+                        ? <button disabled title="This step already has a condition. A step takes one."><span>Run only if…</span></button>
+                        : <button onClick={close(() => { setRole(menu.id, "condition"); setTab("Input"); })}><span>Run only if…</span></button>
+                    ) : null}
+                    {toStep && ed && isCond(ed) ? <button className="first" onClick={close(() => setRole(menu.id, "reference"))}><span>Use as a reference</span></button> : null}
+                    {toStep && ed && !isRef(ed) && !isCond(ed) ? <button className="first" onClick={close(() => setRole(menu.id, "reference"))}><span>Use as a reference</span></button> : null}
                     <button className="del" onClick={close(() => remove(menu.id, true))}><span>Delete connection</span><span className="k">Del</span></button>
                   </>
                 );

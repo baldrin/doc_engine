@@ -37,6 +37,7 @@ If you are new, read [Concepts](../start/concepts.md) first, then follow [Build 
 | [Instructions](instructions.md) | Map, Reduce and Filter: how a step is applied to what arrives on its connection, with worked examples. Fold, which is shown but not built. |
 | [Steps](steps.md) | Everything about a step: prompt blocks, model, output limits, thinking, the output contract, page tracking and page-number strips. |
 | [Several files in one flow](several-files.md) | Several named sources, the one input a step works through, and references that are sent whole with every call. |
+| [Run a step only if](run-only-if.md) | A step that runs only when an earlier step's result matches a rule, and what a run and its results look like when it does not. |
 | [Value inputs](value-inputs.md) | Small values sent with each run, such as a number or a choice, and how to use them in prompts and filter rules. |
 | [File types](file-types.md) | PDFs, images and text files: how each is recognised, split into pages and sent, and what is refused. |
 
