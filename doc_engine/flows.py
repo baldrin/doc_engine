@@ -255,10 +255,22 @@ def rule_matches(rule: dict, data: dict | None) -> bool:
     def norm(x: Any) -> str:           # yes/no and true/false compare equal, whichever side they are on
         k = str(x).strip().lower()
         return {"yes": "true", "no": "false"}.get(k, k)
+    def num(x: Any) -> float | None:   # 3, 3.0 and "3" are one number; text that is not a number is compared as text
+        if isinstance(x, bool) or x is None:
+            return None
+        try:
+            f = float(x)
+        except (TypeError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
+
+    def same(a: Any, b: Any) -> bool:
+        na, nb = num(a), num(b)
+        return na == nb if na is not None and nb is not None else norm(a) == norm(b)
     if op == "equals":
-        return v is not None and norm(v) == norm(target)
+        return v is not None and same(v, target)
     if op == "not_equals":
-        return v is None or norm(v) != norm(target)
+        return v is None or not same(v, target)
     if op == "in":
         opts = target
         if isinstance(opts, str) and opts.strip().startswith("["):     # a JSON list from a value input
@@ -268,7 +280,7 @@ def rule_matches(rule: dict, data: dict | None) -> bool:
                 pass
         if not isinstance(opts, list):
             opts = str(target or "").split(",")
-        return v is not None and norm(v) in {norm(o) for o in opts}
+        return v is not None and any(same(v, o) for o in opts)
     if op == "contains":
         if isinstance(v, list):
             return norm(target) in {norm(x) for x in v}
@@ -491,7 +503,7 @@ def apply_values(graph: dict, values: dict[str, Any]) -> dict:
     return g
 
 
-def _validate_values(graph: dict, nodes: dict[str, dict]) -> list[dict]:
+def _validate_values(graph: dict, nodes: dict[str, dict], max_value_chars: int = 20000) -> list[dict]:
     out: list[dict] = []
     declared = value_inputs(graph)
     seen: set[str] = set()
@@ -509,7 +521,7 @@ def _validate_values(graph: dict, nodes: dict[str, dict]) -> list[dict]:
             out.append(problem(f"The input {name} needs its list of choices."))
         elif inp["default"] is not None:
             try:
-                coerce_value(inp, inp["default"])
+                coerce_value(inp, inp["default"], max_value_chars)
             except ValueError as e:
                 out.append(problem(f"The default is not valid. {e}"))
     used: set[str] = set()
@@ -570,7 +582,7 @@ def problem(message: str, node_id: str | None = None, edge_id: str | None = None
     return {"message": message, "node_id": node_id, "edge_id": edge_id, "level": level}
 
 
-def validate(graph: dict, models: list[str]) -> list[dict]:
+def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> list[dict]:
     """Everything that would stop this flow from running, in plain words."""
     out: list[dict] = []
     too_big = size_problem(graph)
@@ -579,6 +591,19 @@ def validate(graph: dict, models: list[str]) -> list[dict]:
     nodes = nodes_by_id(graph)
     if not nodes:
         return [problem("The flow is empty. Add a source, a step and an output.")]
+    # A flow written by hand or imported can hold what the builder never makes. Each of these would otherwise
+    # fail at run time, after calls were paid for, or blank a screen.
+    for kind, items in (("blocks", graph.get("nodes") or []), ("connections", graph.get("edges") or [])):
+        twice_ids = sorted(str(i) for i, k in Counter(x.get("id") for x in items if isinstance(x, dict)).items() if k > 1)
+        if twice_ids:
+            out.append(problem(f"Two {kind} have the same id ({', '.join(twice_ids[:5])}). Each needs its own."))
+    for e in graph.get("edges") or []:
+        ed = e.get("data") or {}
+        if ed.get("consume") not in (None, "", "pages", "outputs", "both"):
+            out.append(problem(f"A connection's \"consume\" setting is {ed.get('consume')!r}; it must be pages, outputs or both.", edge_id=e.get("id")))
+        r = ed.get("rule")
+        if ed.get("instruction") == "filter" and isinstance(r, dict) and r.get("op") not in (None, "") and r.get("op") not in RULE_OPS:
+            out.append(problem(f"A filter's comparison is {r.get('op')!r}, which is not one the engine knows.", edge_id=e.get("id")))
     sources = [n for n in nodes.values() if n["type"] == "source"]
     outputs = [n for n in nodes.values() if n["type"] == "output"]
     steps = [n for n in nodes.values() if n["type"] == "step"]
@@ -667,6 +692,9 @@ def validate(graph: dict, models: list[str]) -> list[dict]:
             if len(set(x for x in names if x)) != len([x for x in names if x]):
                 out.append(problem(f"{title} has two schema fields with the same name.", n["id"]))
             for f in d["output"]["fields"]:
+                for key, word in (("values", "allowed values"), ("columns", "columns")):
+                    if f.get(key) is not None and not isinstance(f.get(key), list):
+                        out.append(problem(f"{title}: the {word} of field {f.get('name')} must be a list.", n["id"]))
                 if f.get("type") == "enum" and not f.get("values"):
                     out.append(problem(f"{title}: field {f.get('name')} needs its allowed values.", n["id"]))
                 if f.get("type") == "table":
@@ -707,7 +735,7 @@ def validate(graph: dict, models: list[str]) -> list[dict]:
         if ed["consume"] in ("outputs", "both") and src["type"] == "source":
             out.append(problem(f"{title} reads earlier outputs, but it is connected to the source.", n["id"], e["id"]))
 
-    out += _validate_values(graph, nodes)
+    out += _validate_values(graph, nodes, max_value_chars)
 
     # cycles
     if _has_cycle(graph, nodes):

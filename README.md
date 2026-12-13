@@ -59,7 +59,8 @@ python -m doc_engine serve      # http://localhost:8000
 
 `scripts/dev_up.sh` installs Postgres with `apt-get`, so it suits a Debian or Ubuntu machine or a dev
 container. Python 3.11 or newer is needed. `serve` listens on `127.0.0.1` only, unless it runs on Databricks
-Apps or in a container; `DOC_ENGINE_HOST` (or `server.host`) overrides that.
+Apps or in a Docker container (recognised by the file `/.dockerenv`); `DOC_ENGINE_HOST` (or `server.host`) overrides
+that, and is needed under other container runtimes.
 
 No secret goes in any file: the token and the Postgres password are read from the environment each time they
 are needed. After every pull, run `pip install -r requirements.txt` and `python -m doc_engine db init`.

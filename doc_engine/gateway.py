@@ -196,7 +196,9 @@ async def execute_call(client: AsyncAnthropic, cfg: Section, params: dict, *, st
                 res.duration_s = time.monotonic() - t0
                 return res
             if getattr(msg, "stop_reason", None) is None:
-                # The stream closed before the reply said how it ended: part of a reply, not a reply.
+                # The stream closed before the reply said how it ended: part of a reply, not a reply. What it
+                # used was charged all the same, so it is counted.
+                _usage(res, getattr(msg, "usage", None))
                 res.outcome = "transient"
                 res.error = {"message": "the streamed reply ended before it was complete"}
                 res.done_at = _now()
@@ -206,7 +208,16 @@ async def execute_call(client: AsyncAnthropic, cfg: Section, params: dict, *, st
             raw = await client.messages.with_raw_response.create(**params, extra_headers=headers)
             res.http_status = raw.status_code
             res.request_id = raw.headers.get("x-request-id")
-            msg = await raw.parse()
+            try:
+                msg = await raw.parse()
+            except (ValueError, anthropic.APIResponseValidationError):
+                # A 200 whose body is not a whole message says nothing about the request: sent again, as a
+                # streamed reply that breaks off is.
+                res.outcome = "transient"
+                res.error = {"message": "the reply was not a complete message"}
+                res.done_at = _now()
+                res.duration_s = time.monotonic() - t0
+                return res
         _finish(res, msg, is_warmup)
     except anthropic.RateLimitError as e:
         res.outcome = "429"

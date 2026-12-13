@@ -212,6 +212,8 @@ Below them are four lists:
 | **Lines without a page reference** | The lines, each with the step that wrote it, or **None.** |
 | **How the run went** | One row per step: **Calls**, **Sent again**, **Replies not matching the schema**, **Cut off**, **Rejections** and **Failed**. |
 
+In the **Sent** view of a call, **Not sent: larger than the gateway accepts** means the request, put together again, is larger than `gateway.max_request_mb`. The worker refuses such a request before sending it, so nothing reached the gateway.
+
 The list of references and the list of lines show at most 60 entries each, and say so when there are more;
 the counts are always complete.
 

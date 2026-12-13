@@ -76,7 +76,7 @@ A Map step groups consecutive items into windows of a given size, with a given o
 
 - A window of 1 with no overlap gives one call per item.
 - 150 pages at a window of 4 with an overlap of 1 gives 50 windows: each window starts 3 pages after the one before, and shares 1 page with it.
-- The overlap is always smaller than the window. A larger value is reduced to one less than the window.
+- The overlap must be smaller than the window. A flow whose overlap is not smaller than its window is reported as a problem and cannot run.
 - The last window may be shorter than the others.
 
 A window of pages is sent in the form of its file: a small PDF holding those pages, the image, or the text with each page marked by its number. When the step setting **Mark each page with its number** is on, every page of a PDF window also gets a strip along its top edge that reads `[ORIGINAL DOCUMENT PAGE N]`, and the request tells the model to cite by that number only. See [File types](../guide/file-types.md) and [Steps](../guide/steps.md).

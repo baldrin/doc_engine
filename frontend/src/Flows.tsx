@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, Flow, fmtAgo, navigate } from "./lib";
 import { Icon, toast, TopBar } from "./ui";
 
@@ -8,11 +8,15 @@ export default function Flows() {
   const load = () => api<Flow[]>("/api/flows").then(setFlows).catch((e) => toast(e.message, true));
   useEffect(() => { load(); }, []);
 
+  // One request at a time: a double click made two flows.
+  const busy = useRef(false);
   const create = async () => {
+    if (busy.current) return;
+    busy.current = true;
     try {
       const f = await api<Flow>("/api/flows", { json: { name: "Untitled flow" } });
       navigate(`/flows/${f.flow_id}`);
-    } catch (e: any) { toast(e.message, true); }
+    } catch (e: any) { busy.current = false; toast(e.message, true); }
   };
   // A file made by Export in the builder: a name, a description and a graph. It becomes a new draft.
   const importFlow = async (file: File | undefined) => {
@@ -26,10 +30,12 @@ export default function Flows() {
     } catch (e: any) { toast(e instanceof SyntaxError ? "This file is not valid JSON." : e.message, true); }
   };
   const duplicate = async (id: string) => {
+    if (busy.current) return;
+    busy.current = true;
     try {
       const f = await api<Flow>(`/api/flows/${id}/duplicate`, { method: "POST" });
       navigate(`/flows/${f.flow_id}`);
-    } catch (e: any) { toast(e.message, true); }
+    } catch (e: any) { busy.current = false; toast(e.message, true); }
   };
   const remove = async (f: Flow) => {
     if (!window.confirm(`Delete "${f.name}"? Its past runs stay in Activity.`)) return;

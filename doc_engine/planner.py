@@ -82,7 +82,7 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
                      label: str = "", values: dict | None = None, values_resolved: bool = False) -> str:
     """`documents` maps every source node id of the flow to {document_id, name, pages}.
     `values` holds the flow's value inputs by name; an input left out takes its default."""
-    problems = [p for p in flows.validate(graph, list(cfg.models)) if p["level"] == "error"]
+    problems = [p for p in flows.validate(graph, list(cfg.models), int(cfg.worker.get("max_value_chars", 20000))) if p["level"] == "error"]
     if problems:
         raise ValueError("this flow cannot run yet: " + "; ".join(p["message"] for p in problems))
     # Filled in once, here. The job's copy of the graph holds the values, so nothing later sees a placeholder.
@@ -115,6 +115,12 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
     total_pages = sum(d["pages"] for d in documents.values())
 
     async def go(conn: psycopg.AsyncConnection) -> None:
+        # The files are held until the job is in: a file being removed at this moment is either still there for
+        # the whole of this transaction, or already gone and the run is refused.
+        ids = sorted({d["document_id"] for d in documents.values()})
+        cur = await conn.execute("SELECT document_id FROM documents WHERE document_id = ANY(%s) FOR KEY SHARE", (ids,))
+        if len(await cur.fetchall()) < len(ids):
+            raise ValueError("a file chosen for this run was removed")
         cur = await conn.execute(
             """INSERT INTO jobs (job_id, flow_id, flow_name, flow_version, graph, document_id, document_name, pages,
                                  documents, input_values, priority, priority_rank, label)

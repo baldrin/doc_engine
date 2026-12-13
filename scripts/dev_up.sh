@@ -4,26 +4,29 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# As root (a plain container) there is no sudo and none is needed.
+if [ "$(id -u)" = 0 ]; then SUDO=""; PGRUN="runuser -u postgres --"; else SUDO="sudo"; PGRUN="sudo -u postgres"; fi
+
 # 1. Install Postgres if missing
 if ! command -v pg_ctlcluster >/dev/null 2>&1; then
   echo "installing postgresql..."
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql >/dev/null
+  $SUDO apt-get update -qq
+  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql >/dev/null
 fi
 
 # 2. Start it if not running
 if ! pg_isready -q -h 127.0.0.1; then
   echo "starting postgresql..."
-  sudo service postgresql start >/dev/null
+  $SUDO service postgresql start >/dev/null
   for _ in $(seq 1 20); do pg_isready -q -h 127.0.0.1 && break; sleep 0.5; done
 fi
 
 # 3. Create the role and database if missing
-if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='docengine'" | grep -q 1; then
-  sudo -u postgres psql -qc "CREATE USER docengine WITH PASSWORD 'docengine';"
+if ! $PGRUN psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='docengine'" | grep -q 1; then
+  $PGRUN psql -qc "CREATE USER docengine WITH PASSWORD 'docengine';"
 fi
-if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='docengine'" | grep -q 1; then
-  sudo -u postgres psql -qc "CREATE DATABASE docengine OWNER docengine;"
+if ! $PGRUN psql -tAc "SELECT 1 FROM pg_database WHERE datname='docengine'" | grep -q 1; then
+  $PGRUN psql -qc "CREATE DATABASE docengine OWNER docengine;"
 fi
 
 # 4. Python environment

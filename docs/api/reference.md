@@ -124,7 +124,7 @@ answers `413 request_too_large`.
 | `number` | A JSON number, or text such as `10`, `0.5` or `1,250`. A comma is accepted only as a thousands separator (`1,250`, `1,250.5`): `1,5` is refused with a message asking for a decimal point. A number too large to represent is refused. |
 | `yesno` | `true` or `false`, or the text `yes`, `no`, `true`, `false`, `y`, `n`, `1`, `0` |
 | `choice` | One of the input's choices. Case and spacing do not matter. |
-| `json` | Any JSON value. In a form, JSON written as text. A JSON value that is itself a piece of text is passed on unchanged. |
+| `json` | Any JSON value. In a form, JSON written as text. In a JSON body, a value sent as a string is read as JSON text and decoded once: `"[1, 2]"` becomes the list, and the text hello is sent as `"\"hello\""`. |
 
 An input that is not sent, or is sent empty, takes its default. An input with no default must be sent. Text
 and JSON values are limited to 20,000 characters (`worker.max_value_chars`); longer content belongs in a file.

@@ -187,7 +187,9 @@ def main() -> int:
     cfg_path = tmp / "config.e2e.yaml"
     cfg_path.write_text(yaml.safe_dump(raw))
 
-    env = {**os.environ, "DOC_ENGINE_CONFIG": str(cfg_path), "FAKE_TOKEN": "x",
+    # Settings in the developer's shell that point at another database or gateway must not reach the test.
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("DOC_ENGINE_")}
+    env = {**inherited, "DOC_ENGINE_CONFIG": str(cfg_path), "FAKE_TOKEN": "x",
            "PGOPTIONS": f"-c search_path={SCHEMA}", "PORT": str(app_port)}
     env.pop("DATABRICKS_APP_PORT", None)
 

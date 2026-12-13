@@ -187,10 +187,13 @@ export default function Results({ jobId }: { jobId: string }) {
   const [tab, setTab] = useState(0);
   const [page, setPage] = useState<Ref | null>(null);
 
+  const [loadErr, setLoadErr] = useState("");
+  const [loadTry, setLoadTry] = useState(0);
   useEffect(() => {
+    setLoadErr("");
     api<Job>(`/api/jobs/${jobId}?events=false`).then(setJob).catch((e) => toast(e.message, true));
-    api<Outputs>(`/api/jobs/${jobId}/outputs`).then(setData).catch((e) => toast(e.message, true));
-  }, [jobId]);
+    api<Outputs>(`/api/jobs/${jobId}/outputs`).then(setData).catch((e) => { toast(e.message, true); setLoadErr(e.message || "Could not be loaded."); });
+  }, [jobId, loadTry]);
 
   const out = data?.outputs[tab];
   const inputs = data?.inputs || [];
@@ -240,7 +243,9 @@ export default function Results({ jobId }: { jobId: string }) {
       </TopBar>
       <div className="results">
         <div className="results-main">
-          {!data ? <p className="empty">Loading results…</p> : null}
+          {!data ? (loadErr
+            ? <p className="empty">The results could not be loaded: {loadErr} <button className="btn small" onClick={() => setLoadTry((n) => n + 1)}>Try again</button></p>
+            : <p className="empty">Loading results…</p>) : null}
           {data && data.state !== "done" ? <div className="notice">This run is {data.state}. Results shown here may be incomplete.</div> : null}
           {job ? (
             <div className="vals">

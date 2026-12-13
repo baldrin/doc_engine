@@ -221,8 +221,9 @@ class Worker:
                 task = await cur.fetchone()
                 if task is None or job is None:
                     return
-                err = (f"this call was returned to the queue {task['recoveries']} times because the worker sending it "
-                       f"stopped each time. It was not sent again.")
+                n = int(task["recoveries"] or 0)
+                err = (f"this call was lost {n} times (returned to the queue {max(0, n - 1)} times) because the worker "
+                       f"sending it stopped each time. It was not sent again.")
                 await conn.execute(
                     "UPDATE tasks SET state = 'failed', error = %s, finished_at = clock_timestamp() WHERE task_id = %s",
                     (err, task["task_id"]))

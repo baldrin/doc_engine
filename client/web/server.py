@@ -73,8 +73,16 @@ class Handler(BaseHTTPRequestHandler):
         """Passes a request under /api/v1/ to the engine and the engine's answer back."""
         if not self._from_this_page(method):
             self.close_connection = True
-            self._reply(403, b'{"error": "This request did not come from the Record Review page.", "code": "forbidden"}',
-                        {"Content-Type": "application/json"})
+            # Opened under a name it was not started for, the page loads and then every request fails here:
+            # say which name, and how to allow it, and not that the request came from somewhere else.
+            asked = self._name(self.headers.get("Host") or "")
+            if asked not in self.hosts:
+                msg = (f"This application was not started to be opened as {asked or 'that address'}. "
+                       f"Start it with --allowed-host {asked or 'NAME'}, or open it as localhost.")
+            else:
+                msg = "This request did not come from the Record Review page."
+            import json as _json
+            self._reply(403, _json.dumps({"error": msg, "code": "forbidden"}).encode(), {"Content-Type": "application/json"})
             return
         declared = self.headers.get("Content-Length") or "0"
         if self.headers.get("Transfer-Encoding") or not declared.isdigit():

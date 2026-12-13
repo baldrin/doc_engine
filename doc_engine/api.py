@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 
 from . import flows, planner, prompts, public_api, samples
 from .config import ROOT, Section, postgres_conninfo, public_models, token_stats
-from .db import QUICKACK, Db, Jsonb, PromptAckConnection, apply_schema, missing_tables, sync_models
+from .db import QUICKACK, DatabaseUnavailable, Db, Jsonb, PromptAckConnection, apply_schema, missing_tables, sync_models
 from .documents import DocumentCache, read_body, store_document
 from .gateway import TRUNCATED_STOPS
 
@@ -51,6 +51,13 @@ def J(data: Any, status: int = 200) -> Response:
 
 BLANK_GRAPH: dict = {"nodes": [], "edges": [], "inputs": []}       # a new flow starts empty
 MAX_JSON_BYTES = 20 * 1024 * 1024      # a request that is not a file upload; a large flow is well under 1 MB
+
+
+def _object(body: Any) -> dict:
+    """A request body that must be a JSON object: a list, a number or a string is refused, not a server fault."""
+    if not isinstance(body, dict):
+        raise ValueError("The request body must be a JSON object.")
+    return body
 
 
 def checked_graph(graph: Any) -> dict:
@@ -281,6 +288,8 @@ def create_app(cfg: Section) -> FastAPI:
         # Which is which is decided by the address alone: what a request says about its own type proves nothing.
         declared = request.headers.get("content-length", "")
         path = request.url.path
+        if "\x00" in path or "%00" in str(request.url.query):
+            return J({"error": "The address holds a character that cannot be used.", "code": "invalid_request"}, 400)
         # A server that accepts this machine only is also asked for by this machine's names only. Without this,
         # a web page elsewhere can point a name of its own at 127.0.0.1 and read the engine through the browser.
         names = getattr(app.state, "local_names", None)
@@ -355,7 +364,7 @@ def create_app(cfg: Section) -> FastAPI:
 
     @app.post("/api/flows")
     async def create_flow(request: Request) -> Response:
-        body = await request.json()
+        body = _object(await request.json())
         fid = flows.new_id("flow")
         await db.execute("INSERT INTO flows (flow_id, name, description, graph) VALUES (%s,%s,%s,%s)",
                          (fid, str(body.get("name") or "Untitled flow"), str(body.get("description") or ""),
@@ -444,7 +453,7 @@ def create_app(cfg: Section) -> FastAPI:
     @app.post("/api/flows/{flow_id}/versions")
     async def save_version(flow_id: str) -> Response:
         row = await flow_row(flow_id)
-        problems = [p for p in flows.validate(row["graph"], list(cfg.models)) if p["level"] == "error"]
+        problems = [p for p in flows.validate(row["graph"], list(cfg.models), int(cfg.worker.get("max_value_chars", 20000))) if p["level"] == "error"]
         if problems:
             return J({"error": "Fix the problems before saving a version.", "problems": problems}, 400)
         if await _same_as_latest(row):
@@ -455,7 +464,7 @@ def create_app(cfg: Section) -> FastAPI:
     @app.post("/api/flows/{flow_id}/publish")
     async def publish(flow_id: str) -> Response:
         row = await flow_row(flow_id)
-        problems = [p for p in flows.validate(row["graph"], list(cfg.models)) if p["level"] == "error"]
+        problems = [p for p in flows.validate(row["graph"], list(cfg.models), int(cfg.worker.get("max_value_chars", 20000))) if p["level"] == "error"]
         if problems:
             return J({"error": "Fix the problems before publishing.", "problems": problems}, 400)
         # Callers run a published flow by its name, so two published flows cannot share one.
@@ -483,6 +492,16 @@ def create_app(cfg: Section) -> FastAPI:
         flow_id = row["flow_id"]
 
         async def write(conn: Any) -> None:
+            if publish:
+                # One publish at a time, and the name is looked at again inside the lock: two flows of one name
+                # published at the same moment would both have passed the check made before.
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('de_publish', 0))")
+                cur = await conn.execute(
+                    """SELECT v.name FROM flows f JOIN flow_versions v ON v.flow_id = f.flow_id AND v.version = f.published_version
+                       WHERE f.published_version IS NOT NULL AND f.flow_id <> %s""", (flow_id,))
+                if any(public_api.flow_key(o["name"]) == public_api.flow_key(row["name"]) for o in await cur.fetchall()):
+                    raise ValueError(f'Another published flow is already named "{row["name"]}". Callers run a flow by its '
+                                     f'name, so rename this one before publishing.')
             cur = await conn.execute("SELECT version FROM flows WHERE flow_id = %s FOR UPDATE", (flow_id,))
             now = await cur.fetchone()
             if now is None:
@@ -528,7 +547,7 @@ def create_app(cfg: Section) -> FastAPI:
 
     @app.post("/api/validate")
     async def validate(request: Request) -> Response:
-        body = await request.json()
+        body = _object(await request.json())
         graph = body.get("graph") or {}
         # Which steps have a static prompt long enough to be cached, by the rule the planner uses.
         cacheable: dict[str, bool] = {}
@@ -541,11 +560,11 @@ def create_app(cfg: Section) -> FastAPI:
                         cacheable[n["id"]] = prompts.is_cacheable(cfg, step["model"], prompts.system_text(step, multi))
         except Exception:
             cacheable = {}
-        return J({"problems": flows.validate(graph, list(cfg.models)), "cacheable": cacheable})
+        return J({"problems": flows.validate(graph, list(cfg.models), int(cfg.worker.get("max_value_chars", 20000))), "cacheable": cacheable})
 
     @app.post("/api/estimate")
     async def estimate(request: Request) -> Response:
-        body = await request.json()
+        body = _object(await request.json())
         graph = body.get("graph") or {}
         if flows.size_problem(graph):
             raise ValueError(flows.size_problem(graph))
@@ -612,13 +631,25 @@ def create_app(cfg: Section) -> FastAPI:
             raise HTTPException(404, "file not found")
         if row["is_sample"]:
             raise ValueError("sample files cannot be removed")
-        busy = await db.fetchone(
-            """SELECT count(*) AS n FROM jobs j WHERE j.state IN ('queued','running')
-               AND EXISTS (SELECT 1 FROM jsonb_each(j.documents) e WHERE e.value->>'document_id' = %s)""", (document_id,))
+        # The check and the removal are one transaction with the file's row locked. A run being submitted holds
+        # the row too (planner.submit_job), so either its job is seen here or it finds the file gone.
+        async def remove(conn: Any) -> int:
+            await conn.execute("SELECT 1 FROM documents WHERE document_id = %s FOR UPDATE", (document_id,))
+            cur = await conn.execute(
+                """SELECT count(*) AS n FROM jobs j WHERE j.state IN ('queued','running')
+                   AND EXISTS (SELECT 1 FROM jsonb_each(j.documents) e WHERE e.value->>'document_id' = %s)""", (document_id,))
+            n = int((await cur.fetchone())["n"])
+            if not n:
+                await conn.execute("DELETE FROM documents WHERE document_id = %s AND NOT is_sample", (document_id,))
+            return n
+        busy = {"n": 0}
+
+        async def go(conn: Any) -> None:
+            busy["n"] = await remove(conn)
+        await db.tx(go)
         if busy["n"]:
             raise ValueError(f"{row['name']} is in use by {busy['n']} run{'' if busy['n'] == 1 else 's'} that "
                              f"{'has' if busy['n'] == 1 else 'have'} not finished. Remove it when they are done.")
-        await db.execute("DELETE FROM documents WHERE document_id = %s AND NOT is_sample", (document_id,))
         docs.forget(document_id)
         return J({"ok": True})
 
@@ -707,7 +738,7 @@ def create_app(cfg: Section) -> FastAPI:
 
     @app.get("/api/jobs")
     async def list_jobs(limit: int = 60) -> Response:
-        jobs = await db.fetch(JOB_LIST_SQL + " ORDER BY j.submitted_at DESC, j.job_id LIMIT %s", (min(limit, 300),))
+        jobs = await db.fetch(JOB_LIST_SQL + " ORDER BY j.submitted_at DESC, j.job_id LIMIT %s", (max(0, min(limit, 300)),))
         costs = await _job_costs([j["job_id"] for j in jobs])
         for j in jobs:
             j["cost"] = costs.get(j["job_id"], 0.0)       # so far, for a job that is still running
@@ -813,8 +844,11 @@ def create_app(cfg: Section) -> FastAPI:
     async def job_tasks(job_id: str, node_id: str, limit: int = 200) -> Response:
         return J(await db.fetch(
             "SELECT task_id, kind, seq, state, pages, output_text, output_data, output_tokens, stop_reason, error, "
-            "attempts, rejections, extract(epoch FROM finished_at - started_at) AS duration_s FROM tasks "
-            "WHERE job_id = %s AND node_id = %s AND kind = 'call' ORDER BY seq LIMIT %s", (job_id, node_id, limit)))
+            # How long the call itself took: its last good send, without the waits before it (queue, pauses
+            # after a rejection, earlier attempts). A call with no good send shows no time.
+            "attempts, rejections, (SELECT extract(epoch FROM c.done_at - c.sent_at) FROM calls c WHERE c.task_id = tasks.task_id "
+            "AND c.outcome = 'ok' ORDER BY c.call_id DESC LIMIT 1) AS duration_s FROM tasks "
+            "WHERE job_id = %s AND node_id = %s AND kind = 'call' ORDER BY seq LIMIT %s", (job_id, node_id, max(0, min(limit, 1000)))))
 
     @app.get("/api/jobs/{job_id}/checks")
     async def job_checks(job_id: str) -> Response:
@@ -856,6 +890,8 @@ def create_app(cfg: Section) -> FastAPI:
         from . import sent
         try:
             out = await sent.request_of(cfg, db, docs, job_id, task_id)
+        except DatabaseUnavailable:
+            raise                        # an outage is an outage: not "can no longer be rebuilt"
         except (KeyError, IndexError, ValueError, RuntimeError, PyPdfError) as e:
             # A file removed since the run, or a job from before a change in how jobs are stored.
             return J({"error": f"This request can no longer be rebuilt: {e}"}, 409)
@@ -874,7 +910,9 @@ def create_app(cfg: Section) -> FastAPI:
             "SELECT task_id, pages, output_text, output_data, output_tokens, stop_reason FROM tasks "
             "WHERE job_id = %s AND node_id = %s AND kind = 'call' AND state = 'done' ORDER BY seq LIMIT 60",
             (job["job_id"], node_id))
-        return J({"job_id": job["job_id"], "tasks": rows})
+        total = await db.fetchone("SELECT count(*) AS n FROM tasks WHERE job_id = %s AND node_id = %s AND kind = 'call' "
+                                  "AND state = 'done'", (job["job_id"], node_id))
+        return J({"job_id": job["job_id"], "tasks": rows, "total": int(total["n"])})
 
     # ------------------------------------------------------------ live
 

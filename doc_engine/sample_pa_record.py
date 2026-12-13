@@ -34,7 +34,7 @@ DOC_ID = "doc_sample_pa_record"
 
 NAME = "Marisol K. Tavener"
 DOB = "04/17/1986"
-MEMBER = "XKP48291001"
+MEMBER = "XKP482910017"       # three letters and nine digits: the form the Fax urgency flow accepts
 CLINIC = "Northfield Digestive Health Associates"
 GI = "Ilse Brandvold, MD"
 FAX_DATE = "Nov/12/2026 8:39:13 AM"

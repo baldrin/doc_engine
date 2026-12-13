@@ -27,7 +27,8 @@ works.
 
 `scripts/dev_up.sh` prepares a Debian development container in one step. It uses `apt-get`, `sudo` and
 `service`, so it is not for other systems. It is safe to run again, and should be run after every re-creation
-of the container. Inside a container `serve` listens on every network interface; see [Start it](#start-it).
+of the container. Inside a Docker container `serve` listens on every network interface; see [Start it](#start-it).
+Under another container runtime, set `DOC_ENGINE_HOST=0.0.0.0`.
 
 ```bash
 bash scripts/dev_up.sh

@@ -144,7 +144,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                WHERE f.published_version IS NOT NULL ORDER BY lower(v.name)""")
         return J({"flows": [contract(r, r["graph"], base_url(request)) for r in rows]})
 
-    @app.get("/api/v1/flows/{flow}")
+    @app.get("/api/v1/flows/{flow:path}")
     async def v1_flow(flow: str, request: Request) -> Response:
         f, graph = await published(flow)
         return J(contract(f, graph, base_url(request)))
@@ -213,9 +213,15 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
 
     # ------------------------------------------------------------ jobs
 
-    @app.post("/api/v1/flows/{flow}/jobs")
+    @app.post("/api/v1/flows/{flow:path}/jobs")
     async def v1_submit(flow: str, request: Request) -> Response:
         f, graph = await published(flow)
+        # A published flow that this deployment can no longer run (its model was taken out of the settings, say)
+        # is the server's fault, not the caller's, and is said so.
+        broken = [p["message"] for p in flows.validate(graph, list(cfg.models)) if p["level"] == "error"]
+        if broken:
+            raise ApiError(503, "flow_not_runnable", "This flow cannot run on this deployment as it is set up: "
+                           + broken[0] + " Tell whoever looks after the flow.")
         srcs = flows.sources(graph)
         by_key = {flow_key(flows.node_title(n)): n for n in srcs}
         declared = {flows.value_key(i["name"]): i["name"] for i in flows.value_inputs(graph)}
@@ -398,7 +404,18 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         return J(status_of(await job_row(job_id), base_url(request)))
 
     @app.api_route("/api/v1/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
-    async def v1_unknown(rest: str) -> Response:
+    async def v1_unknown(rest: str, request: Request) -> Response:
+        # An address that exists and was asked for the wrong way is said to be that, not to be missing.
+        from starlette.routing import Match
+        allowed: set[str] = set()
+        for route in request.app.router.routes:
+            if getattr(route, "endpoint", None) is v1_unknown or not hasattr(route, "matches"):
+                continue
+            match, _ = route.matches(request.scope)
+            if match == Match.PARTIAL:
+                allowed |= set(getattr(route, "methods", None) or ()) - {"HEAD"}
+        if allowed:
+            raise ApiError(405, "method_not_allowed", f"/api/v1/{rest} takes {', '.join(sorted(allowed))}, not {request.method}.")
         raise ApiError(404, "not_found", f"There is no /api/v1/{rest} here.")
 
 

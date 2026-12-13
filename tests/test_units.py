@@ -725,7 +725,8 @@ def test_two_runs_of_one_file_are_compared_page_by_page_and_step_by_step():
             jid = params[0]
             if jid not in runs:
                 return None
-            return {"job_id": jid, "state": "done", "graph": graph, "document_id": "doc_1", "document_name": "r.pdf", "pages": 4,
+            return {"job_id": jid, "state": "done", "graph": graph, "document_id": "doc_2" if jid == "job_d" else "doc_1",
+                    "document_name": "r.pdf", "pages": 4,
                     "documents": {}, "flow_id": "flow_1", "flow_name": "F", "flow_version": 1, "label": "", "submitted_at": None}
 
         async def fetch(self, sql, params=()):
@@ -746,6 +747,9 @@ def test_two_runs_of_one_file_are_compared_page_by_page_and_step_by_step():
     assert (write["a"]["output_tokens"], read["b"]["references"]) == (50, 4)
     # a run that is not there, and two runs of different files
     assert asyncio.run(checks.compare_jobs(Db(), "job_a", "nope")) is None
+    runs["job_d"] = runs["job_a"]
+    with pytest.raises(ValueError):
+        asyncio.run(checks.compare_jobs(Db(), "job_a", "job_d"))
     # one reference to pages 1-12 of a longer file is one reference, and it leaves every page uncited
     graph["nodes"][0]["data"]["title"] = "Record"
     runs["job_c"] = [dict(runs["job_a"][-1], pages=list(range(1, 13)), output_text="Nothing of this kind is in the record [pp. 1-12].")]
@@ -756,10 +760,15 @@ def test_two_runs_of_one_file_are_compared_page_by_page_and_step_by_step():
 
 def test_a_reference_to_a_long_range_of_pages_is_one_reference_and_cites_no_page_in_particular():
     from doc_engine.checks import split_broad, page_numbers, uncited_lines
-    assert split_broad(page_numbers("1-138")) == ([], [(1, 138)])
-    assert split_broad(page_numbers("12-14")) == ([12, 13, 14], [])
-    assert split_broad(page_numbers("3, 20-40, 44-45")) == ([3, 44, 45], [(20, 40)])
-    assert split_broad(page_numbers("1-10")) == (list(range(1, 11)), []) and split_broad(page_numbers("1-11")) == ([], [(1, 11)])
+    assert split_broad("1-138") == ([], [(1, 138)])
+    assert split_broad("12-14") == ([12, 13, 14], [])
+    assert split_broad("3, 20-40, 44-45") == ([3, 44, 45], [(20, 40)])
+    assert split_broad("1-10") == (list(range(1, 11)), []) and split_broad("1-11") == ([], [(1, 11)])
+    # pages listed one by one, and short ranges that touch, are each named: not one broad range
+    assert split_broad("1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12") == (list(range(1, 13)), [])
+    assert split_broad("1-6, 7-12") == (list(range(1, 13)), [])
+    from doc_engine.checks import _data_pages
+    assert [p for _, p in _data_pages({"rows": [{"page": 5}, {"page": "9-11"}, {"page": "Form 2 p. 7"}, {"page": "unknown 3"}, {"pages": "p. 6, p. 8"}]})] == [5, 9, 10, 11, 7, 6, 8]
     # headings of tables, labels, bold lines and statements of absence are not lines that lack a reference
     text = ("| Date | Provider | Key findings | Key changes | Pages |\n|---|---|---|---|---|\n"
             "**Onset, Location, Severity, Progression of the condition**\n"

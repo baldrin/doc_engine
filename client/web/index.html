@@ -310,6 +310,7 @@ async function submit(useSample) {
   if (!flow) { await loadFlow(); if (!flow) return; }      // the list did not load before: ask again, and say so if it fails
   const input = flow.files[0].name;
   const path = `/flows/${encodeURIComponent(flow.flow_id)}/jobs`;
+  cancelAsked = false;
   go("work"); setProgress({ status: "sending" });
   try {
     let job;
@@ -368,6 +369,7 @@ function watch(id) {
   stopWatching();
   const mine = watching, current = () => mine === watching;
   jobId = id; started = Date.now(); location.hash = "job=" + id; setProgress.best = 0;
+  if (cancelAsked) { cancelAsked = false; cancelNow(id); }
   let fails = 0, ready = false;
   const showClock = () => { $("sTime").textContent = clock((Date.now() - started) / 1000); };
   // Stops and returns to the start. keepJob leaves the job in the address, so a reload looks at it again.
@@ -405,7 +407,16 @@ function watch(id) {
   showClock(); clockTimer = setInterval(showClock, 1000);
   tick();
 }
-$("cancelBtn").onclick = async () => { if (jobId) { try { await call(`/jobs/${jobId}/cancel`, { method: "POST" }); } catch (e) { /* shown by the next poll */ } } };
+let cancelAsked = false;          // Cancel pressed before the engine has answered with a job to cancel
+async function cancelNow(id) {
+  try { await call(`/jobs/${id}/cancel`, { method: "POST" }); }
+  catch (e) { $("workSub").textContent = `Could not cancel: ${e.message} Try again.`; }
+}
+$("cancelBtn").onclick = async () => {
+  if (jobId) return cancelNow(jobId);
+  cancelAsked = true;
+  $("workSub").textContent = "Cancelling as soon as the record has been received…";
+};
 $("newBtn").onclick = () => { stopWatching(); jobId = null; status = null; location.hash = ""; $("file").value = ""; pick(null); go("start"); };
 
 // ---------------------------------------------------------------- text with page references
@@ -518,7 +529,11 @@ function render(res) {
     const words = { ok: "Identity consistent", info: "Identity: minor differences", warn: "Identity: differences found", bad: "More than one patient in the file" }[kind];
     chips.append(el("span", "badge " + kind, words));
   }
-  chip("Born", f.date_of_birth); chip("Age", String(f.age || "").split(/[.(;]/)[0].trim()); chip("Member ID", f.member_id);
+  chip("Born", f.date_of_birth); chip("Age", (() => {
+    // One age per date of birth when they disagree: "34 (born ...); 35 (born ...)" shows as "34 or 35".
+    const ages = String(f.age || "").split(/;|\bor\b/).map((s) => (s.match(/^\s*(\d{1,3})\b/) || [])[1]).filter(Boolean);
+    return ages.length ? [...new Set(ages)].join(" or ") : String(f.age || "").split(/[.(;]/)[0].trim();
+  })()); chip("Member ID", f.member_id);
   chip("As of", f.as_of_date); chip("File", file.name ? `${file.name} · ${file.pages} pages` : "");
 
   const fx = $("hFacts"); fx.replaceChildren();
@@ -547,7 +562,7 @@ function render(res) {
     a.append(el("h3", null, others.length ? "Check who this record belongs to" : "Identity details differ within the record"));
     const ul = el("ul");
     if (others.length) { const li = el("li"); li.append(document.createTextNode("Belongs to another patient and was left out: ")); others.forEach((p) => li.append(cite(p))); ul.append(li); }
-    findings.forEach((r) => { const li = el("li"); li.append(document.createTextNode(String(r.what_differs) + " ")); String(r.pages || "").split(/,\s*/).filter((x) => /\d/.test(x)).slice(0, 6).forEach((p) => li.append(cite(p))); ul.append(li); });
+    findings.forEach((r) => { const li = el("li"); li.append(document.createTextNode(String(r.what_differs) + " ")); String(r.pages || "").split(/,\s*/).filter((x) => /\d/.test(x)).slice(0, 40).forEach((p) => li.append(cite(p))); ul.append(li); });
     a.append(ul); alerts.append(a);
   }
   // A record that is not a first request for a medication: say so before anything else is read.
@@ -583,6 +598,7 @@ function render(res) {
       const tb = el("tbody");
       o.table.rows.slice(0, 200).forEach((r) => { const tr = el("tr"); cols.forEach((c) => { const td = el("td"); c === "page" ? pagesCell(String(r[c] ?? ""), td) : td.append(document.createTextNode(String(r[c] ?? ""))); tr.append(td); }); tb.append(tr); });
       t.append(tb); wrap.append(t); d.append(wrap);
+      if (o.table.rows.length > 200) d.append(el("p", "note", `The first 200 of ${o.table.rows.length} rows are shown. Download the CSV for all of them.`));
       const dl = el("button", "btn", "Download as CSV"); dl.onclick = () => save(pretty(o.name) + ".csv", csv(o.table), "text/csv"); d.append(dl);
       sec.append(d);
     });
@@ -634,6 +650,14 @@ document.addEventListener("keydown", (e) => { if (!$("viewer").classList.contain
 
 // ---------------------------------------------------------------- begin
 loadFlow().then(() => { const m = location.hash.match(/job=([\w-]+)/); if (m) { go("work"); setProgress({ status: "queued" }); watch(m[1]); } });
+// Back and Forward change the address; the screen follows it.
+window.addEventListener("hashchange", () => {
+  const m = location.hash.match(/job=([\w-]+)/);
+  if (m && m[1] === jobId) return;
+  stopWatching(); jobId = null; status = null;
+  if (m) { go("work"); setProgress({ status: "queued" }); watch(m[1]); }
+  else { $("file").value = ""; pick(null); go("start"); }
+});
 </script>
 </body>
 </html>

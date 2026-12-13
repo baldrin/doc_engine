@@ -4,7 +4,7 @@ import {
   Position, ReactFlow, ReactFlowProvider,
 } from "@xyflow/react";
 import {
-  api, AppConfig, EngineEvent, fmtClock, fmtInt, fmtK, fmtSecs, fmtWhen, INSTRUCTION_COLOR, Job, modelLabel, navigate, pageRanges, Quota,
+  api, AppConfig, EngineEvent, fmtClock, fmtCost, fmtInt, fmtK, fmtSecs, fmtWhen, INSTRUCTION_COLOR, Job, modelLabel, navigate, pageRanges, Quota,
   QuotaModel, useConfig,
 } from "./lib";
 import { Icon, Link, Modal, toast, TopBar } from "./ui";
@@ -232,7 +232,7 @@ function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
   } else if (ins === "reduce") {
     title = "Reduce";
     const k = sn?.total ?? 0;
-    line = st === "idle" ? `${fmtInt(k) || "many"} → 1` : st === "run" ? `merging ${fmtInt(k)}` : `${fmtInt(k)} → 1 done`;
+    line = st === "idle" ? `${k ? fmtInt(k) : "many"} → 1` : st === "run" ? `merging ${fmtInt(k)}` : `${fmtInt(k)} → 1 done`;
   } else if (ins === "filter") {
     title = "Filter";
     line = tn?.kept != null ? `${fmtInt(tn.kept)} of ${fmtInt(sn?.total ?? 0)} kept` : "waiting";
@@ -279,7 +279,11 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
   const [other, setOther] = useState("");
   const [cmp, setCmp] = useState<any | null>(null);
   const [cmpErr, setCmpErr] = useState("");
-  useEffect(() => { api<any[]>(`/api/jobs/${jobId}/checks/others`).then(setOthers).catch(() => setOthers([])); }, [jobId]);
+  const [othersErr, setOthersErr] = useState("");
+  useEffect(() => {
+    setOthersErr("");
+    api<any[]>(`/api/jobs/${jobId}/checks/others`).then(setOthers).catch((e: any) => { setOthers([]); setOthersErr(e.message || "Could not be loaded."); });
+  }, [jobId]);
   useEffect(() => {
     setCmp(null); setCmpErr("");
     if (!other) return;
@@ -307,7 +311,7 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
             </div>
 
             <div className="sent-h">Beside another run of the same file</div>
-            {!others.length ? <p className="empty">No other finished run has read this file. Run it again to see how far two runs agree.</p> : (
+            {othersErr ? <p className="empty">The other runs of this file could not be listed: {othersErr}</p> : !others.length ? <p className="empty">No other finished run has read this file. Run it again to see how far two runs agree.</p> : (
               <select className="select" value={other} onChange={(e) => setOther(e.target.value)} aria-label="The run to compare with" style={{ maxWidth: 560 }}>
                 <option value="">Choose a run to compare with…</option>
                 {others.map((o: any) => (
@@ -450,16 +454,17 @@ function SentRequest({ jobId, taskId, state }: { jobId: string; taskId: number; 
 /** What one step produced in one run: every call of the step, in order, with its pages and its reply. */
 function StepOutputs({ jobId, nodeId, title, onClose }: { jobId: string; nodeId: string; title?: string; onClose: () => void }) {
   const [tasks, setTasks] = useState<any[] | null>(null);
+  const [tasksErr, setTasksErr] = useState("");
   useEffect(() => {
-    setTasks(null);
-    api<any[]>(`/api/jobs/${jobId}/tasks?node_id=${encodeURIComponent(nodeId)}&limit=201`).then(setTasks).catch(() => setTasks([]));
+    setTasks(null); setTasksErr("");
+    api<any[]>(`/api/jobs/${jobId}/tasks?node_id=${encodeURIComponent(nodeId)}&limit=201`).then(setTasks).catch((e: any) => { setTasks([]); setTasksErr(e.message || "Could not be loaded."); });
   }, [jobId, nodeId]);
   const done = (tasks || []).filter((t) => t.state === "done").length;
   const done200 = (tasks || []).slice(0, 200).filter((t) => t.state === "done").length;
   const [sent, setSent] = useState<Record<string, boolean>>({});
   return (
     <Modal title={`Outputs of ${title || "this step"} in this run`} onClose={onClose} wide>
-      {!tasks ? <p className="empty">Loading…</p> : !tasks.length ? <p className="empty">This step has made no calls in this run.</p> : (
+      {!tasks ? <p className="empty">Loading…</p> : tasksErr ? <p className="empty">The calls of this step could not be loaded: {tasksErr}</p> : !tasks.length ? <p className="empty">This step has made no calls in this run.</p> : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <p className="hint">{tasks.length > 200 ? `The first 200 calls are shown; ${done200} of them done` : `${done} of ${tasks.length} call${tasks.length === 1 ? "" : "s"} done`}</p>
           {tasks.slice(0, 200).map((t) => (
@@ -743,7 +748,7 @@ function RunInner({ jobId }: { jobId: string }) {
                   )}
                   <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 auto", minWidth: 0 }}>
                     <h3>{complete ? "Run complete" : view === "failed" ? "Run failed" : "Run cancelled"}</h3>
-                    <p>{fmtInt(shown.calls)} calls · {shown.rejections} rejections · {fmtClock(clock)}{job.cost != null && !replay ? ` · $${job.cost.toFixed(2)}${settling ? " so far" : ""}` : ""}</p>
+                    <p>{fmtInt(shown.calls)} calls · {shown.rejections} rejections · {fmtClock(clock)}{job.cost != null && !replay ? ` · ${fmtCost(job.cost)}${settling ? " so far" : ""}` : ""}</p>
                     <p>{complete ? `${outputs} output${outputs === 1 ? "" : "s"} ready` : shown.error}</p>
                   </div>
                   {complete && !replay ? <button className="btn primary" onClick={() => navigate(`/runs/${jobId}/results`)}>Results</button> : null}

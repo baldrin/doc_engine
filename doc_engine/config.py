@@ -79,6 +79,8 @@ def validate(cfg: Section) -> list[str]:
         for f in ("gateway_name", "itpm", "otpm", "bucket_capacity_output", "pricing"):
             if f not in m:
                 out.append(f"models.{key}.{f} is missing")
+        if "thinking_off" in m:
+            m["thinking_off"] = str(m["thinking_off"]).strip().lower()      # as every other setting with fixed values
         if m.get("thinking_off", "disabled") not in ("disabled", "between_tools", "effort_low"):
             out.append(f"models.{key}.thinking_off must be disabled, between_tools or effort_low")
         for f in ("input", "output", "cache_read", "cache_write"):

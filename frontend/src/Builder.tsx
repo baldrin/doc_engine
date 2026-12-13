@@ -677,7 +677,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
       api<{ problems: Problem[]; cacheable?: Record<string, boolean> }>("/api/validate", { json: { graph } })
         .then((r) => { setProblems(r.problems); setCacheBy(r.cacheable || {}); }).catch(() => {});
       // No figures until every source has a file: an estimate for a file nobody chose would mislead.
-      if (allChosen) api<Estimate>("/api/estimate", { json: { graph, flow_id: flowId, pages: pagesBy, documents: docBy } }).then(setEstimate).catch(() => {});
+      if (allChosen) api<Estimate>("/api/estimate", { json: { graph, flow_id: flowId, pages: pagesBy, documents: docBy } }).then(setEstimate).catch(() => setEstimate(null));      // no figures, not those of another file
       else setEstimate(null);
     }, 350);
     return () => clearTimeout(t);
@@ -946,9 +946,10 @@ function BuilderInner({ flowId }: { flowId: string }) {
     if (!ready || !flow) return;                    // nothing is loaded, so there is nothing to save
     try {
       await saveNow();
+      const seq = editSeq.current;
       const f = await api<Flow>(`/api/flows/${flowId}/${publish ? "publish" : "versions"}`, { method: "POST" });
       setFlow(f);
-      setDirty(false);
+      if (editSeq.current === seq) setDirty(false);      // an edit made while this was on its way is still a draft
       const same = (f as Flow & { unchanged?: boolean }).unchanged;
       toast(publish ? (same ? `v${f.version} is already published. Nothing has changed since.` : `Published as v${f.version}`)
         : same ? `Nothing has changed since v${f.version}. No new version was saved.` : `Saved as v${f.version}`);
@@ -992,11 +993,14 @@ function BuilderInner({ flowId }: { flowId: string }) {
       toast(`Back to v${f.version}`);
     } catch (e: any) {
       if (e instanceof ApiError && e.body?.code === "changed_elsewhere") setSaved("conflict");
+      else setSaved("error");                         // not left on "Saving…": the changes are still here, unsaved
       toast(e.message, true);
     }
   };
   const validateNow = async () => {
-    const r = await api<{ problems: Problem[] }>("/api/validate", { json: { graph } });
+    let r: { problems: Problem[] };
+    try { r = await api<{ problems: Problem[] }>("/api/validate", { json: { graph } }); }
+    catch (e: any) { toast(`The flow could not be checked: ${e.message}`, true); return; }
     setProblems(r.problems);
     const errs = r.problems.filter((p) => p.level === "error");
     if (errs.length) { setShowProblems(true); toast(`${errs.length} problem${errs.length > 1 ? "s" : ""} to fix`, true); }
@@ -1332,7 +1336,7 @@ function LastOutputs({ flowId, nodeId, title, onClose }: { flowId: string; nodeI
     <Modal title={`Last outputs of ${title || "this step"}`} onClose={onClose} wide>
       {!data ? <p className="empty">Loading…</p> : !data.tasks.length ? <p className="empty">This step has not run yet.</p> : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <p className="hint">Showing {data.tasks.length} outputs from the latest run. <Link to={`/runs/${data.job_id}`}>Open that run</Link></p>
+          <p className="hint">{(data as any).total > data.tasks.length ? `The first ${data.tasks.length} of ${(data as any).total} outputs` : `Showing ${data.tasks.length} outputs`} from the latest run. <Link to={`/runs/${data.job_id}`}>Open that run</Link></p>
           {data.tasks.map((t) => (
             <div key={t.task_id}>
               <div className="hint" style={{ marginBottom: 4 }}>Pages {t.pages.join(", ")} · {t.output_tokens} tokens{t.stop_reason === "max_tokens" ? " · cut off at max output" : t.stop_reason === "model_context_window_exceeded" ? " · cut off: the request filled the model's context" : ""}</div>

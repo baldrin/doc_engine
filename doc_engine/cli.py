@@ -17,9 +17,11 @@ import asyncio
 import csv
 import json
 import logging
+import re
 import signal
 import sys
 import time
+from typing import Any
 from pathlib import Path
 
 from . import flows, planner, samples
@@ -65,6 +67,14 @@ async def _tables_missing(db: Db) -> bool:
         print("the database is not set up. Run `python -m doc_engine db init` first.")
         return True
     return False
+
+
+def _csv_cell(v: Any) -> Any:
+    """Text a spreadsheet would run as a formula gets an apostrophe in front, as in the engine's other downloads.
+    A plain negative number is left as it is."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") and not re.fullmatch(r"-?\d+(\.\d+)?", v):
+        return "'" + v
+    return v
 
 
 def _pairs(items: list[str], flag: str, bare_ok: bool = False) -> dict[str, str]:
@@ -235,6 +245,11 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
         except ValueError as e:
             print(f"{e}\nGive values as --value \"Name=value\".")
             return 1
+        # A flow that cannot run is refused here, before a worker is started for it.
+        cannot = [p["message"] for p in flows.validate(flow["graph"], list(cfg.models)) if p["level"] == "error"]
+        if cannot:
+            print("this flow cannot run:\n  " + "\n  ".join(cannot))
+            return 1
         rows = await db.fetch("SELECT * FROM profiles")
         est = flows.estimate(flow["graph"], {k: d["pages"] for k, d in documents.items()}, cfg, flow["flow_id"],
                              {r["profile_key"]: r for r in rows},
@@ -359,7 +374,7 @@ async def cmd_export(cfg: Section, args: argparse.Namespace) -> int:
                     w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
                     w.writeheader()
                     for r in rows:
-                        w.writerow({k: json.dumps(v, default=str) if isinstance(v, (dict, list)) else v for k, v in r.items()})
+                        w.writerow({k: _csv_cell(json.dumps(v, default=str) if isinstance(v, (dict, list)) else v) for k, v in r.items()})
             print(f"  {table}.csv  {len(rows)} rows")
         print(f"written to {out}")
     finally:

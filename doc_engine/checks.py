@@ -34,21 +34,30 @@ MAX_LINE = 4000          # a line of an output is read this far; no real line is
 BROAD = 10               # a range of more pages than this, [pp. 1-138], points at no page in particular
 
 
-def split_broad(pages: list[int]) -> tuple[list[int], list[tuple[int, int]]]:
-    """The pages of a reference as (pages named closely, broad ranges). A run of more than BROAD consecutive pages
-    is a broad range: it is one reference, and it does not count as referring to each page in it."""
+def page_spans(spec: str) -> list[tuple[int, int]]:
+    """The parts of a reference as written: "3, 20-40" -> [(3, 3), (20, 40)]. A range written backwards is its two ends."""
+    out: list[tuple[int, int]] = []
+    for part in re.split(r"\s*,\s*", (spec or "").strip()):
+        m = re.fullmatch(r"(\d+)\s*(?:-|–|to)\s*(\d+)", part.strip(), re.I)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            out += [(a, b)] if a <= b else [(a, a), (b, b)]
+        elif part.strip().isdigit():
+            out.append((int(part.strip()), int(part.strip())))
+    return out
+
+
+def split_broad(spec: str) -> tuple[list[int], list[tuple[int, int]]]:
+    """A reference as (pages named closely, broad ranges). One written range of more than BROAD pages is a broad
+    range: it is one reference, and it does not count as referring to each page in it. Pages listed one by one,
+    however many, and short ranges that happen to touch, are each named and each count."""
     close: list[int] = []
     broad: list[tuple[int, int]] = []
-    i = 0
-    while i < len(pages):
-        j = i
-        while j + 1 < len(pages) and pages[j + 1] == pages[j] + 1:
-            j += 1
-        if j - i + 1 > BROAD:
-            broad.append((pages[i], pages[j]))
+    for a, b in page_spans(spec):
+        if b - a + 1 > BROAD:
+            broad.append((a, b))
         else:
-            close += pages[i:j + 1]
-        i = j + 1
+            close += list(range(a, b + 1))
     return close, broad
 
 
@@ -84,7 +93,7 @@ def citations(text: str) -> list[dict]:
                 name = ""                            # the page strip, quoted: [ORIGINAL DOCUMENT PAGE 3]
             if not name and refs:
                 name = refs[-1]["name"]              # [Invoice p. 2; p. 5]: the second belongs to the same file
-            refs.append({"name": name, "pages": page_numbers(m.group(2))})
+            refs.append({"name": name, "pages": page_numbers(m.group(2)), "spec": m.group(2)})
             at = end
         if refs and not inner[at:].strip():
             found.append({"at": b.start(), "text": b.group(0), "refs": refs})
@@ -167,8 +176,18 @@ def _data_pages(data: Any) -> list[tuple[str, int]]:
         elif isinstance(v, list):
             for x in v:
                 walk(x, key)
-        elif key.lower() in ("page", "pages") and v is not None:
-            for n in re.findall(r"\d+", str(v))[:40]:
+        elif key.lower() in ("page", "pages") and v is not None and not isinstance(v, bool):
+            if isinstance(v, (int, float)):
+                pages = [int(v)]
+            else:
+                # "12", "9-10", "p. 6", "Invoice p. 2": the numbers after "p." when it is written, else a value
+                # that is nothing but numbers. A range counts as every page in it. A digit in a file's name
+                # ("Form 2 p. 5") is not a page.
+                text = str(v).strip()[:300]
+                marked = [m.group(2) for m in _PAGES.finditer(text)]
+                specs = marked or ([text] if re.fullmatch(r"[\d\s,\-–]+|\d+\s+to\s+\d+", text) else [])
+                pages = [p for spec in specs for a, b in page_spans(spec) for p in (range(a, b + 1) if b - a < 200 else (a, b))]
+            for n in pages[:60]:
                 found.append((key, int(n)))
 
     walk(data)
@@ -265,7 +284,7 @@ async def check_job(db: Db, job_id: str) -> dict | None:
             for c in citations(text):
                 for r in c["refs"]:
                     name = r["name"].lower()
-                    close, broad = split_broad(r["pages"])
+                    close, broad = split_broad(r["spec"])
                     # A broad range is one reference. It is sound when both its ends are; it is listed, and it
                     # does not count as a reference to each page inside it.
                     for a, b in broad:
