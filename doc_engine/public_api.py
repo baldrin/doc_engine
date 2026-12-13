@@ -340,7 +340,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                FROM jobs j LEFT JOIN LATERAL (
                    SELECT sum(tasks_total) AS planned, sum(tasks_done) AS done,
                           jsonb_agg(jsonb_build_object('node_id', node_id, 'step', title, 'instruction', instruction,
-                                                       'status', state, 'calls_done', tasks_done, 'calls_planned', tasks_total))
+                                                       'status', state, 'calls_done', tasks_done, 'calls_planned', tasks_total,
+                                                       'reason', skip_reason))
                               FILTER (WHERE node_type = 'step') AS steps
                    FROM job_steps WHERE job_id = j.job_id) s ON true
                WHERE j.job_id = %s""", (job_id,))
@@ -360,7 +361,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             "submitted_at": job["submitted_at"], "started_at": job["started_at"], "finished_at": job["finished_at"],
             # Calls are planned as earlier steps finish, so "planned" grows while a job runs.
             "progress": {"calls_done": int(job["done"]), "calls_planned": int(job["planned"]),
-                         "steps_done": sum(1 for s in steps if s["status"] == "done"), "steps_total": len(steps),
+                         "steps_done": sum(1 for s in steps if s["status"] in ("done", "skipped")), "steps_total": len(steps),
                          "steps": steps},
             "error": job["error"],
             "files": [{"input": flows.node_title(n), "file_id": docs[n["id"]]["document_id"], "name": docs[n["id"]]["name"],
@@ -388,8 +389,12 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         for o in raw["outputs"]:
             items = [{"pages": it["pages"], **({"input": it["input"]} if it.get("input") else {}),
                       "text": it["text"], "data": it["data"], "truncated": it["truncated"]} for it in o["items"]]
+            # Every output of the flow is always here. One whose step did not run says so, with the reason.
             entry: dict[str, Any] = {"name": o["title"], "format": o["format"],
-                                     "text": "\n\n".join(it["text"] for it in items if it["text"]), "items": items}
+                                     "text": "\n\n".join(it["text"] for it in items if it["text"]), "items": items,
+                                     "skipped": bool(o.get("skipped"))}
+            if o.get("skipped"):
+                entry["reason"] = o.get("skip_reason") or "the step that writes it did not run"
             if o.get("table"):
                 entry["table"] = o["table"]
             outs.append(entry)

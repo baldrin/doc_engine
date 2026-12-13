@@ -77,6 +77,8 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS documents jsonb NOT NULL DEFAULT '{}':
 -- The value inputs this job ran with, {input name: value}. Already written into the job's graph.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS input_values jsonb NOT NULL DEFAULT '{}'::jsonb;
 
+-- (Further down: job_steps.skip_reason, and the state 'skipped' for a step that did not run because its condition
+-- did not hold or what it works through did not run.)
 -- One row per step or output node of a job's flow.
 CREATE TABLE IF NOT EXISTS job_steps (
     job_id      text NOT NULL REFERENCES jobs ON DELETE CASCADE,
@@ -95,6 +97,8 @@ CREATE TABLE IF NOT EXISTS job_steps (
     finished_at timestamptz,
     PRIMARY KEY (job_id, node_id)
 );
+-- Why a step or an output did not run: its condition in words, or the step before it that did not run.
+ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS skip_reason text;
 
 -- Set when a step's tasks have been created. A step is planned once its input and every reference are done.
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS planned boolean NOT NULL DEFAULT false;

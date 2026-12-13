@@ -164,10 +164,12 @@ async def plan_from(conn: psycopg.AsyncConnection, cfg: Section, job: dict, node
     graph = job["graph"]
     nodes = flows.nodes_by_id(graph)
     seen: set[str] = set()
-    for edge in flows.outgoing(graph, node_id):
-        if edge["target"] in nodes and edge["target"] not in seen:
-            seen.add(edge["target"])
-            await try_plan(conn, cfg, job, nodes[edge["target"]])
+    # What comes after it by a connection, and the steps whose condition it decides.
+    after = [e["target"] for e in flows.outgoing(graph, node_id)] + [n["id"] for n in flows.conditioned_on(graph, node_id)]
+    for target in after:
+        if target in nodes and target not in seen:
+            seen.add(target)
+            await try_plan(conn, cfg, job, nodes[target])
 
 
 async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, target: dict) -> None:
@@ -178,15 +180,53 @@ async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, targe
     if edge is None:
         return
     needed = [edge["source"]] + [r["source"] for r in flows.reference_edges(graph, target["id"])]
+    cond = flows.run_condition(target) if target["type"] == "step" else None
+    waits_for = needed + ([cond["step"]] if cond and cond["step"] not in needed else [])
     cur = await conn.execute(
-        "SELECT node_id, state, planned, items FROM job_steps WHERE job_id = %s AND node_id = ANY(%s)",
-        (job_id, needed + [target["id"]]))
+        "SELECT node_id, state, planned, items, title, skip_reason FROM job_steps WHERE job_id = %s AND node_id = ANY(%s)",
+        (job_id, waits_for + [target["id"]]))
     rows = {r["node_id"]: r for r in await cur.fetchall()}
     mine = rows.get(target["id"])
-    if mine is None or mine["planned"] or any(rows.get(n, {}).get("state") != "done" for n in needed):
+    # A step that did not run is finished too: what comes after it is settled, not left waiting.
+    if mine is None or mine["planned"] or any(rows.get(n, {}).get("state") not in ("done", "skipped") for n in waits_for):
         return
     await conn.execute("UPDATE job_steps SET planned = true WHERE job_id = %s AND node_id = %s", (job_id, target["id"]))
     nodes = flows.nodes_by_id(graph)
+    # Does it run at all? Not when what it works through did not run; not when its condition does not hold.
+    # A reference that did not run does not stop it: the step is handed an empty reference and says so.
+    why = None
+    title = flows.node_title(target)
+
+    def because(row: dict) -> str:
+        """Why a step before this one did not run, traced to the condition that started it."""
+        r = row.get("skip_reason") or ""
+        return r.split(", because ", 1)[1] if ", because " in r else r
+
+    if rows[edge["source"]]["state"] == "skipped":
+        src_row = rows[edge["source"]]
+        why = f"{src_row['title']} did not run" + (f", because {because(src_row)}" if because(src_row) else "")
+    elif cond is not None:
+        decider = rows.get(cond["step"]) or {}
+        said = flows.describe_condition(cond, decider.get("title") or "the deciding step")
+        if decider.get("state") == "skipped":
+            why = (f"{decider.get('title')}, which decides whether {title} runs, did not run"
+                   + (f", because {because(decider)}" if because(decider) else ""))
+        else:
+            ids = [it["task_id"] for it in (decider.get("items") or []) if it.get("task_id")]
+            results: list[Any] = []
+            if ids:
+                cur = await conn.execute("SELECT output_data FROM tasks WHERE task_id = ANY(%s) ORDER BY seq", (ids,))
+                results = [r["output_data"] for r in await cur.fetchall()]
+            if not flows.condition_holds(cond, results):
+                why = f"{title} runs only if {said}, and that was not so"
+    if why is not None:
+        await conn.execute(
+            "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items = '[]'::jsonb, started_at = clock_timestamp(), "
+            "finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s", (why, job_id, target["id"]))
+        await emit(conn, "step_skipped", job_id=job_id, node_id=target["id"],
+                   data={"reason": why, "output": target["type"] == "output"})
+        await plan_from(conn, cfg, job, target["id"])
+        return
     await plan_target(conn, cfg, job, nodes[edge["source"]], edge, target, list(rows[edge["source"]]["items"] or []),
                       {n: list(rows[n]["items"] or []) for n in needed[1:]})
 
@@ -445,7 +485,7 @@ async def after_task_done(conn: psycopg.AsyncConnection, cfg: Section, job: dict
 
 
 async def finish_job_if_done(conn: psycopg.AsyncConnection, job_id: str) -> bool:
-    cur = await conn.execute("SELECT count(*) AS open FROM job_steps WHERE job_id = %s AND state <> 'done'", (job_id,))
+    cur = await conn.execute("SELECT count(*) AS open FROM job_steps WHERE job_id = %s AND state NOT IN ('done', 'skipped')", (job_id,))
     if (await cur.fetchone())["open"] > 0:
         return False
     cur = await conn.execute(
@@ -480,7 +520,7 @@ async def fail_job(conn: psycopg.AsyncConnection, job_id: str, error: str, state
         "UPDATE tasks SET state = 'ready', gate_task_id = NULL WHERE state = 'waiting' AND job_id <> %s AND gate_task_id IN "
         "(SELECT task_id FROM tasks WHERE job_id = %s AND state = 'cancelled')", (job_id, job_id))
     await conn.execute(
-        "UPDATE job_steps SET state = %s, finished_at = clock_timestamp() WHERE job_id = %s AND state <> 'done'",
+        "UPDATE job_steps SET state = %s, finished_at = clock_timestamp() WHERE job_id = %s AND state NOT IN ('done', 'skipped')",
         ("cancelled" if state == "cancelled" else "failed", job_id))
     await emit(conn, "job_cancelled" if state == "cancelled" else "job_failed", job_id=job_id, data={"error": error})
 

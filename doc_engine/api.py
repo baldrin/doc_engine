@@ -753,7 +753,7 @@ def create_app(cfg: Section) -> FastAPI:
         job["graph"] = g["graph"]
         job["steps"] = await db.fetch(
             "SELECT node_id, node_type, title, instruction, model, state, items_in, items_kept, tasks_total, tasks_done, "
-            "started_at, finished_at FROM job_steps WHERE job_id = %s", (job_id,))
+            "started_at, finished_at, skip_reason FROM job_steps WHERE job_id = %s", (job_id,))
         job["cost"] = await _job_cost(job_id)
         if events:
             job["events"] = await db.fetch(
@@ -812,7 +812,7 @@ def create_app(cfg: Section) -> FastAPI:
         multi = len(documents) > 1
         label = {nid: flows.node_title(nodes.get(nid)) for nid in documents}      # input names
         out = []
-        steps = await db.fetch("SELECT node_id, title, state, items FROM job_steps WHERE job_id = %s AND node_type = 'output'", (job_id,))
+        steps = await db.fetch("SELECT node_id, title, state, items, skip_reason FROM job_steps WHERE job_id = %s AND node_type = 'output'", (job_id,))
         steps.sort(key=lambda r: (nodes.get(r["node_id"], {}).get("position") or {}).get("y", 0))
         for st in steps:
             node = nodes.get(st["node_id"], {})
@@ -826,6 +826,8 @@ def create_app(cfg: Section) -> FastAPI:
             for t in tasks:
                 t["input"] = label.get(t["src"]) if multi else None
             entry: dict[str, Any] = {"node_id": st["node_id"], "title": st["title"], "state": st["state"],
+                                     # An output whose step did not run is still listed, with the reason.
+                                     "skipped": st["state"] == "skipped", "skip_reason": st.get("skip_reason"),
                                      "format": (node.get("data") or {}).get("format", "text"),
                                      "items": [{"pages": t["pages"], "text": t["output_text"], "data": t["output_data"],
                                                 "input": t["input"],
