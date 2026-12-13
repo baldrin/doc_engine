@@ -746,3 +746,24 @@ def test_two_runs_of_one_file_are_compared_page_by_page_and_step_by_step():
     assert (write["a"]["output_tokens"], read["b"]["references"]) == (50, 4)
     # a run that is not there, and two runs of different files
     assert asyncio.run(checks.compare_jobs(Db(), "job_a", "nope")) is None
+    # one reference to pages 1-12 of a longer file is one reference, and it leaves every page uncited
+    graph["nodes"][0]["data"]["title"] = "Record"
+    runs["job_c"] = [dict(runs["job_a"][-1], pages=list(range(1, 13)), output_text="Nothing of this kind is in the record [pp. 1-12].")]
+    one = asyncio.run(checks.check_job(Db(), "job_c"))
+    assert (one["references"]["in_text"], one["references"]["in_text_sound"], one["references"]["broad_count"]) == (1, 1, 1)
+    assert one["references"]["broad"][0]["pages"] == "1-12" and len(one["coverage"][0]["never_cited"]) == 4
+
+
+def test_a_reference_to_a_long_range_of_pages_is_one_reference_and_cites_no_page_in_particular():
+    from doc_engine.checks import split_broad, page_numbers, uncited_lines
+    assert split_broad(page_numbers("1-138")) == ([], [(1, 138)])
+    assert split_broad(page_numbers("12-14")) == ([12, 13, 14], [])
+    assert split_broad(page_numbers("3, 20-40, 44-45")) == ([3, 44, 45], [(20, 40)])
+    assert split_broad(page_numbers("1-10")) == (list(range(1, 11)), []) and split_broad(page_numbers("1-11")) == ([], [(1, 11)])
+    # headings of tables, labels, bold lines and statements of absence are not lines that lack a reference
+    text = ("| Date | Provider | Key findings | Key changes | Pages |\n|---|---|---|---|---|\n"
+            "**Onset, Location, Severity, Progression of the condition**\n"
+            "Attestations, quoted from the attestations records:\n"
+            "- Previously Tried Medications: NOT DOCUMENTED\n"
+            "Course in the record: two evaluations found delays and a later one made the diagnosis.\n")
+    assert uncited_lines(text) == ["Course in the record: two evaluations found delays and a later one made the diagnosis."]

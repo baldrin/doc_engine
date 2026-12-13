@@ -27,6 +27,25 @@ _BRACKET = re.compile(r"\[([^\[\]]{1,200})\]")
 _PAGES = re.compile(r"(^|[^A-Za-z])(?:pp?\.|pages?)\s*(\d+(?:\s*(?:,|-|–|to)\s*\d+)*)", re.I)
 _LEAD = re.compile(r"^[\s,;]+(?:(?:and|to)\s+|[&–-]\s*)?", re.I)
 MAX_LISTED = 60          # how many findings of one kind are listed; the counts are always complete
+BROAD = 10               # a range of more pages than this, [pp. 1-138], points at no page in particular
+
+
+def split_broad(pages: list[int]) -> tuple[list[int], list[tuple[int, int]]]:
+    """The pages of a reference as (pages named closely, broad ranges). A run of more than BROAD consecutive pages
+    is a broad range: it is one reference, and it does not count as referring to each page in it."""
+    close: list[int] = []
+    broad: list[tuple[int, int]] = []
+    i = 0
+    while i < len(pages):
+        j = i
+        while j + 1 < len(pages) and pages[j + 1] == pages[j] + 1:
+            j += 1
+        if j - i + 1 > BROAD:
+            broad.append((pages[i], pages[j]))
+        else:
+            close += pages[i:j + 1]
+        i = j + 1
+    return close, broad
 
 
 def page_numbers(spec: str) -> list[int]:
@@ -78,8 +97,12 @@ def uncited_lines(text: str) -> list[str]:
     """Lines of an output that say something and carry no page reference. Headings, table rules, labels and
     short lines are left out: they state nothing that a page could back."""
     out = []
-    for raw in (text or "").split("\n"):
+    rows = (text or "").split("\n")
+    for n, raw in enumerate(rows):
         line = raw.strip()
+        # The header row of a table: the line above its rule.
+        if "|" in line and n + 1 < len(rows) and re.fullmatch(r"\s*\|?[\s:\-|]*-{2,}[\s:\-|]*", rows[n + 1]):
+            continue
         if len(line) < 40 or line.startswith("#") or re.fullmatch(r"[\s|:\-–_*=]+", line):
             continue
         if citations(line):
@@ -94,6 +117,10 @@ def uncited_lines(text: str) -> list[str]:
         if re.search(r"\|\s*(?:pp?\.\s*)?\d[\d,\s\-–]*\s*\|?\s*$", line) or body.upper().startswith("NOT DOCUMENTED"):
             continue
         if not re.search(r"[a-z]{3,}", body) or body.rstrip(":").isupper():
+            continue
+        # A label or a line that introduces what follows ("Attestations, quoted from the records:"), a line set
+        # wholly in bold, and a statement that something is not in the record.
+        if line.endswith(":") or re.fullmatch(r"\*\*[^*]+\*\*:?", line) or re.search(r"NOT DOCUMENTED\.?\**$", line):
             continue
         out.append(line[:220])
     return out
@@ -141,6 +168,8 @@ async def check_job(db: Db, job_id: str) -> dict | None:
     # ---------------------------------------------------------------- page references
     refs_total = refs_ok = data_total = data_ok = 0
     bad: list[dict] = []
+    broad_refs: list[dict] = []
+    broad_total = 0
     cited: dict[str, set[int]] = {sid: set() for sid in sources}       # source id -> pages some shown output refers to
     no_ref: list[dict] = []
     no_ref_total = 0
@@ -170,7 +199,29 @@ async def check_job(db: Db, job_id: str) -> dict | None:
             for c in citations(text):
                 for r in c["refs"]:
                     name = r["name"].lower()
-                    for page in r["pages"]:
+                    close, broad = split_broad(r["pages"])
+                    # A broad range is one reference. It is sound when both its ends are; it is listed, and it
+                    # does not count as a reference to each page inside it.
+                    for a, b in broad:
+                        refs_total += 1
+                        broad_total += 1
+                        if name and name in whole:
+                            ok = 1 <= a and b <= whole[name][1]
+                        elif name and len(sources) > 1 and name not in own_names:
+                            ok = False
+                        else:
+                            ok = a in seen and b in seen
+                        if ok:
+                            refs_ok += 1
+                            mine["references"] += 1
+                        elif len(bad) < MAX_LISTED:
+                            bad.append({"step": title, "task_id": t["task_id"], "reference": c["text"], "page": a,
+                                        "why": "the range reaches beyond the pages this call was shown",
+                                        "shown_pages": flows_ranges(seen), "before": _snippet(text, c["at"])})
+                        if len(broad_refs) < MAX_LISTED:
+                            broad_refs.append({"step": title, "task_id": t["task_id"], "reference": c["text"],
+                                               "pages": f"{a}-{b}", "count": b - a + 1, "before": _snippet(text, c["at"])})
+                    for page in close:
                         refs_total += 1
                         if name and name in whole:
                             ok, why, src = 1 <= page <= whole[name][1], "the file has no such page", whole[name][0]
@@ -245,7 +296,8 @@ async def check_job(db: Db, job_id: str) -> dict | None:
         "label": job.get("label") or "", "submitted_at": job.get("submitted_at"),
         "steps": steps,
         "references": {"in_text": refs_total, "in_text_sound": refs_ok, "in_data": data_total, "in_data_sound": data_ok,
-                       "unsound": bad, "unsound_count": (refs_total - refs_ok) + (data_total - data_ok)},
+                       "unsound": bad, "unsound_count": (refs_total - refs_ok) + (data_total - data_ok),
+                       "broad": broad_refs, "broad_count": broad_total, "broad_over": BROAD},
         "coverage": never,
         "lines_without_reference": {"count": no_ref_total, "lines": no_ref},
         "health": health,
@@ -279,6 +331,7 @@ def _headline(c: dict) -> dict:
             "pages": sum(x["pages"] for x in c["coverage"]),
             "pages_never_cited": sum(len(x["never_cited"]) for x in c["coverage"]),
             "lines_without_reference": c["lines_without_reference"]["count"],
+            "broad_references": r.get("broad_count", 0),
             "output_tokens": sum(s["output_tokens"] for s in c["steps"]),
             "calls": t["calls"], "sent_again": t["sent_again"], "cut_off": t["cut_off"], "failed": t["failed"]}
 

@@ -324,6 +324,7 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
                     <tr><td>Started</td><td className="num">{fmtWhen(cmp.a.submitted_at)}</td><td className="num">{fmtWhen(cmp.b.submitted_at)}</td></tr>
                     <tr><td>Page references, sound of all</td><td className="num">{fmtInt(cmp.a.references_sound)} of {fmtInt(cmp.a.references)}</td><td className="num">{fmtInt(cmp.b.references_sound)} of {fmtInt(cmp.b.references)}</td></tr>
                     <tr><td>Pages nothing refers to</td><td className="num">{fmtInt(cmp.a.pages_never_cited)}</td><td className="num">{fmtInt(cmp.b.pages_never_cited)}</td></tr>
+                    <tr><td>References that name more than {r.broad_over} pages at once</td><td className="num">{fmtInt(cmp.a.broad_references)}</td><td className="num">{fmtInt(cmp.b.broad_references)}</td></tr>
                     <tr><td>Lines without a reference</td><td className="num">{fmtInt(cmp.a.lines_without_reference)}</td><td className="num">{fmtInt(cmp.b.lines_without_reference)}</td></tr>
                     <tr><td>Output tokens written</td><td className="num">{fmtInt(cmp.a.output_tokens)}</td><td className="num">{fmtInt(cmp.b.output_tokens)}</td></tr>
                     <tr><td>Calls sent again · cut off · failed</td><td className="num">{cmp.a.sent_again} · {cmp.a.cut_off} · {cmp.a.failed}</td><td className="num">{cmp.b.sent_again} · {cmp.b.cut_off} · {cmp.b.failed}</td></tr>
@@ -374,6 +375,12 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
             {(c.coverage || []).map((x: any, i: number) => (
               <p key={i} style={{ margin: "2px 0" }}>{x.file || x.input}: {x.never_cited.length ? <>pages <b>{x.never_cited_ranges}</b> ({x.never_cited.length} of {x.pages})</> : `every one of its ${x.pages} pages is referred to`}</p>
             ))}
+            {r.broad_count ? (
+              <>
+                <p style={{ margin: "6px 0 2px" }}><b>{fmtInt(r.broad_count)}</b> reference{r.broad_count === 1 ? " names" : "s name"} more than {r.broad_over} pages at once. Such a reference points at no page in particular, so it is counted once and not as a reference to each page:</p>
+                <ul className="checks-lines">{r.broad.map((b: any, i: number) => <li key={i}><span className="hint">{b.step}</span> {b.before ? `${b.before} ` : ""}<b>{b.reference}</b> ({b.count} pages)</li>)}</ul>
+              </>
+            ) : null}
             <p className="hint">A page nothing refers to is not an error. It is a page to glance at: it may be a cover sheet, or it may hold something the outputs left out.</p>
 
             <div className="sent-h">Lines without a page reference ({fmtInt(c.lines_without_reference.count)})</div>
