@@ -1012,28 +1012,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
           crumbs={<><Link to="/">Document Engine</Link><span>/</span><Link to="/">Flows</Link></>}
           title={<input className="title-input" aria-label="Flow name" title={name} value={name} size={Math.max(6, name.length)} onChange={(e) => setName(e.target.value)} />}
           badge={<>{badge}<span className="hint" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : ""}</span>{saved === "conflict" && <span className="hint" role="alert" style={{ color: "var(--red, #b3261e)", fontWeight: 600 }}>Changed somewhere else. Your edits here are not being saved. <button className="btn" onClick={() => window.location.reload()}>Reload</button></span>}</>}
-          middle={
-            <div className="estimate" title="Estimated from each step's settings, and from real calls once a step has run.">
-              <Icon name="chart" color="var(--text-2)" />
-              <span className="est-label">Estimate for</span>
-              {multi ? (
-                <span title="Choose the file for each source on its block">{sourceNodes.length} files · {fmtInt(estimate?.pages ?? 0)} pages</span>
-              ) : !sourceNodes.length ? (
-                <span>no source yet</span>
-              ) : (
-                <select aria-label="File for the estimate" value={docBy[sourceNodes[0]?.id] || ""} onChange={(e) => sourceNodes[0] && setDoc(sourceNodes[0].id, e.target.value)}>
-                  {!docBy[sourceNodes[0]?.id] ? <option value="">Choose a file</option> : null}
-                  {docs.map((d) => <option key={d.document_id} value={d.document_id}>{docSize(d)} · {d.name}</option>)}
-                </select>
-              )}
-              {/* Each figure has a slot of its own width, so the buttons beside it stay where they are as figures change. */}
-              {sourceNodes.length && !allChosen ? <span className="est-msg">{multi ? "choose a file for every source to see the figures" : "to see the figures"}</span> : <>
-                <span className="est-calls"><strong className="est-n">{estimate ? `${fmtInt(estimate.calls)} calls` : "…"}</strong><span className="dot">·</span></span>
-                <span className="est-tokens"><strong className="est-n">{estimate ? `~${fmtK(estimate.output_tokens)} output tokens` : "…"}</strong><span className="dot">·</span></span>
-                <span className="est-cost"><strong className="est-n">{estimate ? `about ${fmtCost(estimate.cost)}` : "…"}</strong></span>
-              </>}
-            </div>
-          }>
+          >
           <button className="btn" onClick={validateNow}><Icon name="check" />Validate</button>
           <button className="btn" disabled={errors.length > 0 || !allChosen} title={errors.length ? "Fix the problems first" : !allChosen ? "Choose a file for every source first" : ""} onClick={() => setDialog({ kind: "run" })}><Icon name="play" />Test run</button>
           <button className="btn" disabled={!ready || !flow || saved === "conflict"} onClick={() => saveVersion(false)}>Save version</button>
@@ -1102,6 +1081,23 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 </button>
               ) : (
                 <span className="problems-ok"><Icon name="check" />No problems. This flow can run.</span>
+              )}
+              {/* The estimate, most important figure first: when room runs short the end is cut, never the buttons. */}
+              {!sourceNodes.length ? null : !allChosen ? (
+                <button className="foot-est choose" title="Select the source block and choose its file"
+                  onClick={() => { const id = sourceNodes.find((n) => !docBy[n.id])?.id; if (id) setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === id }))); }}>
+                  Choose a file for {multi ? "every source" : "the source"} to see the estimate
+                </button>
+              ) : (
+                <span className="foot-est" title="Estimated from each step's settings, and from real calls once a step has run. The figures for each step are in the panel on the right when no block is selected.">
+                  <span className="k">Estimate</span>
+                  {estimate ? <>
+                    <strong>about {fmtCost(estimate.cost)}</strong><span className="dot">·</span>
+                    <strong>{fmtInt(estimate.calls)} calls</strong><span className="dot">·</span>
+                    <strong>~{fmtK(estimate.output_tokens)} output tokens</strong><span className="dot">·</span>
+                    <span>{multi ? `${sourceNodes.length} files, ${fmtInt(estimate.pages ?? 0)} pages` : `${docs.find((d) => d.document_id === docBy[sourceNodes[0].id])?.name || "the chosen file"}, ${fmtInt(estimate.pages ?? 0)} pages`}</span>
+                  </> : <span>…</span>}
+                </span>
               )}
               <div className="zoom">
                 <button aria-label="Zoom out" onClick={() => rf.zoomOut({ duration: 150 })}>−</button>

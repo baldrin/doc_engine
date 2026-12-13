@@ -537,6 +537,17 @@ function render(res) {
     findings.forEach((r) => { const li = el("li"); li.append(document.createTextNode(String(r.what_differs) + " ")); String(r.pages || "").split(/,\s*/).filter((x) => /\d/.test(x)).slice(0, 6).forEach((p) => li.append(cite(p))); ul.append(li); });
     a.append(ul); alerts.append(a);
   }
+  // A record that is not a first request for a medication: say so before anything else is read.
+  const caseKind = String(f.kind_of_case || "").trim();
+  if (caseKind && caseKind.toLowerCase() !== "medication request") {
+    const a = el("div", "alert warn");
+    a.append(el("h3", null, "This record is not a first request for a medication"));
+    const p1 = el("p"); p1.style.margin = "8px 0 0";
+    p1.append(el("b", null, caseKind.charAt(0).toUpperCase() + caseKind.slice(1) + ". "));
+    inline(String(f.kind_of_case_basis || ""), p1);
+    const p2 = el("p", null, "The summary below describes the clinical record. It does not summarise a decision or an appeal."); p2.style.margin = "6px 0 0";
+    a.append(p1, p2); alerts.prepend(a);
+  }
   const took = status && status.finished_at ? (Date.parse(status.finished_at) - Date.parse(status.submitted_at)) / 1000 : (Date.now() - started) / 1000;
   const steps = status && status.progress ? status.progress.calls_done : 0;
   $("hRun").textContent = `Prepared in ${clock(took)}${steps ? ` from ${steps} model steps` : ""}. This summary presents what the record states and makes no recommendation. Verify against the source pages.`;
