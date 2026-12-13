@@ -35,7 +35,7 @@ export function InputsEditor({ inputs, onChange, onRename, unused }: {
             <button className="icon-btn" aria-label={`Remove input ${inp.name}`} onClick={() => onChange(inputs.filter((_, j) => j !== i))}><Icon name="x" /></button>
           </div>
           {inp.type === "choice" ? (
-            <input className="input" aria-label="Choices" placeholder="Choices, separated by commas" defaultValue={(inp.choices || []).join(", ")}
+            <input key={(inp.choices || []).join("\u0001")} className="input" aria-label="Choices" placeholder="Choices, separated by commas" defaultValue={(inp.choices || []).join(", ")}
               onBlur={(e) => set(i, { choices: e.target.value.split(",").map((c) => c.trim()).filter(Boolean) })} />
           ) : null}
           <div className="vin-default">

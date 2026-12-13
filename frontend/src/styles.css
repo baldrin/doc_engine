@@ -176,6 +176,8 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid
   .topbar.pinned .title-row > * { flex: 0 0 auto; }
   .topbar.pinned .title-input { flex: 0 1 auto; min-width: 110px; text-overflow: ellipsis; }
   .topbar.pinned .title-row > [role="alert"] { flex: 0 1 auto; min-width: 0; }
+  .topbar.pinned .title-row > .pill, .topbar.pinned .title-row > .hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar.pinned .brand { overflow: hidden; }
   .topbar.pinned .nav, .topbar.pinned .actions { flex: 0 0 auto; }
   .topbar.pinned .actions { flex-wrap: nowrap; }
 }
@@ -511,8 +513,8 @@ pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono
 .sent-pages { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .sent-pages a { color: var(--blue); text-decoration: none; }
 .sent-pages a:hover { text-decoration: underline; }
-.sent-ok { color: #3dd68c; font-weight: 600; }
-.sent-bad { color: #ff6b6b; font-weight: 600; }
+.sent-ok { color: var(--ok); font-weight: 600; }
+.sent-bad { color: var(--danger); font-weight: 600; }
 
 .seg.small { width: 150px; }
 .seg.small button { height: 26px; font-size: 12px; }
@@ -522,6 +524,6 @@ pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono
 .checks-top { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 4px 0 6px; }
 .checks-top > div { border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
 .checks-top b { font-size: 22px; color: var(--text-hi); font-variant-numeric: tabular-nums; }
-.checks-top b.ok { color: #3dd68c; } .checks-top b.warn { color: #f0b45a; }
+.checks-top b.ok { color: var(--ok); } .checks-top b.warn { color: var(--warn-text); }
 .checks-top span { font-size: 12.5px; font-weight: 600; } .checks-top small { font-size: 11.5px; color: var(--muted-2); }
 .checks-lines { margin: 0; padding-left: 18px; font-size: 12.5px; max-height: 220px; overflow: auto; } .checks-lines li { margin-bottom: 3px; }

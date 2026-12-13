@@ -257,6 +257,356 @@ Areas with no findings beyond these: the Sent view's rebuild against the worker 
 during a live run.
 
 
+## Review of 2026-12-13
+
+The whole project was reviewed again by 20 reviewers, one area each, read in full; every finding was then checked
+by two further reviewers working apart, one tracing the failure and one trying to refute it. Three more rounds
+looked across the project through one lens each (every number shown, every error path, every SQL statement, the
+changes since the last review, and so on) until a round added little. 338 agents in all. 161 distinct findings
+were raised: 135 were confirmed by both checkers, 6 by one, and 20 were refuted. They are numbered R145 to R285.
+
+- **79 are fixed**, listed below. Checked with 66 unit tests (6 new) and the 64 end-to-end checks, all passing.
+- **4 wait for the owner**, each with the reason.
+- **58 are open**: all rated low by at least one checker except where marked, none of them a risk to a single-instance run.
+
+Three were rated high. All three are fixed: two patterns whose time grew with the cube of a run of spaces (in a
+prompt's `{{Name}}` and in the checks on a run), each able to stop the whole process for minutes from one small
+request, and the documented hosted start command, which ran `samples --force` before the schema was up to date.
+
+### Waiting for the owner
+
+- **R148** (confirmed, medium) `sql/001_schema.sql:532`  
+  de_release's drain-adjusted input correction is almost always zero, so the input level never takes in a call's actual input and an underestimated step is admitted at several times ITPM  
+  *Why it waits:* The scheduler's input accounting. The proposed change models input the way output is modelled. It alters admission arithmetic, so it waits for the owner and a run on the real gateway. Output, not input, has been the limit in every measured run.  
+  *Suggested fix:* Model input the way output is modelled. In de_admit, extend the in-flight query at line 370 to `SELECT coalesce(sum(counted_output),0), coalesce(sum(counted_input),0), count(*) INTO open_output, open_input, open_calls ... WHERE released_at IS NULL`. Test `v_in + open_input + est_in > q.in_capacity` at line 402, and use the same expression for excess at line 404. At line 437, store `in_level = v_in` so nothing is added at admission. In de_release, replace lines 527/531-532 with `in_level = greatest(0, q.in_level - dt * greatest(q.itpm,1)/60.0) + v_in` and drop `drained`. Closing the reservation removes the estimate from the look-ahead exactly, and no input added by other calls is ever subtrac
+- **R159** (confirmed, medium) `doc_engine/documents.py:54`  
+  Stamping a rotated page turns its content but not its kept annotations, so typed form values fall off the page or land in the wrong place  
+  *Why it waits:* Needs the annotation boxes and their drawn appearance turned with the page, checked by eye on real forms. Rare: a form filled in on a computer and stored with a rotation.  
+  *Suggested fix:* In stamp_page, rebuild the same transformation that transfer_rotation_to_content uses: translate by minus the MediaBox centre, rotate by -rotation, then translate by minus the minimum corner. Compute it before /Rotate is cleared, and after the transfer apply it to every entry in page["/Annots"]:
+- map both corners of /Rect and take min/max, as pypdf does for the boxes;
+- map /QuadPoints, /Vertices, /L and /InkList when present;
+- pre-multiply the rotation into each appearance stream's /Matrix (for /AP /N, /D, /R, including every state stream), so the drawn value turns with the page.
+
+A simpler, safer fix is to skip transfer_rotation_to_content entirely. Keep /Rotate, and put the strip on the
+- **R180** (confirmed, medium) `config.fake.yaml:84`  
+  config.fake.yaml uses the same database and schema as the real config, so a fake-gateway run and a real run take each other's calls and overwrite each other's quota rows  
+  *Why it waits:* Only matters when the simulated gateway and a real gateway are run against one database. The fix (a schema of its own for the simulated setup) also hides every earlier simulated run, so it is left for a quiet moment.  
+  *Suggested fix:* 1. Add `schema: docengine_fake` under `postgres:` in config.fake.yaml. apply_schema (db.py:233-234) already creates the schema, and the serve start and db init both call it.
+2. In fake-gateway.md:130, change the `postgres.schema` row to that value.
+3. Correct the claim at fake-gateway.md:138-139: separate tokens alone do not keep the two setups apart; the separate schema does.
+- **R184** (confirmed, medium) `frontend/src/Run.tsx:505`  
+  The per-minute quota gauges put the 'ceiling the scheduler stays under' at 95% of OTPM/ITPM, but the ledger drains at the full limit, so under sustained load the bar sits at or above 100%, past the mark  
+  *Why it waits:* How the quota gauges are explained is part of what the owner presents; the wording and the mark are theirs to decide.  
+  *Suggested fix:* Drop the `mark` prop from the two per-minute Gauges in ModelGauges (Run.tsx:505, 507) and from the finished/replay per-minute gauge (around Run.tsx:741). Otherwise draw it at 100% and call it the endpoint's limit. Reword Activity.tsx:115 and Run.tsx:736, and update run-screen.md:243-245, activity-screen.md:57-58 and monitoring.md:49. They should say the per-minute figure is expected to reach the limit under sustained load and can briefly go past it during the opening burst. The margin applies to the burst budget (out_capacity), which the Burst budget gauge already shows. If the intent is really to stay at 95% of the rate, drain at otpm*(1-margin) and itpm*(1-margin) in de_admit, de_release a
+
+### Open
+
+- **R177** (confirmed, medium) `doc_engine/checks.py:117`  
+  Checks treats a bare page number in a table's Pages column, or a page in round brackets, as a reference when it counts lines without one, but counts it nowhere else. Those pages show as never cited, and a page number the file does not have is never flagged.  
+  *Suggested fix:* In checks.py, add a helper that yields the references uncited_lines already accepts and citations() misses:
+- the cell under a header named Pages (or the final bare-number cell of a table row), parsed with page_numbers() after removing a leading "p."/"pp.";
+- round-bracket or running-text "p. N" forms.
+
+Return them in the same shape as citations() ({"at", "text", "refs": [{"name": "", "pages": [...]}]}), skipping cells that already hold a bracket
+- **R189** (confirmed, low) `sql/001_schema.sql:357`  
+  A 'held' answer makes the dispatcher sleep up to hold_on_429_max_s and ignores retries that fall due sooner on other models  
+  *Suggested fix:* This goes in de_admit, before the final RETURN at sql/001_schema.sql:468. When last_reason = 'held', fold in the earliest due retry and cap the wait at 1 s: `SELECT extract(epoch FROM min(not_before) - clock_timestamp()) INTO w FROM tasks WHERE state='ready' AND not_before > clock_timestamp(); IF w IS NOT NULL THEN best_wait := least(best_wait, greatest(w, 0.05)); END IF;`. Then also apply `best_wait := least(best_wait, 1.0)`, so the cancel/gate-
+- **R191** (confirmed, low) `docs/how-it-works/jobs-and-tasks.md:79`  
+  jobs-and-tasks.md says an overlap that is too large is reduced, but the run is refused  
+  *Suggested fix:* In docs/how-it-works/jobs-and-tasks.md:79, replace the sentence with: "The overlap must be smaller than the window. A flow whose overlap is not smaller than its window cannot run." If you keep the builder clause, first confirm that the builder field really limits the value (build-a-flow.md:222 says the overlap drops when the window shrinks).
+- **R195** (confirmed, low) `doc_engine/flows.py:640`  
+  validate accepts imported flows whose field and connection settings have the wrong type or an unknown value; they then fail at run time or crash the builder  
+  *Suggested fix:* In flows.validate, add errors for these cases:
+- a schema field's values (enum) or columns (table) that is present but not a list;
+- an edge's data.consume that is set but not in ("pages", "outputs", "both");
+- a filter rule op that is not in RULE_OPS;
+- a node id or edge id used more than once, checked on graph["nodes"] and graph["edges"] before nodes_by_id collapses them;
+- an inputs entry that is not a dict.
+
+Alternatively, reject the structur
+- **R196** (confirmed, low) `doc_engine/api.py:509`  
+  Odd but well-formed JSON bodies answer 500 instead of 400 on the flow, estimate and validate routes  
+  *Suggested fix:* - In create_flow, validate and estimate, add `if not isinstance(body, dict): raise HTTPException(400, "The request body must be a JSON object.")`, as save_flow does.
+- In estimate, wrap the pages conversion so that TypeError and OverflowError raise ValueError("pages must be a whole number or {source id: number}"). Also require `documents` to be an object, raising ValueError otherwise.
+- In checked_graph, and for name and description in create_flo
+- **R199** (confirmed, low) `doc_engine/public_api.py:147`  
+  A flow whose name contains "/" cannot be addressed by name even when URL-encoded, despite the reference saying such names must be URL-encoded  
+  *Suggested fix:* Either route change is enough on its own:
+- Server: change the routes to `@app.get("/api/v1/flows/{flow:path}")` and `@app.post("/api/v1/flows/{flow:path}/jobs")`. Starlette compiles `{flow:path}/jobs` to `(?P<flow>.*)/jobs$`, so the POST still matches names that contain a slash. Register the jobs route ahead of the describe GET, or rely on the different methods, so the describe route does not swallow it.
+- Client and docs: since `name_key` ignor
+- **R200** (confirmed, low) `doc_engine/public_api.py:400`  
+  A wrong method on an existing /api/v1 address answers 404 not_found, never the documented 405 method_not_allowed  
+  *Suggested fix:* In v1_unknown (public_api.py:401), take the Request. Loop over request.app.router.routes, skipping the catch-all itself, and call route.matches(request.scope). If any of them returns Match.PARTIAL, collect their route.methods and raise ApiError(405, "method_not_allowed", "... takes " + ", ".join(sorted(allowed))). Also set an Allow header, which means ApiError or the api_error handler must be able to carry headers. Otherwise, keep raising the 404
+- **R201** (confirmed, low) `docs/api/reference.md:127`  
+  In a JSON body, a json-type value sent as a JSON string is parsed as JSON again: "hello" is refused and "123" becomes the number 123  
+  *Suggested fix:* Correct docs/api/reference.md:127 (and the matching sentence in docs/guide/value-inputs.md:71 if wanted). Say that a json value given as a string, in a form or in a JSON body, is read as JSON text and decoded once. To pass the text hello, send "\"hello\"", and a decoded string is not decoded again. Do not change the code. api.py:619 (the UI's own path) relies on the same parse-string behaviour through resolve_values.
+- **R203** (confirmed, low) `doc_engine/public_api.py:207`  
+  A NUL character in a file name, file id, job id or text value answers a bare 500 instead of an {error, code} refusal  
+  *Suggested fix:* Under /api/v1, refuse a NUL up front:
+- In job_row and v1_file_page, a "\x00" in the id answers 404 job_not_found or page_not_found.
+- In _store, a "\x00" in the name answers 400 invalid_file.
+- In v1_submit, a "\x00" in a file id answers 400 file_not_found, and in a label answers 400 invalid_request.
+- In flows.coerce_value, refuse "\x00" in a text value (and in json.dumps(v) for a json value) with a ValueError, which already becomes 400 invalid
+- **R206** (confirmed, low) `doc_engine/gateway.py:202`  
+  A non-streamed 200 reply whose body is not a complete message fails the job without a retry, while the same thing in a streamed reply is retried  
+  *Suggested fix:* In gateway.py, wrap the non-streamed parse at line 205 as `try: msg = await raw.parse()` and catch `ValueError` (which covers json.JSONDecodeError) and `anthropic.APIResponseValidationError`. On that catch, set outcome 'transient' with the message "the reply was not a complete message" and return. Then, before `_finish`, apply the streamed rule at lines 194-200 to both paths: `if getattr(msg, 'stop_reason', None) is None: outcome = 'transient'`, 
+- **R210** (confirmed, low) `doc_engine/checks.py:141`  
+  Page fields in structured replies: a range counts only its two ends, and digits in an input's name are counted as pages  
+  *Suggested fix:* In _data_pages, give a number (int or float) as is. For a string, first strip a leading run-input name, longest first as cellRef does, and resolve the file from that name (when no name matches, use own_src). Then strip an optional "p."/"pp."/"page(s)" prefix and pass the rest to page_numbers(). Return (field, src, pages) and apply split_broad at the call site (checks.py:251), the same way as for text citations. A broad range then counts as one re
+- **R216** (confirmed, low) `doc_engine/fax_urgency_flow.py:33`  
+  Fax urgency's member ID rule rejects the member ID of its own default sample record  
+  *Suggested fix:* Change MEMBER in doc_engine/sample_pa_record.py:37 to a value that fits the rule, for example "XKP482910017" (3 letters and 9 digits). ANSWERS (line 606) uses MEMBER, so it updates automatically. Then regenerate the sample PDF and the stored sample document (samples --force) so the database copy matches. Search tests and the docs for the old literal "XKP48291001" in case anything hard-codes it.
+- **R218** (confirmed, low) `frontend/src/Builder.tsx:918`  
+  saveNow and its retry bypass the one-at-a-time save chain, so a concurrent autosave goes out without a revision and can be overwritten by the older save  
+  *Suggested fix:* Send saveNow's PUT and its retry through the same chain. In saveNow: `const p = sending.current.then(() => putDraft(n, g)); sending.current = p.catch(() => {}); await p;`. In the non-keepalive retry: `const p = sending.current.then(() => putDraft(n, g, false)); sending.current = p.catch(() => {});` and attach the existing then/catch to p. A keepalive retry still goes out directly. Optionally, guard the conflict branches at lines 921 and 929 so a 
+- **R228** (confirmed, low) `client/web/index.html:408`  
+  Cancel does nothing while the record is being sent, and the job then starts and runs anyway  
+  *Suggested fix:* Add a module-level `cancelAsked` flag. Set it in submit() before the POST and clear it in watch(). In the cancelBtn handler, when no job id is known yet, set cancelAsked = true and show "Cancelling…". After the POST in submit(), if cancelAsked is set, POST /jobs/{job.job_id}/cancel (ignore errors), then go("start") and return instead of calling watch(). Simpler alternative: hide or disable cancelBtn while status is "sending" and re-enable it in w
+- **R230** (confirmed, low) `client/web/index.html:570`  
+  Structured-data tables silently show only the first 200 rows while the heading states the full count  
+  *Suggested fix:* In client/web/index.html after line 570, when `o.table.rows.length > 200`, add a final row or a note under the table, for example `Showing the first 200 of ${n} rows; download the CSV for all of them`. Another option is to label the summary as "200 of N rows shown". The simplest alternative is to render every row.
+- **R231** (confirmed, low) `client/web/index.html:509`  
+  The Age chip keeps only the text before the first '(' ';' or '.', dropping the second age the flow gives when dates of birth disagree  
+  *Suggested fix:* Keep every leading age instead of only the first segment. For example: `const ages = String(f.age || "").split(/;|\bor\b|,(?![^(]*\))/).map((s) => (s.match(/^\s*(\d{1,3})\b/) || [])[1]).filter(Boolean); chip("Age", ages.length ? ages.join(" or ") : String(f.age || "").trim());`. Alternatively, show the value unshortened whenever it contains a ';' or more than one age.
+- **R233** (confirmed, low) `client/web/server.py:130`  
+  The page is served under any Host name, but every API call made from it is refused with a misleading 'did not come from the Record Review page'  
+  *Suggested fix:* In `_forward`, use a separate 403 message when the Host check fails, before the Origin and header checks. For example: `"This application is not set up to be opened as <name>. Start it with --allowed-host <name>."` Keep the current message for an Origin or header mismatch. Optionally, also apply the same Host check to the page in do_GET, returning a plain-text 403 that names --allowed-host, so that README.md:25 is true as written.
+- **R234** (confirmed, low) `doc_engine/api.py:223`  
+  Call times are stamped with each instance's own clock and compared with the database clock, so one instance with a wrong clock distorts the per-minute gauges  
+  *Suggested fix:* Stamp the stored times with the database clock. In the INSERT at worker.py:482-486, store done_at as clock_timestamp(). Derive sent_at and first_token_at from it, e.g. `clock_timestamp() - make_interval(secs => %s)`, passing the local durations (res.done_at - res.sent_at and res.done_at - res.first_token_at) as parameters. That keeps the durations and fixes the window comparison in api.py:223 and the cross-instance span and peak in cli.py:140-152
+- **R235** (confirmed, low) `doc_engine/api.py:568`  
+  Deleting a file races with a job submission: the busy check and the DELETE are separate statements and the submit takes no lock on the file, so a job is accepted on a file that is then removed  
+  *Suggested fix:* There are two parts to the fix.
+
+**1. In planner.submit_job's `go`**, before `INSERT INTO jobs`, run:
+`SELECT document_id FROM documents WHERE document_id = ANY(%s) FOR KEY SHARE`
+with the distinct document ids. If fewer rows come back than ids were sent, raise `ValueError("a file chosen for this run was removed")`.
+
+**2. In api.py delete_document**, run one db.tx that does, in order:
+1. `SELECT name, is_sample FROM documents WHERE document_id = 
+- **R236** (confirmed, low) `tests/e2e.py:281`  
+  The e2e check on /checks compares unsound_count with the formula the code uses to compute it, so it cannot fail on any wrong count  
+  *Suggested fix:* For the sample flows whose shown outputs are text, assert refs["in_text"] > 0 and refs["in_text_sound"] == refs["in_text"] on the fake gateway, after confirming once that the fake's [1] fallback (fake_gateway/server.py:187) does not produce uncounted pages for any sample flow. Leave the data references unchecked. Remove or keep the identity check, which proves nothing.
+- **R237** (confirmed, low) `tests/e2e.py:474`  
+  "the application stops cleanly" passes whatever the exit status, including a process killed by SIGTERM without running its shutdown  
+  *Suggested fix:* After stop(app_proc), replace the returncode test with checks on what the shutdown actually did:
+- Accept returncode -SIGTERM or 0 (a hang still fails).
+- Read tmp/app.log and require that "Application shutdown failed", "worker cleanup failed" and "Traceback" do not appear.
+- Optionally run `a.sql("SELECT count(*) FROM workers")` and require 0. That shows Worker.stop deleted its row and ran de_reap. This is the direct check that the graceful path
+- **R238** (confirmed, low) `tests/test_units.py:748`  
+  The compare test says it covers two runs of different files but never builds one; the stand-in database gives every run the same document  
+  *Suggested fix:* In the test's Db.fetchone stub, return a different document_id for one extra job id (for example "job_d" -> "doc_2"), with rows in `runs` for it, and add `with pytest.raises(ValueError): asyncio.run(checks.compare_jobs(Db(), "job_a", "job_d"))` under the comment at line 747. Delete the no-op `graph["nodes"][0]["data"]["title"] = "Record"` at line 750.
+- **R240** (confirmed, low) `docs/guide/run-screen.md:155`  
+  The Sent view table in the Run guide leaves out 'Not sent: larger than the gateway accepts' (the R140 fix).  
+  *Suggested fix:* Add a row to the table at docs/guide/run-screen.md:155-161: | **Not sent: larger than the gateway accepts** | The rebuilt request is larger than `gateway.max_request_mb`. The worker refuses such a request before sending it, so nothing reached the gateway (or, for a call still waiting, nothing will). |
+- **R242** (confirmed, low) `doc_engine/api.py:762`  
+  The Step outputs list says how long a call took, but the figure runs from its first admission, so queue waits, 429 pauses and retry delays are included  
+  *Suggested fix:* In api.py:762, replace `extract(epoch FROM finished_at - started_at) AS duration_s` with `(SELECT extract(epoch FROM c.done_at - c.sent_at) FROM calls c WHERE c.task_id = tasks.task_id AND c.outcome = 'ok' ORDER BY c.call_id DESC LIMIT 1) AS duration_s`. Alternatively, keep the figure and change the label and docs/guide/run-screen.md:134 to say it is the time from first admission to done. Small caveat on the subquery: a late 'ok' reply from a rea
+- **R244** (confirmed, low) `doc_engine/worker.py:602`  
+  Returning a call to the queue decides whether its job has ended without locking the job row, so a concurrent cancel can leave a cancelled job's call ready, and de_admit sends it  
+  *Suggested fix:* Add the check in de_admit, which covers both `_return_to_queue` and de_reap. In sql/001_schema.sql, after the `SELECT * INTO t ... FOR UPDATE SKIP LOCKED; IF NOT FOUND THEN CONTINUE; END IF;` block and before `saw_ready := true`, add:
+`IF t.kind <> 'warmup' AND NOT EXISTS (SELECT 1 FROM jobs WHERE job_id = t.job_id AND state IN ('queued','running')) THEN UPDATE tasks SET state = 'cancelled', finished_at = clock_timestamp(), reservation_id = NULL 
+- **R245** (confirmed, low) `frontend/src/Run.tsx:552`  
+  Run, Results and Builder stay on 'Loading…' (or a blank canvas) for good when their first request fails; the only sign is a toast that goes after 6 s  
+  *Suggested fix:* Add a loadErr state to Run (RunInner), Results and Builder.
+- In each failing .catch, set it together with the toast.
+- Clear it at the start of the load effect.
+- When it is set, render it in place of the loading text, for example "This run could not be loaded: <message>" with a Retry button that bumps a reload counter in the effect's dependencies, or a link back to Activity or Flows.
+- In Results, apply this to the outputs request (line 191), w
+- **R246** (confirmed, low) `frontend/src/Run.tsx:454`  
+  Failed requests are shown as definite empty states: 'This step has made no calls in this run', 'This step has not run yet', 'No other finished run has read this file', 'This flow is not published'  
+  *Suggested fix:* Give each of the four places its own error state:
+- **StepOutputs:** add `const [err, setErr] = useState("")`, use `.catch((e) => setErr(e.message || "Could not be loaded."))`, and render the error before the empty check.
+- **ChecksWindow:** do the same for the others request. Show the error instead of the "no other finished run" text.
+- **LastOutputs:** do the same. Keep "This step has not run yet." only for a reply that succeeded with no tasks.
+- **R247** (confirmed, low) `doc_engine/cli.py:267`  
+  `load` on a flow that cannot run crashes with a traceback after starting its worker, and the worker is never stopped  
+  *Suggested fix:* In cmd_load, before the worker starts (before line 244), compute `problems = [p for p in flows.validate(flow["graph"], list(cfg.models)) if p["level"] == "error"]`. If there are any, print them and return 1. Then wrap lines 248-295 in `try: ... finally: if worker: await worker.stop()`, guarded so it does not stop the worker twice on the normal path. That way a ValueError, CallTooLarge or DatabaseUnavailable from submit_job or the polling loop sti
+- **R248** (confirmed, low) `doc_engine/public_api.py:321`  
+  A published flow that has become unrunnable (for example its model was removed from the settings) refuses every caller with 400 invalid_request, blaming the request  
+  *Suggested fix:* In v1_submit, right after `f, graph = await published(flow)`, run `problems = [p for p in flows.validate(graph, list(cfg.models)) if p["level"] == "error"]`. When the list is not empty, raise a distinct server-side error, for example `ApiError(503, "flow_not_runnable", "The published flow cannot run with this deployment's settings: " + ...)`. Doing it before any upload is read or stored also saves the store-then-delete. Add that code to the error
+- **R249** (confirmed, low) `client/web/index.html:408`  
+  Record Review swallows a failed Cancel; the comment says the next poll shows it, but nothing ever does  
+  *Suggested fix:* In the catch at index.html:408, show the error instead of discarding it, for example `$("workSub").textContent = `Could not cancel: ${e.message} Try again.``. Optionally disable cancelBtn while the request is in flight and re-enable it in a finally block. Remove the misleading comment.
+- **R251** (confirmed, low) `frontend/src/Activity.tsx:143`  
+  Activity's Progress and the Run screen's Calls done count the same job differently: one leaves out warm-up calls, the other counts them  
+  *Suggested fix:* Leave warm-ups out on the Run screen: in Run.tsx:76 drop `+ (d.warmup ? 1 : 0)`, in the task_done case (Run.tsx:97) increment out.calls only when d.kind !== "warmup", and remove the "Calls that warm the prompt cache are included" sentence from docs/guide/run-screen.md:64 (or say they are not counted). Activity and the public API (public_api.py:335, which also sums job_steps) then agree with it.
+- **R252** (confirmed, low) `frontend/src/Run.tsx:715`  
+  The end-of-run card shows a small cost as '$0.00', while Activity shows '<$0.01' and the builder 'under $0.01' for the same amount  
+  *Suggested fix:* In Run.tsx:715, replace `$${job.cost.toFixed(2)}` with `${fmtCost(job.cost)}`, importing fmtCost from lib. Optionally use fmtCost in Activity.tsx:149 too, so all three screens match.
+- **R253** (confirmed, low) `frontend/src/Run.tsx:234`  
+  On the Run screen, a Reduce connection whose upstream step has not been planned reads '0 → 1', not 'many → 1'  
+  *Suggested fix:* frontend/src/Run.tsx:234: `line = st === "idle" ? `${k ? fmtInt(k) : "many"} → 1` : ...`
+- **R254** (confirmed, low) `frontend/src/Builder.tsx:117`  
+  The builder marks every Filter's kept count as approximate ('~') when any one filter in the flow has no measured share  
+  *Suggested fix:* In flows.estimate, inside the filter branch, record a per-node flag, for example `ratio_assumed = keep_ratios.get(nid) is None`, and add `"ratio_assumed": ratio_assumed` to per_node[nid] (False for non-filters). In Builder.tsx:117, use `per.ratio_assumed ? "~" : ""` instead of `per.learned || !estimate?.assumed_filter_ratio`. Keep the global assumed_filter_ratio for the flow-panel notice.
+- **R256** (confirmed, low) `client/web/index.html:370`  
+  Record Review writes the job into the address but never reads it back, so Back and Forward change the address without changing the summary on screen  
+  *Suggested fix:* Add one listener: `window.addEventListener("hashchange", () => { const m = location.hash.match(/job=([\w-]+)/); if (m && m[1] === jobId) return; stopWatching(); jobId = null; status = null; if (m) { go("work"); setProgress({ status: "queued" }); watch(m[1]); } else { $("file").value = ""; pick(null); go("start"); } });`. The early return when m[1] equals jobId is needed because the app's own assignment at line 370 also fires hashchange. Alternati
+- **R257** (confirmed, low) `frontend/src/Builder.tsx:945`  
+  Save version and Publish mark the builder clean when their reply arrives, wiping out the 'Draft' state of edits made while they were waiting  
+  *Suggested fix:* In saveVersion, store `const seq = editSeq.current` right after `await saveNow()`, since saveNow itself increments editSeq. After the POST reply, call `setDirty(false)` only when `editSeq.current === seq`; otherwise leave dirty true. Alternatively, compare a graphKey/name/desc snapshot taken at the click with the current values held in a ref.
+- **R258** (confirmed, low) `frontend/src/Flows.tsx:11`  
+  A double click on New flow or Duplicate creates two flows, because the buttons are never disabled while the request runs  
+  *Suggested fix:* In Flows, add `const [busy, setBusy] = useState(false)`. In create, duplicate and importFlow, return at once if busy, call setBusy(true) before the request, and call setBusy(false) in the catch (a success navigates away). Add `disabled={busy}` to the New flow and Duplicate buttons, and ignore the Import input while busy.
+- **R260** (confirmed, low) `doc_engine/flows.py:502`  
+  Validation checks a value input's default against a hard-coded 20,000 characters, not worker.max_value_chars, so the default and the run disagree  
+  *Suggested fix:* Add `max_value_chars: int = 20000` to flows.validate and to _validate_values, and pass it to `coerce_value(inp, inp["default"], max_value_chars)` at flows.py:502. At api.py:428, 442, 498 and planner.py:85, pass `int(cfg.worker.get("max_value_chars", 20000))`.
+- **R261** (confirmed, low) `doc_engine/api.py:661`  
+  A negative ?limit= on the jobs list and the step-calls route answers a bare 500  
+  *Suggested fix:* Clamp the values in the routes: in api.py:661 use `max(0, min(limit, 300))`, and in api.py:763 use `max(0, min(limit, 1000))`. Alternatively, declare them as `limit: int = Query(60, ge=0, le=300)` and `Query(200, ge=0, le=1000)` so that FastAPI refuses an out-of-range value with a 422. In cli.py, clamp `args.limit` with `max(0, args.limit)`, or reject a negative value in argparse.
+- **R262** (confirmed, low) `docs/operations/local-setup.md:152`  
+  The docs say serve binds every interface 'inside a container', but the code detects only Docker's /.dockerenv; under Podman or Kubernetes it binds 127.0.0.1 and cannot be reached  
+  *Suggested fix:* Two options, either one is enough:
+1. Docs-only: on the pages that summarise the rule (local-setup.md:30 and :152, settings.md:176, operations/README.md:49, limits.md:119, README.md:61), say "a Docker container (the file /.dockerenv exists)". Add one line saying that other container runtimes should set `DOC_ENGINE_HOST=0.0.0.0`.
+2. Code: in doc_engine/api.py serve(), also detect Podman and Kubernetes: `boxed = hosted or os.path.exists("/.dockeren
+- **R263** (confirmed, low) `doc_engine/flows.py:258`  
+  Filter rules compare a number field as text, so a model reply of 3.0 does not equal a rule value of 3 (equals, in and not equals give the wrong result)  
+  *Suggested fix:* Add a numeric path inside rule_matches. Write a helper `num(x)` that returns float(x) when x is an int or float and not a bool, or when x is a string that parses with float() to a finite value; otherwise it returns None. Then:
+- equals, not_equals and in: when v is an int or float (not a bool) and num(target), or num(o) for each entry of opts, is not None, compare float(v) == num(...). Fall back to the existing norm() text comparison when it is n
+- **R264** (confirmed, low) `doc_engine/flows.py:237`  
+  Table cells are typed string-or-number, so an all-digit reference or ID that the model writes as a JSON number is shown with different digits in Results and Record Review  
+  *Suggested fix:* In doc_engine/flows.py:237, change the column schema to `{"type": ["string", "null"]}` so table cells always arrive as strings, as printed. Nothing downstream depends on table cells being numbers: rule_matches and the renderers convert values with str()/String() anyway.
+- **R265** (confirmed, low) `doc_engine/api.py:446`  
+  Publish checks name uniqueness and then writes in separate statements with no lock, so two flows can be published under one name at the same time  
+  *Suggested fix:* Run the check and the write of publish in one db.tx(fn). The function first runs `SELECT pg_advisory_xact_lock(hashtextextended('de_publish', 0))`, then re-reads the other published names, compares their flow_key in Python and raises ValueError on a clash, then does the UPDATE, or the INSERT INTO flow_versions plus UPDATE, on the same conn. The lock serialises publishes across instances, and it also stops two publishes of the same flow from racin
+- **R266** (confirmed, low) `frontend/src/Run.tsx:113`  
+  Rejections are counted three different ways: the Run screen misses the final rejection and late 429s, and Checks leaves out warm-up rejections  
+  *Suggested fix:* In worker.py's else branch, when res.outcome == '429', add `"rejected": True` to the task_failed data. In Run.tsx, count task_failed events with d.rejected (or d.outcome === "429") toward out.rejections, and on job_done set out.rejections = d.rejections ?? out.rejections, so the tile and card end on the calls-table count. In checks.py, either sum 429 rows from the `calls` query per node (that query is also kind='call'; widen it or add the warm-up
+- **R267** (confirmed, low) `docs/guide/run-screen.md:277`  
+  The Run and Activity guides say a rejection never fails a run, but the 50th rejection of a call fails the job, and the counter is not 'in a row'  
+  *Suggested fix:* Two edits:
+
+1. In docs/guide/run-screen.md:277, docs/guide/activity-screen.md:84 and docs/how-it-works/heavy-load.md:158, say that a call rejected worker.max_rejections_per_call times (default 50) fails, and its job fails with it.
+2. Either drop "in a row" from worker.py:566 and from the docs that use it (say "N times"), or reset the count when the call gets a non-429 answer. To reset, add `rejections = 0` to the transient/invalid retry UPDATE at
+- **R268** (confirmed, low) `docs/operations/settings.md:234`  
+  settings.md says every setting with a fixed set of values ignores case, but models.<name>.thinking_off is compared case-sensitively and a capitalised value stops every command  
+  *Suggested fix:* Normalise the value once at load. In load_config, before validate, for each model with a thinking_off key set `m["thinking_off"] = str(m["thinking_off"]).lower()`. Validation and all readers (prompts.py:89, preflight.py:75/215, config.py:224) then see the lower-case form. Alternatively, narrow the sentence at settings.md:233-234 to name only the five settings that are lower-cased.
+- **R269** (confirmed, low) `frontend/src/Run.tsx:565`  
+  When a run is watched live, a failed final cost refresh is never retried, so the end card keeps showing the cost from when the page loaded (usually $0.00) as the final cost  
+  *Suggested fix:* In Run.tsx, retry any failed read until the deadline, whatever the end state. Keep the in-flight retry for failed and cancelled runs only. Replace `.catch(again)` with `.catch(() => { if (!stopped && Date.now() < until) t = window.setTimeout(load, 4000); })`, and add `setSettling(true)` in that catch (or before the first load) so the card says "so far" until a read succeeds.
+- **R270** (confirmed, low) `frontend/src/Builder.tsx:676`  
+  The builder swallows failures of /api/validate and /api/estimate, so stale problems and an old estimate stay on screen for a flow or file that has changed, and the Validate button does nothing on an error  
+  *Suggested fix:* At Builder.tsx:678, change the estimate catch to `.catch(() => setEstimate(null))`. The bar then shows "…" instead of figures from another file. At line 676, add an error state in the catch (for example `setCheckFailed(true)`, cleared on success). When it is set, the foot shows "Could not check the flow" instead of "No problems", and Test run is disabled. Wrap the body of validateNow (lines 992-999) in try/catch, with `catch (e: any) { toast(e.me
+- **R271** (confirmed, low) `frontend/src/Builder.tsx:968`  
+  A failed Discard changes leaves 'Saving…' on screen for good and cancels the save of the last edit  
+  *Suggested fix:* In the discardChanges catch, for errors other than changed_elsewhere, restore saving of the current state. One way: `else { setSaved("error"); saveNow().catch(() => {}); }`. Have saveNow read latest.current.name and latest.current.graph rather than the stale closure, so it takes a new editSeq, sends the current draft and keeps its own 5 s retry and pendingSave. The alternative is to bump editSeq only after the discard request succeeds, and to blo
+- **R272** (confirmed, low) `doc_engine/api.py:805`  
+  The Sent view reports a database outage as 'This request can no longer be rebuilt', with 409, because DatabaseUnavailable is a RuntimeError  
+  *Suggested fix:* In api.py task_request, catch the outage before the generic tuple: `except DatabaseUnavailable: raise` (it becomes a 500 like on the other routes), or return 503 with a message such as 'The database is not answering; try again.' Import DatabaseUnavailable from .db.
+- **R276** (confirmed, low) `frontend/src/Builder.tsx:1316`  
+  The step's 'Last outputs' dialog quietly stops at 60 calls but says 'Showing 60 outputs from the latest run', so longer steps look complete when they are not  
+  *Suggested fix:* In api.py last_outputs, also return the count of done calls for that job and node, e.g. `SELECT count(*) AS n FROM tasks WHERE job_id=%s AND node_id=%s AND kind='call' AND state='done'`, as `total`. In Builder.tsx:1316, when total > tasks.length, render "The first {tasks.length} of {total} outputs from the latest run are shown." next to the existing "Open that run" link.
+- **R279** (confirmed, low) `doc_engine/cli.py:349`  
+  `export` writes model outputs to tasks.csv without the formula guard the engine's other CSV downloads apply, so a spreadsheet runs or garbles them  
+  *Suggested fix:* In cmd_export, pass each value through the shared formula rule:
+
+`w.writerow({k: _csv_cell(json.dumps(v, default=str) if isinstance(v, (dict, list)) else v) for k, v in r.items()})`
+
+Here `_csv_cell` adds a leading apostrophe to a str that starts with = + - @ \t or \r and does not fully match `-?\d+([.,]\d+)?`, the same rule as client/docengine_client.py:181. Optionally also open the files with `encoding="utf-8"`. Update the export section of doc
+- **R280** (plausible, medium) `tests/e2e.py:190`  
+  tests/e2e.py passes the whole shell environment to the application it starts, so the DOC_ENGINE_* overrides defeat its own isolation from the development or staging database and gateway  
+  *Suggested fix:* In tests/e2e.py:190, build env from `{k: v for k, v in os.environ.items() if not k.startswith("DOC_ENGINE_")}`, then add DOC_ENGINE_CONFIG and set DOC_ENGINE_PG_SCHEMA=SCHEMA explicitly, keeping PGOPTIONS as well. Optionally, in the parent, load cfg_path under that env and assert that gateway.base_url equals the fake's address before starting anything.
+- **R281** (plausible, medium) `client/web/index.html:537`  
+  Record Review's identity alert shows at most 6 pages for each identity difference and gives no sign that more exist  
+  *Suggested fix:* At client/web/index.html:537, keep the page list as `ps`. Append a cite button for each entry in `ps.slice(0, 6)`. When `ps.length > 6`, also append a text node " and N more: " + ps.slice(6).join(", "), or simply drop the `.slice(0, 6)` so that every page gets a button.
+- **R282** (plausible, medium) `doc_engine/checks.py:41`  
+  Checks treats 11 or more pages listed one by one, or several short ranges that touch, as one broad range, so pages the output names explicitly are shown as never cited  
+  *Suggested fix:* Make page_numbers return the written parts, for example a list of (a, b) spans, one per comma-separated part, with a single page as (n, n). Then have split_broad treat a part as broad only when that one written span has b - a + 1 > BROAD, and expand every other part into close pages. Have citations store the spans, or keep the flat "pages" list and add a "spans" list for split_broad. Add a unit test showing that `split_broad` on "1, 2, ..., 11" a
+- **R283** (plausible, low) `doc_engine/gateway.py:194`  
+  A streamed reply that ends before stop_reason is recorded with 0 tokens and $0, although its usage arrived, so job cost and the input ledger leave out what the gateway charged  
+  *Suggested fix:* In gateway.py's `stop_reason is None` branch (lines 194-200), call `_usage(res, getattr(msg, "usage", None))` before returning. Keep res.text empty and the outcome 'transient'. With counted_input > 0, worker.py:499 sets `used` true, so the call row records its tokens and cost, and de_release adds the real input. Optionally, do the same for a TransportError raised mid-stream: keep a reference to `stream` and, in that except branch, read its curren
+- **R284** (plausible, low) `scripts/dev_up.sh:10`  
+  dev_up.sh calls sudo unconditionally, so in a plain Debian container running as root (no sudo installed) it stops at its first step  
+  *Suggested fix:* Near the top of scripts/dev_up.sh, add `SUDO=sudo; [ "$(id -u)" = 0 ] && SUDO=` and `PGRUN="sudo -u postgres"; [ "$(id -u)" = 0 ] && PGRUN="runuser -u postgres --"`. Use `$SUDO apt-get ...` and `$SUDO service postgresql start`, and `$PGRUN psql ...` for lines 22-26. Alternatively, add one sentence to README.md:60 and local-setup.md:28 saying the script needs sudo, which a root-only container must install first (`apt-get install -y sudo`).
+- **R285** (plausible, low) `doc_engine/worker.py:211`  
+  A call failed for being lost too often is reported as 'returned to the queue 4 times', but it was returned 3 times; the 4th loss is the one that stopped it  
+  *Suggested fix:* Change worker.py:211 to count losses, not returns, e.g. f"this call was lost {task['recoveries']} times (returned to the queue {task['recoveries'] - 1} times) because the worker sending it stopped each time. It was not sent again." Optionally, have de_reap record the resulting state in the task_recovered event data (e.g. 'to': 'ready'/'lost'/'cancelled') so that Run.tsx does not show "returned to the queue" for the 'lost' and 'cancelled' cases. R
+
+### Fixed on 2026-12-13
+
+| | Rated | Finding |
+|---|---|---|
+| R145 | high | The {{Name}} placeholder regex takes cubic time, so a 20 KB prompt freezes the whole process for about 20 minutes (`doc_engine/flows.py:301`) |
+| R146 | high | The Checks window runs two regular expressions that slow down cubically on model output, and they freeze the engine process, worker included. (`doc_engine/checks.py:117`) |
+| R147 | high | The documented hosted command for installing new samples runs `samples --force` against the old schema, so after a pull that added a column the hosted app does not start (`docs/operations/databricks.md:162`) |
+| R149 | medium | A reply that stopped at the model's context window is treated as cut off by the worker and the event feed, but the Results screen, the public API, the Checks window and the step's call list all report it as complete (`doc_engine/api.py:747`) |
+| R150 | medium | "Calls sent again" counts calls that failed on their only attempt, because the worker adds one to attempts when it fails a call for good (`doc_engine/checks.py:280`) |
+| R151 | medium | POST /api/jobs runs prune_to on an unchecked graph before any size check, so the R66 freeze is still reachable (`doc_engine/api.py:615`) |
+| R152 | medium | Checking a table field for duplicate column names is quadratic and runs on every validate, save version, publish and submit (`doc_engine/flows.py:645`) |
+| R153 | medium | Save version and Publish write the version row and the flow's version number in two separate statements, with no lock (`doc_engine/api.py:433`) |
+| R154 | medium | Checks call every cross-file citation that comes through a step reference unsound ('no file of this run has that name') and count those pages as never cited (`doc_engine/checks.py:228`) |
+| R155 | medium | The client turns a dropped connection or read timeout into an uncaught exception, so `batch` stops with a traceback, cancels the files not yet submitted and never prints the ids of the jobs it started (`client/docengine_client.py:74`) |
+| R156 | medium | `batch` treats every file name as a glob pattern again, so a record whose name contains [ ] is silently replaced by, or merged with, another file (`client/docengine_client.py:311`) |
+| R157 | medium | `--out` writes outputs with the same (or same-after-cleaning) name to one file, so one output's .md/.csv overwrites another's (`client/docengine_client.py:221`) |
+| R158 | medium | The page-number strip is clipped away on any page whose crop box (or media box) does not start at (0,0) (`doc_engine/documents.py:72`) |
+| R160 | medium | A page whose /Annots is null or a dangling reference makes every window and page view of it fail (regression from the R126 fix) (`doc_engine/documents.py:392`) |
+| R161 | medium | Switching off "Cite pages in the text" still leaves the request telling the model to cite pages in brackets (`doc_engine/prompts.py:139`) |
+| R162 | medium | The results step's R144 rule depends on the date of birth printed on each report, but the result records carry no date of birth (`doc_engine/medical_summary_flow.py:197`) |
+| R163 | medium | A report that the results step drops as another person's still reaches Section 2, and the flags step must guess whether it was dropped (`doc_engine/medical_summary_flow.py:242`) |
+| R164 | medium | After an input is removed (or changes are discarded), the Choices box keeps showing the old input's choices and writes them into another input on blur (`frontend/src/Values.tsx:38`) |
+| R165 | medium | Delete or Backspace removes the selected block while a dialog is open (`frontend/src/Builder.tsx:1048`) |
+| R166 | medium | The live run screen stops updating for good if its event stream is ever refused, and it shows no message when this happens (`frontend/src/Run.tsx:544`) |
+| R167 | medium | Uploading several files hides upload errors: the next file's success message replaces the error message straight away (`frontend/src/Files.tsx:27`) |
+| R168 | medium | A bracket that holds more than one page reference shows only the last page; the earlier ones disappear from the summary (`client/web/index.html:412`) |
+| R169 | medium | The engine checks neither the Host header nor Origin, so a website the user visits can read every file and result from a server bound to 127.0.0.1 (DNS rebinding); the settings page says only this machine can connect. (`doc_engine/api.py:960`) Partly: a server that accepts this machine only now refuses requests asked for under any other name. A hosted or container server (reached from outside by design) is unchanged; that case belongs with R99 and sign-in. |
+| R170 | medium | Record Review's citation pattern is cubic on whitespace after "p.", so a summary can freeze the page, and every reload freezes it again. (`client/web/index.html:412`) |
+| R171 | medium | After a database outage longer than dead_worker_after_s (30 s), the reapers treat every live worker as dead and re-send all calls still in flight at the gateway (`doc_engine/worker.py:178`) |
+| R172 | medium | The builder guide still puts the estimate in the top bar, labelled 'Estimate for' with a file list. The screen now shows it in the bar under the canvas. (`docs/guide/builder.md:80`) |
+| R173 | medium | A call the worker puts back in the queue itself writes no event, so the Run screen's In flight count stays too high, even after the run is complete (`doc_engine/worker.py:597`) |
+| R174 | medium | `batch` ignores every failed status poll and keeps polling for ever, printing nothing, when the failures never stop (`client/docengine_client.py:364`) |
+| R175 | medium | `run` gives up on the first failed status poll: it says 'refused', exits 1 and saves nothing, while the job carries on (`client/docengine_client.py:286`) |
+| R176 | medium | A step's call list counts done calls among the first 200 only, so a step with more calls shows a wrong 'N of 200 calls done' (`frontend/src/Run.tsx:462`) |
+| R178 | medium | When the builder cannot load the flow, it still lets the user build on an empty canvas, never saves the work and never says so (`frontend/src/Builder.tsx:611`) |
+| R179 | medium | A save made on leaving the builder that is refused or fails is dropped without any message, including the 409 'changed elsewhere' (`frontend/src/Builder.tsx:733`) |
+| R181 | medium | dev_up.sh fails on a fresh Debian container without python3-venv and leaves a broken .venv that makes every later run fail (`scripts/dev_up.sh:32`) |
+| R182 | medium | A schema reply holding NaN, Infinity, an overflowing number such as 1e400, or an unpaired \uD800 escape passes validation, then fails to record and ends the whole job with no retry (`doc_engine/worker.py:449`) |
+| R183 | medium | Compare treats two unsaved-draft runs of a flow as the same version, because a NULL flow_version equals a NULL flow_version in Python (`doc_engine/checks.py:397`) |
+| R185 | medium | Closing the Test run dialog while it says "Starting…" does not stop the run: the job is still submitted and the builder is replaced by its Run screen, and reopening the dialog lets a second run be started (`frontend/src/Builder.tsx:1302`) |
+| R186 | medium | Every start runs CREATE SCHEMA IF NOT EXISTS, which needs CREATE on the whole database even when the schema already exists, so a role that was granted only a pre-made schema can never start the app (`doc_engine/db.py:234`) |
+| R187 | medium | `load --document "Source name=ID"` silently ignores a name that matches no source, so with a bare id also given, that source runs on the wrong file (`doc_engine/planner.py:46`) |
+| R188 | medium | A table's page column holds whatever the model wrote, not the call's pages, although the Results guide says the model cannot change it; a null or worded page leaves the row with no usable reference (`doc_engine/api.py:102`) |
+| R190 | low | StepOutputs shows the wrong attempt count, because tasks.attempts counts failed sends, not all sends (`frontend/src/Run.tsx:468`) |
+| R192 | low | estimates.md still says the estimate is in the builder's header, but it was moved to the bar under the canvas (`docs/how-it-works/estimates.md:5`) |
+| R193 | low | Output tables repeat columns: the shipped medical flow shows 'page' four times and 'medication' three times in Results and Record Review (`doc_engine/api.py:83`) |
+| R194 | low | A JSON value input containing NaN or Infinity passes coerce_value and then fails the job insert with a 500; a default with NaN passes validation and breaks every run (`doc_engine/flows.py:404`) |
+| R197 | low | POST /api/jobs/{id}/cancel answers ok for a job that does not exist or has already ended, so the screen says 'Job cancelled' for a finished job (`doc_engine/api.py:710`) |
+| R198 | low | The event hub's first query sits outside its error handling, so one database error at start-up ends live updates on that instance until restart (`doc_engine/api.py:162`) |
+| R202 | low | The client's --value turns text that looks like JSON into another value, so a text input receives "True" for true and "1.1" for 1.10 (`client/docengine_client.py:200`) |
+| R204 | low | Big-endian 16-bit greyscale TIFFs are refused with 'image has wrong mode' (`doc_engine/documents.py:142`) |
+| R205 | low | Annotations written inline in /Annots (direct objects) are silently dropped from every window and page view (`doc_engine/documents.py:399`) |
+| R207 | low | Preflight tells the operator to change a model's thinking_off form after a 429 or a gateway error that has nothing to do with the form (`doc_engine/preflight.py:85`) |
+| R208 | low | local-setup.md says dev_up.sh always creates and fills .venv, but the script now installs into whatever environment is active (`docs/operations/local-setup.md:42`) |
+| R209 | low | The page-strip rule is left out when the stamped PDF is a reference rather than the window (`doc_engine/prompts.py:156`) |
+| R211 | low | A page range longer than 500 pages counts as two exact page references, not as one broad reference (`doc_engine/checks.py:59`) |
+| R212 | low | Lines the medical summary flow tells the model to write word for word are counted as lines without a reference (`doc_engine/checks.py:123`) |
+| R213 | low | samples --force saves and publishes an unsaved description edit, although the docs say a sample with unsaved edits is left alone (`doc_engine/samples.py:782`) |
+| R214 | low | Two instances running the documented 'samples --force && serve' start at once collide on the new version number, and one instance does not start (`doc_engine/samples.py:785`) |
+| R215 | low | Section 3 is told to put a form's response in the Current Medications row, but that table has no column for it (`doc_engine/medical_summary_flow.py:217`) |
+| R217 | low | An estimate that fails on the server blanks the whole app: the error reply's `pages` is an object, rendered as a React child (`frontend/src/Builder.tsx:1158`) |
+| R219 | low | Pinned header: at widths from 1040 px to about 1150 px the name and badge row overflows the brand box and draws over the nav links (`frontend/src/styles.css:174`) |
+| R220 | low | When a warm-up call fails, a completed run still reads "Calls done N−1 / N" (`frontend/src/Run.tsx:76`) |
+| R221 | low | In the comparison table, the row labelled "Started" shows when each run was submitted (`frontend/src/Run.tsx:324`) |
+| R222 | low | In a run with several files, [ORIGINAL DOCUMENT PAGE n] references are plain text on Results, though Checks counts them as sound references (`frontend/src/Results.tsx:47`) |
+| R223 | low | loadConfig caches a failed /api/config request for the rest of the session, which leaves the builder with no models to choose from (`frontend/src/lib.ts:250`) |
+| R224 | low | Pressing Enter on a flow card's Duplicate or Delete button opens the flow instead (`frontend/src/Flows.tsx:66`) |
+| R225 | low | The copyable curl command in the API panel breaks when an example value contains a semicolon, because curl -F cuts the value there (`frontend/src/ApiPanel.tsx:63`) |
+| R226 | low | The summary numbers in the new Checks window are pale green and orange in the light theme and hard to read (`frontend/src/styles.css:525`) |
+| R227 | low | Import on the Flows screen cannot be reached with the keyboard (`frontend/src/Flows.tsx:48`) |
+| R229 | low | If the flow list fails to load, choosing a file hides the error and 'Summarise this record' then silently does nothing (`client/web/index.html:310`) |
+| R232 | low | The run line says 'from N model steps', but N is the number of model calls (`client/web/index.html:552`) |
+| R239 | low | The Checks section of the Run guide leaves out the comparison with another run, the rule that a broad range counts as one reference, and one of the reasons a reference is not sound. (`docs/guide/run-screen.md:202`) |
+| R241 | low | The README's test count is out of date: it says 58 unit tests, and pytest collects 60. (`README.md:142`) |
+| R243 | low | An unsound broad page range is always explained as 'reaches beyond the pages this call was shown', even when the real reason is an unknown file name or a page the file does not have (`doc_engine/checks.py:219`) |
+| R250 | low | The Calls column in Checks counts calls that were never sent: every cancelled task of a failed or cancelled run (`doc_engine/checks.py:277`) |
+| R255 | low | Record Review shows a requested service or procedure under the label 'Requested medication', because the case facts prompt now puts it in requested_medication. (`client/web/index.html:514`) |
+| R259 | low | A JSON value's 20,000-character limit is measured on a re-serialised copy with added spaces, so compact JSON well under the limit is refused as 'longer than 20,000 characters' (`doc_engine/flows.py:409`) |
+| R273 | low | When the kind of case is 'other or unclear', Record Review and the flow still state as fact that the record is not a request for a medication (`client/web/index.html:542`) |
+| R274 | low | The medical flow's module docstring still says the flow handles nothing about denial or appeal letters, but the flow now extracts and lists them (`doc_engine/medical_summary_flow.py:6`) |
+| R275 | low | The tutorial, quick start and several-files guide still send the user to an estimate and file chooser in the top bar, which the move under the canvas removed (`docs/guide/build-a-flow.md:55`) |
+| R277 | low | extract_json rejects a correct JSON object when the reply adds a note containing '}' after it (or a '{' before it), then retries and fails the job with a misleading 'did not match the output schema' (`doc_engine/prompts.py:265`) |
+| R278 | low | Checks marks a citation of a whole-attached reference file by its file name as 'no file of this run has that name', while Results links it to that file (`doc_engine/checks.py:193`) |
+
 ## Feature ideas, not started
 
 Not issues. Kept here so they are not lost. None is to be started until the engine works end to end on the

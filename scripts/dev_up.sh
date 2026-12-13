@@ -29,7 +29,8 @@ fi
 # 4. Python environment
 # An environment that is already active (one built into the container image, for example) is used as it is.
 if [ -z "${VIRTUAL_ENV:-}" ]; then
-  if [ ! -d .venv ]; then python3 -m venv .venv; fi
+  # A .venv left half made by an earlier failure has no activate script: start it again.
+  if [ ! -f .venv/bin/activate ]; then rm -rf .venv; python3 -m venv .venv; fi
   . .venv/bin/activate
 fi
 pip install -q -r requirements.txt

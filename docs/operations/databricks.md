@@ -173,7 +173,9 @@ What it does to a database that already holds samples:
 - The sample files are built again under the same ids.
 
 The tables must exist before `samples` runs, and it is `serve` that creates them. On a database that has never
-been started, deploy with the plain `serve` command first.
+been started, deploy with the plain `serve` command first. On a database that has tables, `samples` brings
+them up to date itself before it writes anything, so it is safe to run ahead of `serve` after a code update
+that changed the schema.
 
 Running `samples --force` at every start is safe: a sample that is already current is left as it is. It adds a
 few seconds to each start, because the sample files are built again. Put the plain `serve` command back when

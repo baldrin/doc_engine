@@ -70,6 +70,10 @@ def stamp_page(writer: PdfWriter, page: Any, text: str) -> None:
            f"0 0 0 rg BT /DEStamp {size:.2f} Tf {left + 0.4 * height:.2f} {top + 0.28 * height:.2f} Td ({safe}) Tj ET Q")
     over = PdfWriter()
     strip = over.add_blank_page(width=right - left, height=new_top - bottom)
+    # The strip is drawn in the page's own coordinates, and merging clips to the strip page's box: so that box
+    # is the page's box, wherever its corner lies. A blank page starts at 0,0, which a cropped page does not.
+    for name in ("/MediaBox", "/CropBox"):
+        strip[NameObject(name)] = ArrayObject(FloatObject(v) for v in (left, bottom, right, new_top))
     font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
                              NameObject("/BaseFont"): NameObject("/Helvetica-Bold")})
     strip[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/DEStamp"): font})})
@@ -136,6 +140,8 @@ def prepare_image(name: str, data: bytes, max_px: int = 1568) -> tuple[bytes, st
         flat.paste(rgba, mask=rgba.getchannel("A"))
         img = flat
     elif img.mode == "F" or img.mode.startswith("I"):
+        if img.mode.startswith("I;16"):                # either byte order; "I" is what the scaling below reads
+            img = img.convert("I")
         # 16-bit and wider greyscale (some scanners, exported radiographs). Converting these to 8 bits clips
         # every value above 255 to white, which gave a blank page. Scale by the brightest value present, so
         # 12-bit data stored in 16 bits is not left dark; black stays black.
@@ -389,15 +395,22 @@ class DocumentCache:
                 src = d["reader"].pages[p - 1]
                 page = w.add_page(src, excluded_keys=("/Annots", "/B"))
                 kept = ArrayObject()
-                for a in src.get("/Annots") or []:
+                # A damaged file can give /Annots as null or as a pointer to nothing: the page is still cut.
+                try:
+                    annots = src.get("/Annots")
+                    annots = annots.get_object() if annots is not None else None
+                except Exception:
+                    annots = None
+                for a in annots if isinstance(annots, ArrayObject) else []:
                     try:
                         a = a.get_object()
                         if a.get("/Subtype") == "/Link":
                             continue
                         # Without the fields that point at other pages, at the form's tree of fields, or (through
                         # a signature's /Reference /Data) at the whole file.
-                        kept.append(a.clone(w, ignore_fields=("/P", "/Parent", "/Dest", "/A", "/AA", "/Popup", "/IRT",
-                                                              "/Reference")).indirect_reference)
+                        c = a.clone(w, ignore_fields=("/P", "/Parent", "/Dest", "/A", "/AA", "/Popup", "/IRT", "/Reference"))
+                        # An annotation written inside the list itself has no number of its own until it is given one.
+                        kept.append(getattr(c, "indirect_reference", None) or w._add_object(c))
                     except Exception:                   # a damaged annotation is left out, not fatal
                         continue
                 if kept:

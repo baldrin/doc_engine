@@ -2,7 +2,7 @@
 
 # Estimates
 
-The flow builder shows, in its header, how many model calls a run of the flow will make, how many tokens it will use and what it will cost. This page explains how those figures are computed, what they are based on before and after a step has really run, and how far to trust them. It is for flow authors who plan a run and for anyone who has to judge a cost figure.
+The flow builder shows, in the bar under its canvas, how many model calls a run of the flow will make, how many tokens it will use and what it will cost. This page explains how those figures are computed, what they are based on before and after a step has really run, and how far to trust them. It is for flow authors who plan a run and for anyone who has to judge a cost figure.
 
 **On this page**
 

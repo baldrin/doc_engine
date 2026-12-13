@@ -52,7 +52,7 @@ Four words are used throughout. A **source** is a block that stands for one file
 
 2. In the right-hand panel, open the **File** list and choose **Patient record (short, 24 pages).pdf**. Sample files are marked **sample** in the list.
 
-   The block now shows the file name and the chips **24 pages** and **PDF**. The top bar shows the same file after **Estimate for**.
+   The block now shows the file name and the chips **24 pages** and **PDF**. The bar under the canvas shows the same file at the end of its **Estimate** line.
 
 The file you choose here is used for the estimate and for test runs only. When the flow is published, it can be run on any file.
 
@@ -159,9 +159,9 @@ An output collects what one step produces. Each output of a flow appears under i
 
 If something is wrong, the bar shows the number of problems and the first message, and the block concerned carries a warning sign. Click the bar to see the list, then click a problem to jump to the block. Typical messages at this stage are that a step **needs a prompt**, that a block **has no input**, or that the flow still needs **an output**. The [problems bar](builder.md#the-problems-bar) section lists what the builder checks.
 
-The top bar now shows the estimate for the chosen file: **9 calls**, an approximate number of output tokens, and an approximate cost. The 9 calls are the 8 Map calls and the 1 Reduce call.
+The bar under the canvas now shows the estimate for the chosen file: **9 calls**, an approximate number of output tokens, and an approximate cost. The 9 calls are the 8 Map calls and the 1 Reduce call.
 
-> **Screenshot to add:** `images/builder-validated.png`. The whole builder with the finished flow, nothing selected: the top bar estimate showing "9 calls", the bar under the canvas reading "No problems. This flow can run.", and the right-hand panel showing Estimate by step with one row per step.
+> **Screenshot to add:** `images/builder-validated.png`. The whole builder with the finished flow, nothing selected: the estimate in the bar under the canvas showing "9 calls", the bar under the canvas reading "No problems. This flow can run.", and the right-hand panel showing Estimate by step with one row per step.
 
 ## Part 8: Test run
 

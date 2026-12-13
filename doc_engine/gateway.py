@@ -48,6 +48,10 @@ def auth_headers(cfg: Section) -> dict[str, str]:
     return {"Authorization": f"Bearer {gateway_token(cfg)}"}
 
 
+# The stop reasons that mean the reply is not whole: the output limit, or the model's context window.
+TRUNCATED_STOPS = ("max_tokens", "model_context_window_exceeded")
+
+
 @dataclass
 class CallResult:
     outcome: str = "ok"            # ok | 429 | transient | permanent | refusal | empty
@@ -75,7 +79,7 @@ class CallResult:
 
     @property
     def truncated(self) -> bool:
-        return self.stop_reason in ("max_tokens", "model_context_window_exceeded")
+        return self.stop_reason in TRUNCATED_STOPS
 
 
 def parse_429(body: Any, text: str) -> str:

@@ -31,7 +31,7 @@ With several sources, the builder changes in a few places:
 | Where | With one source | With several sources |
 |---|---|---|
 | Source block | Headed by the file's name. | Headed by the source's name; the file's name is a chip. |
-| Top bar estimate | A list to choose the file. | The number of files and their total pages, for example `3 files · 6 pages`. Choose each file on its block. |
+| Estimate under the canvas | The name of the chosen file. | The number of files and their total pages, for example `3 files · 6 pages`. Choose each file on its block. |
 | **Test run** dialog | One **File** list. | One list per source, labelled with the source's name. |
 
 Each source must be connected to a step, and every source needs a file before the estimate is shown or a test run can start.

@@ -774,16 +774,23 @@ async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
             # An existing sample is never overwritten in place. A changed sample arrives as a new version, and
             # only when nobody has unsaved edits in its draft.
             from . import flows as _flows
-            last = await db.fetchone("SELECT name, graph FROM flow_versions WHERE flow_id = %s AND version = %s",
+            last = await db.fetchone("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
                                      (flow_id, row["version"]))
             if last is not None and _flows.meaning(last["graph"]) == _flows.meaning(graph):
                 continue                                    # already at this sample
             # A changed name counts as an unsaved edit too: callers reach a flow by the name of its published version.
-            if last is not None and (_flows.meaning(last["graph"]) != _flows.meaning(row["graph"]) or last["name"] != row["name"]):
+            if last is not None and (_flows.meaning(last["graph"]) != _flows.meaning(row["graph"]) or last["name"] != row["name"]
+                                     or (last.get("description") is not None and last["description"] != (row["description"] or ""))):
                 made["kept"].append(row["name"])            # the draft has unsaved edits: leave it alone
                 continue
             new = (row["version"] or 0) + 1
             async def write(conn, flow_id=flow_id, row=row, graph=graph, new=new):
+                # Two instances can start at once with this command. The second waits here, finds the sample
+                # already moved on, and leaves it alone.
+                cur = await conn.execute("SELECT version FROM flows WHERE flow_id = %s FOR UPDATE", (flow_id,))
+                now = await cur.fetchone()
+                if now is None or now["version"] != row["version"]:
+                    return
                 await conn.execute(
                     "INSERT INTO flow_versions (flow_id, version, name, graph, description) VALUES (%s,%s,%s,%s,%s)",
                     (flow_id, new, row["name"], Jsonb(graph), row["description"] or ""))

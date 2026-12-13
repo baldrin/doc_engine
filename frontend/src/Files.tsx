@@ -20,12 +20,17 @@ export default function Files() {
 
   const upload = async (files: FileList) => {
     setBusy(true);
-    for (const file of Array.from(files)) {
+    // One message at the end: a message per file is replaced by the next file's, and a failure was lost that way.
+    const all = Array.from(files), failed: string[] = [];
+    let last = "";
+    for (const file of all) {
       try {
         const d = await api<Doc>(`/api/documents?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
-        toast(d.reused ? `${d.name} is already here (${docSize(d)})` : `${d.name} uploaded (${docSize(d)})`);
-      } catch (e: any) { toast(`${file.name}: ${e.message}`, true); }
+        last = d.reused ? `${d.name} is already here (${docSize(d)})` : `${d.name} uploaded (${docSize(d)})`;
+      } catch (e: any) { failed.push(`${file.name}: ${e.message}`); }
     }
+    if (failed.length) toast(`${failed.length} of ${all.length} not uploaded. ${failed.join("; ")}`, true);
+    else toast(all.length === 1 ? last : `${all.length} files uploaded`);
     setBusy(false);
     load();
   };

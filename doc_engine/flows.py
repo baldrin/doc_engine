@@ -33,6 +33,7 @@ placeholder. An input with no default must be supplied.
 from __future__ import annotations
 
 import copy
+from collections import Counter
 import json
 import math
 import re
@@ -298,7 +299,9 @@ def describe_rule(rule: dict | None) -> str:
 
 # ---------------------------------------------------------------- value inputs
 
-_PLACEHOLDER = re.compile(r"\{\{\s*([^{}\n]+?)\s*\}\}")
+# Nothing in this pattern can match the same characters two ways, so its time grows with the length of the text
+# and no faster. The name is trimmed by its readers; a pair of braces around nothing but spaces names no input.
+_PLACEHOLDER = re.compile(r"\{\{([^{}\n]*)\}\}")
 
 
 def name_key(name: Any) -> str:
@@ -330,7 +333,9 @@ def value_inputs(graph: dict) -> list[dict]:
 
 
 def placeholders(text: Any) -> list[str]:
-    return [m.group(1) for m in _PLACEHOLDER.finditer(text)] if isinstance(text, str) else []
+    if not isinstance(text, str) or "{{" not in text:
+        return []
+    return [name for m in _PLACEHOLDER.finditer(text) if (name := m.group(1).strip())]
 
 
 def _rule_texts(rule: dict | None) -> list[str]:
@@ -406,7 +411,12 @@ def coerce_value(inp: dict, raw: Any, max_chars: int = 20000) -> Any:
                 raise ValueError(f'Input "{name}" is not valid JSON.') from None
             except RecursionError:      # not a ValueError, so it would otherwise surface as a server fault
                 raise ValueError(f'Input "{name}" is nested too deeply.') from None
-        if len(json.dumps(v, ensure_ascii=False)) > max_chars:
+        try:
+            # NaN and Infinity are read by Python and are not JSON: the database refuses them.
+            size = len(json.dumps(v, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+        except ValueError:
+            raise ValueError(f'Input "{name}" is not valid JSON.') from None
+        if size > max_chars:
             raise ValueError(f'Input "{name}" is longer than {max_chars:,} characters. Send long content as a file.')
         return v
     if isinstance(raw, (dict, list)):
@@ -524,6 +534,8 @@ MAX_NODES, MAX_EDGES = 500, 2000
 # No model takes more output than this in one call, and the configuration holds no figure per model. Without
 # a ceiling a mistyped value was accepted and failed later, after earlier steps had been paid for.
 MAX_OUTPUT_TOKENS = 128_000
+MAX_STEP_TEXT = 1_000_000      # characters in one System or Task box; the longest real prompt seen is about 150,000
+MAX_FIELDS = 300               # schema fields of a step, columns of a table field, allowed values of a field
 
 
 def size_problem(graph: Any) -> str | None:
@@ -534,6 +546,23 @@ def size_problem(graph: Any) -> str | None:
     if len(nodes) > MAX_NODES or len(edges) > MAX_EDGES:
         return (f"The flow has {len(nodes)} blocks and {len(edges)} connections. "
                 f"The most a flow can have is {MAX_NODES} blocks and {MAX_EDGES} connections.")
+    for n in nodes:
+        d = n.get("data") if isinstance(n, dict) else None
+        if not isinstance(d, dict):
+            continue
+        for key in ("system", "instructions"):
+            if isinstance(d.get(key), str) and len(d[key]) > MAX_STEP_TEXT:
+                return f"A step's text is {len(d[key]):,} characters long. The most one box can hold is {MAX_STEP_TEXT:,}."
+        out = d.get("output")
+        fields = out.get("fields") if isinstance(out, dict) else None
+        if isinstance(fields, list):
+            if len(fields) > MAX_FIELDS:
+                return f"A step has {len(fields)} schema fields. The most a step can have is {MAX_FIELDS}."
+            for f in fields:
+                for key in ("columns", "values"):
+                    if isinstance(f, dict) and isinstance(f.get(key), list) and len(f[key]) > MAX_FIELDS:
+                        return (f"A schema field has {len(f[key])} {'columns' if key == 'columns' else 'allowed values'}. "
+                                f"The most a field can have is {MAX_FIELDS}.")
     return None
 
 
@@ -642,7 +671,7 @@ def validate(graph: dict, models: list[str]) -> list[dict]:
                     out.append(problem(f"{title}: field {f.get('name')} needs its allowed values.", n["id"]))
                 if f.get("type") == "table":
                     cols = [str(c).strip() for c in (f.get("columns") or []) if str(c).strip()]
-                    twice = sorted({c for c in cols if cols.count(c) > 1})
+                    twice = sorted(c for c, k in Counter(cols).items() if k > 1)
                     if twice:
                         out.append(problem(f"{title}: table field {f.get('name')} has two columns with the same name "
                                            f"({', '.join(twice)}).", n["id"]))
@@ -730,12 +759,15 @@ def prune_to(graph: dict, node_id: str) -> dict:
         raise ValueError("that step is not in the flow")
     keep: set[str] = set()
     todo = [node_id]
+    feeders: dict[str, list[str]] = {}          # built once: looking the edges over for every block is quadratic
+    for e in graph.get("edges", []):
+        feeders.setdefault(e["target"], []).append(e["source"])
     while todo:                       # the step, its material chain, and everything its references need
         cur = todo.pop()
         if cur in keep or cur not in nodes:
             continue
         keep.add(cur)
-        todo.extend(e["source"] for e in incoming(graph, cur))
+        todo.extend(feeders.get(cur, []))
     target = nodes[node_id]
     pos = target.get("position") or {"x": 0, "y": 0}
     out_fmt = "table" if (target.get("data") or {}).get("output", {}).get("type") == "schema" else "text"

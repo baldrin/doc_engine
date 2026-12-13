@@ -53,7 +53,8 @@ python docengine_client.py run "Medical record summary" --file "Patient record=r
 
 While the job runs, a line is printed whenever its status or its count of calls changes. Ctrl+C stops the
 watching, not the job, and prints its id. The command ends with exit code 0 when the job is done, 1 when it
-failed or was cancelled, and 130 after Ctrl+C.
+failed or was cancelled, 130 after Ctrl+C, and 3 when the engine could no longer be reached while watching (the
+job was started and may still be running; its id is printed). A single failed status request is tried again.
 
 ## Many files
 

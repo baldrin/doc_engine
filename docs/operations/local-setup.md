@@ -39,7 +39,8 @@ What it does, in order:
 2. Starts Postgres if it is not accepting connections on `127.0.0.1`.
 3. Creates the role `docengine` and the database `docengine` if they are missing. The role gets a fixed local
    development password, `docengine`.
-4. Creates the Python environment `.venv` if missing and installs `requirements.txt` into it.
+4. Installs `requirements.txt` into the Python environment that is active (one built into a container image, for
+   example). When none is active, it creates `.venv` if missing and installs there.
 5. Creates `config.yaml` from `config.example.yaml` if it does not exist, with `postgres.host` set to
    `127.0.0.1`, and `postgres.dbname` and `postgres.user` set to `docengine`. It leaves `gateway.base_url` for
    you to fill in, and prints `created config.yaml: set gateway.base_url in it`. `postgres.sslmode` stays

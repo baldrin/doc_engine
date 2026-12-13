@@ -20,7 +20,7 @@ The builder opens when you choose **New flow** or **Import**, or open a flow, on
 
 | Part | Where | What it is for |
 |---|---|---|
-| Top bar | Across the top | The flow's name and version, the estimate, and the actions on the whole flow. |
+| Top bar | Across the top | The flow's name and version, and the actions on the whole flow. A long name is cut short so the buttons keep their place; hover over it to read it in full. |
 | Library | Left | The blocks and instructions you can add. |
 | Canvas | Centre | The flow itself: blocks and the connections between them. |
 | Right-hand panel | Right | The settings of whatever is selected, or of the flow when nothing is. |
@@ -28,7 +28,7 @@ The builder opens when you choose **New flow** or **Import**, or open a flow, on
 
 A flow is made of three kinds of block. A **source** stands for one file. A **step** makes model calls. An **output** collects what a step produces. Blocks are joined by connections, and the connection into a step carries its [instruction](instructions.md): Map, Reduce or Filter.
 
-> **Screenshot to add:** `images/builder-overview.png`. The whole builder with the sample flow "Medical record summary" open and nothing selected: top bar with estimate and buttons, library on the left, canvas with seven blocks and labelled connections, the minimap, the right-hand flow panel with the Description box, the Export button and the Inputs section, and the bar under the canvas reading "No problems. This flow can run."
+> **Screenshot to add:** `images/builder-overview.png`. The whole builder with the sample flow "Medical record summary" open and nothing selected: top bar with the name and buttons, library on the left, canvas with seven blocks and labelled connections, the minimap, the right-hand flow panel with the Description box, the Export button and the Inputs section, and the bar under the canvas reading "No problems. This flow can run."
 
 ## How your work is saved
 
@@ -77,11 +77,14 @@ Beside the version badge, the top bar also shows **Saving…**, **Not saved** or
 
 ### Estimate
 
-The middle of the top bar reads **Estimate for**, followed by the file and three figures in the form `9 calls · ~8.1k output tokens · about $0.30`. The figures depend on the flow, the file and the prices configured for each model; a cost below one cent is shown as `under $0.01`.
+The bar under the canvas reads **Estimate**, followed by the cost, the number of calls, the output tokens and the file, in the form `about $0.30 · 9 calls · ~8.1k output tokens · Patient record.pdf, 24 pages`. The figures depend on the flow, the file and the prices configured for each model; a cost below one cent is shown as `under $0.01`. When the bar is narrow, the end of the line is cut short, so the cost is the last thing to go.
 
-- With one source, the file is a list. Choosing a file here is the same as choosing it on the source block.
-- With several sources, the bar shows the number of files and their total pages, for example `3 files · 6 pages`. Choose the file for each source on its block.
-- With no source, it reads **no source yet**.
+- With one source, the line ends with the file's name and its pages. The file is chosen on the source block.
+- With several sources, it ends with the number of files and their total pages, for example `3 files, 6 pages`. Choose the file for each source on its block.
+- With a source that has no file yet, it reads **Choose a file for the source to see the estimate**; clicking it selects that source block.
+- With no source, no estimate is shown.
+
+The figures for each step are in the panel on the right when no block is selected.
 - Until every source has a file, the figures are replaced by **to see the figures** (one source) or **choose a file for every source to see the figures** (several).
 
 The estimate is worked out from each step's settings, and from real calls once a step has run: after a step has made three real calls, its measured output size replaces the **Expected output tokens per call** setting. A Filter is assumed to keep a quarter of its items until the flow has run once. The **calls** figure counts the calls that do the flow's work. Small warm-up calls, which store a long prompt for reuse, are not in that figure; their cost is in the cost figure, and the flow panel shows their number. [Estimates](../how-it-works/estimates.md) explains the calculation.

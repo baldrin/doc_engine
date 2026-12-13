@@ -297,12 +297,18 @@ def test_r86_returning_a_call_releases_what_waited_for_it():
     w.db = FakeDb()
     sent: list[tuple] = []
 
+    class Row(FakeCursor):
+        async def fetchone(self) -> dict:
+            return {"task_id": 11, "job_id": "job_x", "node_id": "n1", "model": "sonnet", "counted_output": 5, "counted_input": 7}
+
     async def execute(sql: str, params=None) -> FakeCursor:
         sent.append((sql, params))
-        return FakeCursor()
+        return Row()
     conn.execute = execute
     asyncio.run(w._return_to_queue(TASK, 77, "cancelled"))
 
-    assert sent[0][0].startswith("UPDATE tasks t SET state = CASE")
-    assert sent[1][0] == worker_module._RELEASE_BEHIND_CANCELLED + " AND g.task_id = %s" and sent[1][1] == (11,)
-    assert "w.state = 'waiting'" in sent[1][0] and "g.state = 'cancelled'" in sent[1][0]
+    assert sent[0][0].startswith("UPDATE tasks t SET state = CASE") and "RETURNING" in sent[0][0]
+    # the screens are told the call is no longer in flight (review of 2026-12-13)
+    assert sent[1][0].startswith("INSERT INTO events") and sent[1][1][0] == "task_recovered" and sent[1][1][3] == 11
+    assert sent[2][0] == worker_module._RELEASE_BEHIND_CANCELLED + " AND g.task_id = %s" and sent[2][1] == (11,)
+    assert "w.state = 'waiting'" in sent[2][0] and "g.state = 'cancelled'" in sent[2][0]

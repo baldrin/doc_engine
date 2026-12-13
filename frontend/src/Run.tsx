@@ -122,6 +122,7 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
     case "task_failed":
       out.inflight = Math.max(0, s.inflight - 1);
       if (n) { n.inflight = Math.max(0, n.inflight - 1); if (d.kind !== "warmup") n.state = "failed"; }
+      if (d.kind === "warmup") out.planned = Math.max(0, s.planned - 1);     // a warm-up that failed is no longer a call to wait for
       say(`${title} · ${d.kind === "warmup" ? "warm-up failed, continuing without the cache" : d.error || "failed"}`, C.red);
       break;
     case "task_recovered":
@@ -321,7 +322,7 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
                 <table className="table" style={{ fontSize: 12 }}>
                   <thead><tr><th></th><th className="num">This run</th><th className="num">The other run</th></tr></thead>
                   <tbody>
-                    <tr><td>Started</td><td className="num">{fmtWhen(cmp.a.submitted_at)}</td><td className="num">{fmtWhen(cmp.b.submitted_at)}</td></tr>
+                    <tr><td>Submitted</td><td className="num">{fmtWhen(cmp.a.submitted_at)}</td><td className="num">{fmtWhen(cmp.b.submitted_at)}</td></tr>
                     <tr><td>Page references, sound of all</td><td className="num">{fmtInt(cmp.a.references_sound)} of {fmtInt(cmp.a.references)}</td><td className="num">{fmtInt(cmp.b.references_sound)} of {fmtInt(cmp.b.references)}</td></tr>
                     <tr><td>Pages nothing refers to</td><td className="num">{fmtInt(cmp.a.pages_never_cited)}</td><td className="num">{fmtInt(cmp.b.pages_never_cited)}</td></tr>
                     <tr><td>References that name more than {r.broad_over} pages at once</td><td className="num">{fmtInt(cmp.a.broad_references)}</td><td className="num">{fmtInt(cmp.b.broad_references)}</td></tr>
@@ -451,21 +452,22 @@ function StepOutputs({ jobId, nodeId, title, onClose }: { jobId: string; nodeId:
   const [tasks, setTasks] = useState<any[] | null>(null);
   useEffect(() => {
     setTasks(null);
-    api<any[]>(`/api/jobs/${jobId}/tasks?node_id=${encodeURIComponent(nodeId)}`).then(setTasks).catch(() => setTasks([]));
+    api<any[]>(`/api/jobs/${jobId}/tasks?node_id=${encodeURIComponent(nodeId)}&limit=201`).then(setTasks).catch(() => setTasks([]));
   }, [jobId, nodeId]);
   const done = (tasks || []).filter((t) => t.state === "done").length;
+  const done200 = (tasks || []).slice(0, 200).filter((t) => t.state === "done").length;
   const [sent, setSent] = useState<Record<string, boolean>>({});
   return (
     <Modal title={`Outputs of ${title || "this step"} in this run`} onClose={onClose} wide>
       {!tasks ? <p className="empty">Loading…</p> : !tasks.length ? <p className="empty">This step has made no calls in this run.</p> : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <p className="hint">{done} of {tasks.length} call{tasks.length === 1 ? "" : "s"} done{tasks.length >= 200 ? " (the first 200 are shown)" : ""}</p>
-          {tasks.map((t) => (
+          <p className="hint">{tasks.length > 200 ? `The first 200 calls are shown; ${done200} of them done` : `${done} of ${tasks.length} call${tasks.length === 1 ? "" : "s"} done`}</p>
+          {tasks.slice(0, 200).map((t) => (
             <div key={t.task_id}>
               <div className="hint" style={{ marginBottom: 4 }}>
                 {(t.pages || []).length ? `Pages ${t.pages.join(", ")} · ` : ""}{t.state === "done" ? `${t.output_tokens ?? 0} tokens` : t.state}
-                {t.duration_s != null && t.state === "done" ? ` · ${fmtSecs(Number(t.duration_s))}` : ""}{t.stop_reason === "max_tokens" ? " · cut off at max output" : ""}
-                {t.attempts > 1 ? ` · ${t.attempts} attempts` : ""}
+                {t.duration_s != null && t.state === "done" ? ` · ${fmtSecs(Number(t.duration_s))}` : ""}{t.stop_reason === "max_tokens" ? " · cut off at max output" : t.stop_reason === "model_context_window_exceeded" ? " · cut off: the request filled the model's context" : ""}
+                {(() => { const tries = t.state === "done" ? (t.attempts ?? 0) + 1 : (t.attempts ?? 0); return tries > 1 ? ` · ${tries} attempts` : ""; })()}
               </div>
               <div className="seg small" role="group" aria-label="What to show for this call" style={{ marginBottom: 6 }}>
                 <button aria-pressed={!sent[t.task_id]} onClick={() => setSent((m) => ({ ...m, [t.task_id]: false }))}>Reply</button>
@@ -524,6 +526,8 @@ function RunInner({ jobId }: { jobId: string }) {
   useEffect(() => { setCardAside(false); setOutputsOf(null); }, [jobId]);
   const [now, setNow] = useState(Date.now() / 1000);
   const [settling, setSettling] = useState(false);   // calls are still finishing after a failure or a cancel
+  const [streamDown, setStreamDown] = useState(false);    // live updates were refused; being reconnected
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const titles = useRef<Record<string, string>>({});
   const allEvents = useRef<EngineEvent[]>([]);
   const lastSched = useRef(0);
@@ -532,7 +536,8 @@ function RunInner({ jobId }: { jobId: string }) {
   useEffect(() => {
     let es: EventSource | null = null;
     let closed = false;
-    setJob(null); setSt(null); setReplay(null);
+    let again: number | undefined;
+    setJob(null); setSt(null); setReplay(null); setStreamDown(false); setLoadFailed(null);
     api<Job>(`/api/jobs/${jobId}`).then((j) => {
       if (closed) return;
       titles.current = Object.fromEntries((j.graph?.nodes || []).map((n) => [n.id, n.type === "source" && Object.keys(j.documents || {}).length < 2 ? j.document_name : n.data?.title || n.id]));
@@ -541,16 +546,30 @@ function RunInner({ jobId }: { jobId: string }) {
       for (const ev of allEvents.current) s = apply(s, ev, titles.current);
       setJob(j);
       setSt(s);
-      es = new EventSource(`/api/stream?job_id=${encodeURIComponent(jobId)}&after=${s.lastId}`);
-      es.addEventListener("event", (m) => {
-        const ev: EngineEvent = JSON.parse((m as MessageEvent).data);
-        if (allEvents.current.some((x) => x.event_id === ev.event_id)) return;
-        allEvents.current.push(ev);
-        setSt((cur) => (cur ? apply(cur, ev, titles.current) : cur));
-      });
-      es.addEventListener("quota", (m) => setQuota(JSON.parse((m as MessageEvent).data)));
-    }).catch((e) => toast(e.message, true));
-    return () => { closed = true; es?.close(); };
+      let lastId = s.lastId;
+      // The browser reconnects a stream that drops, but not one that is refused (a restart behind a proxy
+      // answers an error for a moment). That one is opened again here, from the last event received.
+      const open = () => {
+        if (closed) return;
+        es = new EventSource(`/api/stream?job_id=${encodeURIComponent(jobId)}&after=${lastId}`);
+        es.onopen = () => setStreamDown(false);
+        es.onerror = () => {
+          if (closed || !es || es.readyState !== EventSource.CLOSED) return;
+          setStreamDown(true);
+          again = window.setTimeout(open, 3000);
+        };
+        es.addEventListener("event", (m) => {
+          const ev: EngineEvent = JSON.parse((m as MessageEvent).data);
+          if (typeof ev.event_id === "number" && ev.event_id > lastId) lastId = ev.event_id;
+          if (allEvents.current.some((x) => x.event_id === ev.event_id)) return;
+          allEvents.current.push(ev);
+          setSt((cur) => (cur ? apply(cur, ev, titles.current) : cur));
+        });
+        es.addEventListener("quota", (m) => setQuota(JSON.parse((m as MessageEvent).data)));
+      };
+      open();
+    }).catch((e) => { toast(e.message, true); setLoadFailed(e.message || "The run could not be loaded."); });
+    return () => { closed = true; clearTimeout(again); es?.close(); };
   }, [jobId]);
 
   // The final cost is known only once the job has ended. After a failure or a cancel, the calls then in flight
@@ -626,7 +645,19 @@ function RunInner({ jobId }: { jobId: string }) {
   const rfEdges = useMemo(() => (job?.graph?.edges || []).map((e) => ({ id: e.id, source: e.source, target: e.target, type: "run", data: e.data || {} })), [job]);
 
   if (!job || !shown || !st) {
-    return <div className="screen"><TopBar crumbs={<span>Document Engine</span>} title={<h1>Loading run…</h1>} /></div>;
+    return (
+      <div className="screen">
+        <TopBar crumbs={<span>Document Engine</span>} title={<h1>{loadFailed ? "Run" : "Loading run…"}</h1>} />
+        {loadFailed ? (
+          <div style={{ margin: "60px auto", maxWidth: 520, textAlign: "center" }}>
+            <p style={{ fontSize: 16, fontWeight: 600 }}>This run could not be loaded.</p>
+            <p className="hint" style={{ margin: "8px 0 18px" }}>{loadFailed}</p>
+            <button className="btn" onClick={() => window.location.reload()}>Try again</button>{" "}
+            <button className="btn primary" onClick={() => navigate("/activity")}>Back to Activity</button>
+          </div>
+        ) : null}
+      </div>
+    );
   }
 
   const finished = st.job === "done" || st.job === "failed" || st.job === "cancelled";
@@ -754,7 +785,7 @@ function RunInner({ jobId }: { jobId: string }) {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: "1 1 auto", minHeight: 0 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span className="caps">Live events</span>
+                <span className="caps">Live events{streamDown ? <span style={{ color: C.red, fontWeight: 600, textTransform: "none", letterSpacing: 0 }}> · not updating, reconnecting…</span> : null}</span>
                 <span className={view === "running" ? "blink" : ""} style={{ width: 7, height: 7, borderRadius: "50%", background: complete ? C.green : bad ? C.red : "var(--blue)" }} />
               </div>
               {shown.feed.length === 0 ? <span style={{ fontSize: 12, color: "var(--faint)" }}>Waiting for the first task…</span> : null}

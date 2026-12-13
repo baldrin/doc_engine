@@ -26,9 +26,16 @@ export default function Activity() {
     load();
     api<Flow[]>("/api/flows").then((f) => { setFlows(f); setFlowId((c) => c || f[0]?.flow_id || ""); });
     api<Doc[]>("/api/documents").then(setDocs);
-    const es = new EventSource("/api/stream?job_id=-");
-    es.addEventListener("quota", (m) => setQuota(JSON.parse((m as MessageEvent).data)));
-    return () => es.close();
+    // A stream that is refused is not reconnected by the browser, so it is opened again here.
+    let es: EventSource | null = null, closed = false, again: number | undefined;
+    const open = () => {
+      if (closed) return;
+      es = new EventSource("/api/stream?job_id=-");
+      es.onerror = () => { if (!closed && es && es.readyState === EventSource.CLOSED) again = window.setTimeout(open, 3000); };
+      es.addEventListener("quota", (m) => setQuota(JSON.parse((m as MessageEvent).data)));
+    };
+    open();
+    return () => { closed = true; clearTimeout(again); es?.close(); };
   }, []);
   // The sources of the chosen flow: each needs a document.
   useEffect(() => {
@@ -69,8 +76,8 @@ export default function Activity() {
   const cancelJob = async (j: Job) => {
     if (!window.confirm(`Cancel "${j.label || j.flow_name}"? Calls already sent will finish and be paid for; their replies are not used.`)) return;
     try {
-      await api(`/api/jobs/${j.job_id}/cancel`, { method: "POST" });
-      toast("Job cancelled");
+      const r = await api<{ cancelled?: boolean; state?: string }>(`/api/jobs/${j.job_id}/cancel`, { method: "POST" });
+      toast(r.cancelled === false ? `The job had already ended (${r.state}).` : "Job cancelled");
     } catch (e: any) { toast(e.message, true); }
     load();
   };

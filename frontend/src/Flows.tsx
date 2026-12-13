@@ -45,7 +45,7 @@ export default function Flows() {
       <TopBar crumbs={<span>Document Engine</span>} title={<h1>Flows</h1>}>
         <label className="btn" style={{ cursor: "pointer" }} title="Create a flow from an exported file">
           <Icon name="doc" />Import
-          <input type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(e) => { importFlow(e.target.files?.[0]); e.target.value = ""; }} />
+          <input type="file" accept=".json,application/json" className="sr" onChange={(e) => { importFlow(e.target.files?.[0]); e.target.value = ""; }} />
         </label>
         <button className="btn primary" onClick={create}><Icon name="plus" />New flow</button>
       </TopBar>
@@ -63,7 +63,7 @@ export default function Flows() {
           {(flows || []).map((f) => (
             <div key={f.flow_id} className="card" role="button" tabIndex={0}
               onClick={() => navigate(`/flows/${f.flow_id}`)}
-              onKeyDown={(e) => e.key === "Enter" && navigate(`/flows/${f.flow_id}`)}>
+              onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && navigate(`/flows/${f.flow_id}`)}>
               <div className="row">
                 <h3>{f.name}</h3>
                 {f.is_sample ? <span className="pill gray">Sample</span> : null}

@@ -307,7 +307,7 @@ const drop = $("drop");
 drop.addEventListener("drop", (e) => { if (e.dataTransfer.files[0]) pick(e.dataTransfer.files[0]); });
 
 async function submit(useSample) {
-  if (!flow) return;
+  if (!flow) { await loadFlow(); if (!flow) return; }      // the list did not load before: ask again, and say so if it fails
   const input = flow.files[0].name;
   const path = `/flows/${encodeURIComponent(flow.flow_id)}/jobs`;
   go("work"); setProgress({ status: "sending" });
@@ -409,7 +409,16 @@ $("cancelBtn").onclick = async () => { if (jobId) { try { await call(`/jobs/${jo
 $("newBtn").onclick = () => { stopWatching(); jobId = null; status = null; location.hash = ""; $("file").value = ""; pick(null); go("start"); };
 
 // ---------------------------------------------------------------- text with page references
-const PAGES = /\[\s*(?:[^\[\]]{0,60}?\s)?pp?\.\s*([\d,\s\-–.pand]+?)\s*\]|\(\s*pp?\.\s*([\d,\s\-–]+?)\s*\)/gi;
+// A whole bracket, or a page in round brackets. Every repeat has a limit and nothing can match the same characters
+// two ways, so odd text (thousands of spaces after "p.") costs no time.
+const PAGES = /\[([^\[\]]{1,200})\]|\(\s{0,5}pp?\.\s{0,5}(\d[\d,\s\-–]{0,80})\)/gi;
+const REF = /(^|[^A-Za-z])(?:pp?\.|pages?)\s{0,5}(\d+(?:\s{0,3}(?:,|-|–|to)\s{0,3}\d+){0,40})/gi;
+/** The page references in a bracket, one label each ("8", "22", "3-5, 9"), or null when the bracket is something else. */
+function refsIn(inner) {
+  const out = []; let at = 0;
+  for (const m of inner.matchAll(REF)) { out.push(m[2]); at = m.index + m[0].length; }
+  return out.length && !inner.slice(at).trim() ? out : null;
+}
 const firstPage = (s) => { const m = String(s).match(/\d+/); return m ? Number(m[0]) : null; };
 function cite(label) {
   const clean = label.replace(/pp?\./gi, "").replace(/\s*-\s*/g, "–").replace(/\s+/g, " ").trim();
@@ -433,15 +442,18 @@ function styled(text, parent) {
 function inline(text, parent) {
   let last = 0;
   for (const m of text.matchAll(PAGES)) {
+    // [p. 8, p. 22] holds two references and shows two; a bracket that is not page references stays as written.
+    const refs = m[1] != null ? refsIn(m[1]) : [m[2]];
+    if (!refs) continue;
     if (m.index > last) styled(text.slice(last, m.index), parent);
-    parent.append(cite(m[1] || m[2]));
+    refs.forEach((r, i) => { if (i) parent.append(document.createTextNode(" ")); parent.append(cite(r)); });
     last = m.index + m[0].length;
   }
   if (last < text.length) styled(text.slice(last), parent);
 }
 function pagesCell(text, td) {            // a "Pages" column: "pp. 15, 17", "9-10", "p. 6"
   const t = text.replace(/[\[\]]/g, "").trim();
-  if (/^(pp?\.\s*)?\d[\d,\s\-–]*(\s*\(.*\))?$/i.test(t)) td.append(cite(t.replace(/\(.*\)/, "")));
+  if (t.length <= 120 && /^(pp?\.\s*)?\d[\d,\s\-–]*(\s*\(.*\))?$/i.test(t)) td.append(cite(t.replace(/\(.*\)/, "")));
   else inline(text, td);
 }
 const row = (line) => { const t = line.trim(); return t.startsWith("|") && t.length > 2 ? t.replace(/^\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim()) : null; };
@@ -511,7 +523,8 @@ function render(res) {
 
   const fx = $("hFacts"); fx.replaceChildren();
   const fact = (k, v) => { if (!v) return; const d = el("div", "fact"); d.append(el("div", "k", k)); const val = el("div", "v"); inline(String(v), val); d.append(val); fx.append(d); };
-  fact("Requested medication", f.requested_medication);
+  const kindOfCase = String(f.kind_of_case || "").trim().toLowerCase();
+  fact(!kindOfCase || kindOfCase === "medication request" ? "Requested medication" : "Requested", f.requested_medication);
   fact("Prescriber", f.prescriber);
   fact("Primary diagnosis", f.primary_diagnosis);
   fx.classList.toggle("hidden", !fx.children.length);
@@ -541,7 +554,8 @@ function render(res) {
   const caseKind = String(f.kind_of_case || "").trim();
   if (caseKind && caseKind.toLowerCase() !== "medication request") {
     const a = el("div", "alert warn");
-    a.append(el("h3", null, "This record is not a first request for a medication"));
+    a.append(el("h3", null, /unclear|other/i.test(caseKind) ? "It could not be confirmed that this record is a request for a medication"
+      : "This record is not a first request for a medication"));
     const p1 = el("p"); p1.style.margin = "8px 0 0";
     p1.append(el("b", null, caseKind.charAt(0).toUpperCase() + caseKind.slice(1) + ". "));
     inline(String(f.kind_of_case_basis || ""), p1);
@@ -550,7 +564,7 @@ function render(res) {
   }
   const took = status && status.finished_at ? (Date.parse(status.finished_at) - Date.parse(status.submitted_at)) / 1000 : (Date.now() - started) / 1000;
   const steps = status && status.progress ? status.progress.calls_done : 0;
-  $("hRun").textContent = `Prepared in ${clock(took)}${steps ? ` from ${steps} model steps` : ""}. This summary presents what the record states and makes no recommendation. Verify against the source pages.`;
+  $("hRun").textContent = `Prepared in ${clock(took)}${steps ? ` from ${steps} model calls` : ""}. This summary presents what the record states and makes no recommendation. Verify against the source pages.`;
 
   const nav = $("nav"), main = $("sections"); nav.replaceChildren(el("div", "cap", "Sections")); main.replaceChildren();
   sections.forEach((o) => {

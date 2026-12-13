@@ -25,6 +25,7 @@ from . import flows, planner, prompts, public_api, samples
 from .config import ROOT, Section, postgres_conninfo, public_models, token_stats
 from .db import QUICKACK, Db, Jsonb, PromptAckConnection, apply_schema, missing_tables, sync_models
 from .documents import DocumentCache, read_body, store_document
+from .gateway import TRUNCATED_STOPS
 
 log = logging.getLogger("doc_engine.api")
 STATIC = Path(__file__).resolve().parent / "static"
@@ -78,10 +79,10 @@ def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
     """Rows from schema outputs: table fields are flattened, other fields repeat on each row.
     Columns follow the order of the step's schema (stored JSON does not keep key order)."""
     cols: list[str] = ["page"]
-    for f in fields:
+    for f in fields:                       # each column once: tables of one step often share "page" and other names
         if f.get("type") == "table":
-            cols.extend(str(c) for c in f.get("columns") or [])
-    cols.extend(f["name"] for f in fields if f.get("type") != "table" and f.get("name"))
+            cols.extend(c for c in map(str, f.get("columns") or []) if c not in cols)
+    cols.extend(f["name"] for f in fields if f.get("type") != "table" and f.get("name") and f["name"] not in cols)
     rows: list[dict] = []
     for t in tasks:
         d = t["output_data"]
@@ -99,7 +100,12 @@ def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
         if lists:
             for v in lists.values():
                 for r in v:
-                    rows.append({"page": page, **scalars, **r})
+                    row = {"page": page, **scalars, **r}
+                    # A row's own page is the model's and is more exact than the call's pages. When it holds no
+                    # number (null, "unknown"), the call's pages are what can be relied on.
+                    if not any(ch.isdigit() for ch in str(row.get("page") or "")):
+                        row["page"] = page
+                    rows.append(row)
         else:
             rows.append({"page": page, **{k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items()}})
     for r in rows:
@@ -159,13 +165,18 @@ class EventHub:
         return snap
 
     async def _loop(self) -> None:
-        row = await self.db.fetchone("SELECT coalesce(max(event_id), 0) AS m FROM events")
-        self.last_id = row["m"]
+        # Where to start is read inside the loop's own error handling: read here, one failure at start-up
+        # ended this task and with it every live update of this instance.
+        started = False
         last_quota = 0.0
         idle = False
         while True:
             try:
                 await asyncio.sleep(0.25)
+                if not started:
+                    row = await self.db.fetchone("SELECT coalesce(max(event_id), 0) AS m FROM events")
+                    self.last_id = row["m"]
+                    started = True
                 if not self.subs:
                     idle = True
                     continue
@@ -270,6 +281,14 @@ def create_app(cfg: Section) -> FastAPI:
         # Which is which is decided by the address alone: what a request says about its own type proves nothing.
         declared = request.headers.get("content-length", "")
         path = request.url.path
+        # A server that accepts this machine only is also asked for by this machine's names only. Without this,
+        # a web page elsewhere can point a name of its own at 127.0.0.1 and read the engine through the browser.
+        names = getattr(app.state, "local_names", None)
+        if names:
+            asked = request.headers.get("host", "").strip().lower()
+            asked = asked[:asked.index("]") + 1] if asked.startswith("[") and "]" in asked else asked.rsplit(":", 1)[0] if asked.count(":") == 1 else asked
+            if asked not in names:
+                return J({"error": "This server accepts requests for this machine only.", "code": "forbidden"}, 403)
         upload = path in ("/api/documents", "/api/v1/files") or (path.startswith("/api/v1/flows/") and path.endswith("/jobs"))
         if not upload:
             if declared.isdigit() and int(declared) > MAX_JSON_BYTES:
@@ -430,10 +449,7 @@ def create_app(cfg: Section) -> FastAPI:
             return J({"error": "Fix the problems before saving a version.", "problems": problems}, 400)
         if await _same_as_latest(row):
             return J({**row, "unchanged": True})
-        v = row["version"] + 1
-        await db.execute("INSERT INTO flow_versions (flow_id, version, name, graph, description) VALUES (%s,%s,%s,%s,%s)",
-                         (flow_id, v, row["name"], Jsonb(row["graph"]), row["description"]))
-        await db.execute("UPDATE flows SET version = %s, updated_at = now() WHERE flow_id = %s", (v, flow_id))
+        await _new_version(row, publish=False)
         return J(await flow_row(flow_id))
 
     @app.post("/api/flows/{flow_id}/publish")
@@ -456,12 +472,42 @@ def create_app(cfg: Section) -> FastAPI:
             unchanged = row["published_version"] == row["version"]
             await db.execute("UPDATE flows SET published_version = version, updated_at = now() WHERE flow_id = %s", (flow_id,))
             return J({**await flow_row(flow_id), "unchanged": unchanged})
-        v = row["version"] + 1
-        await db.execute("INSERT INTO flow_versions (flow_id, version, name, graph, description) VALUES (%s,%s,%s,%s,%s)",
-                         (flow_id, v, row["name"], Jsonb(row["graph"]), row["description"]))
-        await db.execute("UPDATE flows SET version = %s, published_version = %s, updated_at = now() WHERE flow_id = %s",
-                         (v, v, flow_id))
+        await _new_version(row, publish=True)
         return J(await flow_row(flow_id))
+
+    async def _new_version(row: dict, publish: bool) -> None:
+        """Saves the draft that was read as the flow's next version, in one transaction with the flow's row
+        locked. Two requests at once (a double click) make one version each in turn or, when the second finds
+        the first has already saved the same draft, one version between them. The version row and the flow's
+        version number can never be left apart."""
+        flow_id = row["flow_id"]
+
+        async def write(conn: Any) -> None:
+            cur = await conn.execute("SELECT version FROM flows WHERE flow_id = %s FOR UPDATE", (flow_id,))
+            now = await cur.fetchone()
+            if now is None:
+                raise HTTPException(404, "flow not found")
+            cur = await conn.execute("SELECT coalesce(max(version), 0) AS v FROM flow_versions WHERE flow_id = %s", (flow_id,))
+            top = (await cur.fetchone())["v"]
+            if top > (row["version"] or 0):
+                # Another request saved a version since this one read the flow. If it saved this same draft,
+                # that version is the one asked for; otherwise this draft becomes the version after it.
+                cur = await conn.execute("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
+                                         (flow_id, top))
+                last = await cur.fetchone()
+                if (last and last["name"] == row["name"] and (last["description"] or "") == (row["description"] or "")
+                        and flows.meaning(last["graph"]) == flows.meaning(row["graph"])):
+                    await conn.execute(
+                        "UPDATE flows SET version = %s, published_version = CASE WHEN %s THEN %s ELSE published_version END, "
+                        "updated_at = now() WHERE flow_id = %s", (top, publish, top, flow_id))
+                    return
+            v = top + 1
+            await conn.execute("INSERT INTO flow_versions (flow_id, version, name, graph, description) VALUES (%s,%s,%s,%s,%s)",
+                               (flow_id, v, row["name"], Jsonb(row["graph"]), row["description"]))
+            await conn.execute(
+                "UPDATE flows SET version = %s, published_version = CASE WHEN %s THEN %s ELSE published_version END, "
+                "updated_at = now() WHERE flow_id = %s", (v, publish, v, flow_id))
+        await db.tx(write)
 
     async def _same_as_latest(row: dict) -> bool:
         """True when the draft says the same as the latest saved version, under the same name."""
@@ -531,7 +577,8 @@ def create_app(cfg: Section) -> FastAPI:
         try:
             return J(flows.estimate(graph, pages, cfg, flow_id, profs, ratios, page_tokens))
         except Exception as e:   # an estimate must never break editing
-            return J({"calls": 0, "output_tokens": 0, "cost": 0, "per_node": {}, "pages": pages, "error": str(e)})
+            return J({"calls": 0, "output_tokens": 0, "cost": 0, "per_node": {},
+                      "pages": sum(int(v or 0) for v in pages.values()) if isinstance(pages, dict) else pages, "error": str(e)})
 
     # ------------------------------------------------------------ documents
 
@@ -611,8 +658,10 @@ def create_app(cfg: Section) -> FastAPI:
             graph, flow_name, flow_version = run["graph"], run["name"], run["version"]
         if not graph:
             raise ValueError("choose a flow")
+        graph = checked_graph(graph)         # size and shape first: everything below walks the graph
         if body.get("only_node"):
             graph = flows.prune_to(graph, body["only_node"])
+            flow_version = None              # part of a flow is not that version of it
         # One document per source: {"documents": {source id or name: document id}}, or "document_id" for all.
         documents = await planner.resolve_documents(db, graph, body.get("documents"), body.get("document_id"))
         # Value inputs: {"values": {input name: value}}. Checked here so a bad value creates no job at all.
@@ -707,8 +756,13 @@ def create_app(cfg: Section) -> FastAPI:
 
     @app.post("/api/jobs/{job_id}/cancel")
     async def cancel(job_id: str) -> Response:
+        job = await db.fetchone("SELECT state FROM jobs WHERE job_id = %s", (job_id,))
+        if job is None:
+            raise HTTPException(404, "job not found")
+        if job["state"] not in ("queued", "running"):
+            return J({"ok": True, "cancelled": False, "state": job["state"]})     # it had ended already
         await planner.cancel_job(db, job_id)
-        return J({"ok": True})
+        return J({"ok": True, "cancelled": True})
 
     @app.get("/api/jobs/{job_id}/outputs")
     async def outputs(job_id: str) -> Response:
@@ -744,7 +798,7 @@ def create_app(cfg: Section) -> FastAPI:
                                      "format": (node.get("data") or {}).get("format", "text"),
                                      "items": [{"pages": t["pages"], "text": t["output_text"], "data": t["output_data"],
                                                 "input": t["input"],
-                                                "truncated": t["stop_reason"] == "max_tokens"} for t in tasks]}
+                                                "truncated": t["stop_reason"] in TRUNCATED_STOPS} for t in tasks]}
             entry["table"] = _table(tasks, fields)
             out.append(entry)
         # "inputs": the documents of this job by input name, in the order the sources are drawn.
@@ -966,5 +1020,8 @@ def serve(cfg: Section) -> int:
                f"{port}:{port} ..." if boxed else "\n  Set server.host to 127.0.0.1 to accept this machine only."))
     # Open event streams (a browser on Activity or a Run screen) never end by themselves: without a limit,
     # Ctrl+C would wait for them for ever.
-    uvicorn.run(create_app(cfg), host=host, port=port, log_level="warning", timeout_graceful_shutdown=3)
+    application = create_app(cfg)
+    if host in ("127.0.0.1", "localhost", "::1"):
+        application.state.local_names = {"localhost", "127.0.0.1", "[::1]", "::1"}
+    uvicorn.run(application, host=host, port=port, log_level="warning", timeout_graceful_shutdown=3)
     return 0

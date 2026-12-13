@@ -35,7 +35,7 @@ The flow opens in the [flow builder](../guide/builder.md). Read it from left to 
 
 > **Screenshot to add:** `images/builder-sample-three-way.png`. The builder showing the whole "Check an invoice against its order" flow, nothing selected, so the right-hand panel shows the flow's Description and its two inputs.
 
-Each source already has a sample file chosen. The top bar shows the estimate for those files: the number of
+Each source already has a sample file chosen. The bar under the canvas shows the estimate for those files: the number of
 calls, the output tokens and the cost. With nothing selected, the panel on the right shows the flow itself:
 its **Description**, an **Export** button and its **Inputs**.
 

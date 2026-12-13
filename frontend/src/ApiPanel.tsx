@@ -60,7 +60,7 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
     const vals = Object.fromEntries(c.values.map((v) => [v.name, example(v)]));
     const submit = [`curl -X POST ${sh(url)}`,
       ...c.files.map((f) => `  -F ${sh(`${c.files.length === 1 ? "file" : f.name}=@${fileName(f.name)}`)}`),
-      ...(c.values.length ? [`  -F ${sh(`values=${JSON.stringify(vals)}`)}`] : [])].join(" \\\n");
+      ...(c.values.length ? [`  --form-string ${sh(`values=${JSON.stringify(vals)}`)}`] : [])].join(" \\\n");
     const stale = dirty || flow.version !== flow.published_version;
     body = (
       <>

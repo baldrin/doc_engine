@@ -197,7 +197,11 @@ Four figures head the dialog:
 | **page references sound** | The share of page references that are sound, with the counts, for example **212 of 214**. A reference is sound when the page exists and was among the pages the call that wrote it was given. For a file handed to the step whole as a [reference](several-files.md#references), any page of that file counts. References are counted in text replies, in the bracketed forms the [Results screen](results-screen.md#page-references) recognizes, and in schema replies, in fields named `page` or `pages`. |
 | **pages nothing refers to** | How many pages of the run's files no output refers to, out of all their pages. Only the steps connected to an output block count, because those are what a reader sees. |
 | **lines without a reference** | How many lines of the text outputs state something and carry no page reference. Headings, table rules and short lines are not counted, and only steps with **Cite pages in the text** on are looked at. |
-| **calls sent again** | How many calls had to be sent more than once, with the number of replies that were cut off and the number of calls that failed. |
+| **calls sent again** | How many calls had to be sent more than once, with the number of replies that were cut off (at the output limit or at the model's context window) and the number of calls that failed. |
+
+A reference that names more than 10 pages in one range, such as `[pp. 1-138]`, points at no page in particular. It is counted as one reference, it is listed under **Pages nothing refers to**, and it does not count as a reference to each page in the range.
+
+**Beside another run of the same file** compares this run with another finished run that read the same file. Choose the other run from the list. It shows the headline figures of both runs side by side, the pages the outputs refer to in one run and not in the other, and a table with one row per step: its references, its output tokens and the pages only one run refers to. A page that a step reading the pages refers to in one run only was read differently; a page the reading steps agree on and a writing step refers to in one run only was left out when writing. Neither says which run is right. When the two runs did not run the same steps and settings, a note says so.
 
 Below them are four lists:
 

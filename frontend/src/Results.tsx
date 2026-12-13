@@ -41,7 +41,8 @@ interface CiteCtx { onCite: (r: Ref) => void; current: Ref | null; inputs: Input
 /** The input a citation names. No name means the item's own input. With several files, a name that matches none of
  *  them gives nothing: the page is not credited to a file the text did not name. */
 function resolve(name: string | undefined, c: CiteCtx): Input | undefined {
-  const want = (name || "").trim().toLowerCase();
+  let want = (name || "").trim().toLowerCase();
+  if (want === "original document") want = "";       // the page strip, quoted: it names the item's own file
   const own = c.inputs.find((i) => i.input === c.fallback) || c.inputs[0];
   if (!want || c.inputs.length < 2) return own;
   return c.inputs.find((i) => i.input.toLowerCase() === want || i.name.toLowerCase() === want);

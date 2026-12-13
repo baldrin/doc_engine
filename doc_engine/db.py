@@ -231,7 +231,11 @@ async def apply_schema(db: Db) -> None:
     sql = (ROOT / "sql" / "001_schema.sql").read_text()
     async with db.conn() as conn:
         if schema_name(db.cfg):
-            await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema_name(db.cfg)}"')
+            # Asked first: CREATE SCHEMA needs the right to create in the database even when the schema is
+            # there already, and a role given only a schema made for it does not have that right.
+            cur = await conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema_name(db.cfg),))
+            if await cur.fetchone() is None:
+                await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema_name(db.cfg)}"')
         await conn.execute(sql)  # no parameters: the whole script runs as one simple query
 
 

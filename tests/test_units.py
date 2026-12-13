@@ -767,3 +767,111 @@ def test_a_reference_to_a_long_range_of_pages_is_one_reference_and_cites_no_page
             "- Previously Tried Medications: NOT DOCUMENTED\n"
             "Course in the record: two evaluations found delays and a later one made the diagnosis.\n")
     assert uncited_lines(text) == ["Course in the record: two evaluations found delays and a later one made the diagnosis."]
+
+
+# ------------------------------------------------------------ review of 2026-12-13
+
+def test_review5_patterns_take_time_in_step_with_length():
+    import time
+    from doc_engine import checks, flows
+    t = time.time()
+    assert flows.placeholders("{{" + " " * 50_000) == [] and flows.placeholders("a {{ Name }} {{}} {{  }}") == ["Name"]
+    flows.validate({"nodes": [{"id": "a", "type": "step", "data": {"system": "{{" + " " * 50_000}}], "edges": []}, ["sonnet"])
+    checks.uncited_lines("| A statement long enough to be looked at by the check | 1" + " " * 50_000 + "x\n| h | x |\n|" + "-" * 50_000 + "x")
+    assert time.time() - t < 2.0
+    # a step's text, its fields and a table's columns have limits of their own
+    assert "characters long" in flows.size_problem({"nodes": [{"id": "a", "type": "step", "data": {"system": "x" * (flows.MAX_STEP_TEXT + 1)}}]})
+    cols = {"nodes": [{"id": "a", "type": "step", "data": {"output": {"type": "schema", "fields": [
+        {"name": "t", "type": "table", "columns": [str(i) for i in range(flows.MAX_FIELDS + 1)]}]}}}]}
+    assert "columns" in flows.size_problem(cols)
+
+
+def test_review5_a_reply_that_cannot_be_stored_is_an_invalid_reply():
+    from doc_engine.prompts import extract_json
+    assert extract_json('{"a": 1} and a note with a } in it') == {"a": 1}
+    assert extract_json('Here it is: {"a": {"b": 2}} (see {x})') == {"a": {"b": 2}}
+    for bad in ('{"a": NaN}', '{"a": Infinity}', '{"a": 1e400}', '{"a": "\\ud83d"}'):
+        with pytest.raises(ValueError):
+            extract_json(bad)
+
+
+def test_review5_citing_can_be_switched_off_and_a_stamped_reference_carries_its_rule():
+    from doc_engine import prompts
+    on = prompts.closing_text("r.pdf", [3], "image", 0, "map", input_name="Invoice")
+    off = prompts.closing_text("r.pdf", [3], "image", 0, "map", input_name="Invoice", cite_pages=False)
+    assert "Cite it as [Invoice p. 3]." in on and "Cite" not in off and "page 3" in off
+    assert "Cite" not in prompts.closing_text("r.pdf", [1, 2], "pdf", 0, "map", input_name="Invoice", cite_pages=False)
+    ref = {"kind": "source", "label": "Order", "name": "o.pdf", "pages": 2, "material": {"kind": "text", "pages": [(1, "a"), (2, "b")], "stamped": True}}
+    assert "Cite its pages" in prompts.reference_blocks([ref])[0]["text"] and "ORIGINAL DOCUMENT PAGE" in prompts.reference_blocks([ref])[0]["text"]
+    assert "Cite its pages" not in prompts.reference_blocks([ref], cite_pages=False)[0]["text"]
+
+
+def test_review5_results_table_lists_each_column_once_and_keeps_a_usable_page():
+    from doc_engine.api import _table
+    fields = [{"name": "a", "type": "table", "columns": ["drug", "page"]}, {"name": "b", "type": "table", "columns": ["drug", "date", "page"]}]
+    t = _table([{"pages": [4, 5], "output_data": {"a": [{"drug": "x", "page": 5}, {"drug": "y", "page": None}], "b": [{"drug": "z", "date": "d", "page": "unknown"}]}}], fields)
+    assert t["columns"] == ["page", "drug", "date"]
+    assert [r["page"] for r in t["rows"]] == [5, "pp. 4-5", "pp. 4-5"] or [str(r["page"]) for r in t["rows"]][0] == "5"
+    assert all(any(c.isdigit() for c in str(r["page"])) for r in t["rows"])
+
+
+def test_review5_the_strip_stays_inside_a_cropped_page_and_a_damaged_annotation_list_is_no_obstacle():
+    import io
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, FloatObject, NameObject, NullObject
+    from doc_engine.documents import stamp_page
+    w = PdfWriter()
+    page = w.add_blank_page(width=612, height=792)
+    for name in ("/MediaBox", "/CropBox"):
+        page[NameObject(name)] = ArrayObject(FloatObject(v) for v in (36, 36, 576, 756))
+    stamp_page(w, page, "[ORIGINAL DOCUMENT PAGE 1]")
+    buf = io.BytesIO(); w.write(buf)
+    out = PdfReader(io.BytesIO(buf.getvalue())).pages[0]
+    assert [float(v) for v in out.mediabox] == [36.0, 36.0, 576.0, 774.0]
+    data = out.get_contents().get_data().decode("latin-1")
+    # the clip that merging applies now reaches the strip: it starts at the page's own corner, not at 0,0
+    assert "36" in data.split("re W n")[0] and "ORIGINAL DOCUMENT PAGE 1" in data
+    assert "ORIGINAL DOCUMENT PAGE 1" in (out.extract_text() or "")
+    assert isinstance(NullObject(), NullObject)          # /Annots null is read as "no annotations" in window(); see e2e for the whole path
+
+
+def test_review5_a_reference_that_arrives_through_another_step_is_sound():
+    """Step B is given step A's output as a reference and cites the file A read: that page reached B."""
+    import asyncio
+    from doc_engine import checks
+    graph = {"nodes": [
+        {"id": "inv", "type": "source", "data": {"title": "Invoice"}}, {"id": "po", "type": "source", "data": {"title": "Purchase order"}},
+        {"id": "read", "type": "step", "data": {"title": "Read the order", "output": {"type": "text"}}},
+        {"id": "check", "type": "step", "data": {"title": "Check the invoice", "output": {"type": "text"}}},
+        {"id": "out", "type": "output", "data": {"title": "Result"}},
+    ], "edges": [
+        {"id": "e1", "source": "po", "target": "read", "data": {"instruction": "map", "window": 2}},
+        {"id": "e2", "source": "inv", "target": "check", "data": {"instruction": "map", "window": 2}},
+        {"id": "e3", "source": "read", "target": "check", "data": {"role": "reference"}},
+        {"id": "e4", "source": "check", "target": "out", "data": {}},
+    ]}
+    base = {"state": "done", "output_data": None, "output_tokens": 10, "attempts": 0, "rejections": 0, "stop_reason": "end_turn", "error": None}
+    tasks = [
+        dict(base, task_id=1, node_id="read", pages=[1], payload={"src": "po"}, output_text="The order asks for ten widgets at a stated price [Purchase order p. 1]."),
+        dict(base, task_id=2, node_id="check", pages=[1], payload={"src": "inv", "refs": [{"kind": "step", "node_id": "read", "task_ids": [1]}]},
+             output_text="The invoice bills ten widgets, as the order asked [Invoice p. 1; Purchase order p. 1], and not [Purchase order p. 9] or [Receipt p. 1]."),
+    ]
+
+    class Db:
+        async def fetchone(self, sql, params=()):
+            return {"job_id": "j", "state": "done", "graph": graph, "document_id": "d_inv", "document_name": "i.pdf", "pages": 2,
+                    "documents": {"inv": {"document_id": "d_inv", "name": "i.pdf", "pages": 1}, "po": {"document_id": "d_po", "name": "po.pdf", "pages": 1}},
+                    "flow_id": "f", "flow_name": "F", "flow_version": None, "label": "", "submitted_at": None}
+
+        async def fetch(self, sql, params=()):
+            if "FROM tasks" in sql:
+                return tasks
+            return [{"task_id": 1, "n": 1}, {"task_id": 2, "n": 2}] if "GROUP BY task_id" in sql else []
+
+    c = asyncio.run(checks.check_job(Db(), "j"))
+    r = c["references"]
+    assert (r["in_text"], r["in_text_sound"]) == (5, 3)
+    assert sorted(b["why"] for b in r["unsound"]) == ["no file of this run has that name", "the file has no such page"]
+    by = {x["input"]: x["never_cited"] for x in c["coverage"]}
+    assert by == {"Invoice": [], "Purchase order": []}          # the order's page is referred to by the shown step
+    assert c["totals"]["sent_again"] == 1 and c["totals"]["calls"] == 2

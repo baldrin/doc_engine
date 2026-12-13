@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import re
 from typing import Any
 
@@ -130,9 +131,11 @@ STAMP_RULE = ("Each page has a strip along its top edge that reads [ORIGINAL DOC
 
 
 def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: int, instruction: str | None,
-                 input_name: str | None = None, n_refs: int = 0, stamped: bool = False) -> str:
+                 input_name: str | None = None, n_refs: int = 0, stamped: bool = False, cite_pages: bool = True) -> str:
     """`has_pdf` is the form the window was sent in: "pdf" (or True), "image", "text", or False for none.
-    `input_name` is set when the flow has several sources: pages are then cited with that name."""
+    `input_name` is set when the flow has several sources: pages are then cited with that name.
+    `cite_pages` is the step's "Cite pages in the text": off, the request says which pages it holds and does
+    not ask for them to be cited."""
     lines = []
     what = f"the input named \"{input_name}\" (file \"{doc_name}\")" if input_name else f"\"{doc_name}\""
     form = "pdf" if has_pdf is True else has_pdf
@@ -142,11 +145,13 @@ def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: 
         lines.append("The references above are background for this task. Use them as your instructions say.")
     if form == "image" and pages:
         lines.append(f"The {'last ' if n_refs else ''}image above is page {pages[0]} of {what}.")
-        lines.append(f"Cite it as [{input_name} p. {pages[0]}]." if input_name else f"Cite it as [p. {pages[0]}].")
+        if cite_pages:
+            lines.append(f"Cite it as [{input_name} p. {pages[0]}]." if input_name else f"Cite it as [p. {pages[0]}].")
     elif form == "text" and pages:
         lines.append(f"The text {'just ' if n_refs else ''}above holds page{'s' if len(pages) > 1 else ''} "
                      f"{page_ranges(pages)} of {what}. Each page is marked with its number.")
-        lines.append(cite)
+        if cite_pages:
+            lines.append(cite)
     elif form and pages:
         if len(pages) == 1:
             lines.append(f"The {'last ' if n_refs else ''}document above is page {pages[0]} of {what}.")
@@ -155,7 +160,8 @@ def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: 
             lines.append(f"The {'last ' if n_refs else ''}document above holds pages {page_ranges(pages)} of {what} ({mapping}).")
         if stamped:
             lines.append(STAMP_RULE)
-        lines.append(cite)
+        if cite_pages:
+            lines.append(cite)
     elif pages:
         lines.append(f"The material above covers pages {page_ranges(pages)} of {what}.")
     if n_items > 1 and instruction == "reduce":
@@ -179,7 +185,7 @@ def items_text(sources: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def reference_blocks(refs: list[dict]) -> list[dict]:
+def reference_blocks(refs: list[dict], cite_pages: bool = True) -> list[dict]:
     """References, whole. Each is {"kind": "step", "label", "items": [...]} or
     {"kind": "source", "label", "name", "pages", "material"} (or "pdf" in place of "material")."""
     out: list[dict] = []
@@ -188,8 +194,10 @@ def reference_blocks(refs: list[dict]) -> list[dict]:
             material = r.get("material") or {"kind": "pdf", "pdf": r["pdf"]}
             noun = {"image": "image", "text": "text file"}.get(material["kind"], "document")
             out.append({"type": "text", "text": f"Reference {noun}. Input name: \"{r['label']}\". File: \"{r['name']}\", "
-                                                f"{r['pages']} page{'s' if r['pages'] != 1 else ''}, attached in full. "
-                                                f"Cite its pages as [{r['label']} p. N]."})
+                                                f"{r['pages']} page{'s' if r['pages'] != 1 else ''}, attached in full."
+                                                + (f" Cite its pages as [{r['label']} p. N]." if cite_pages else "")
+                                                # The strip is on a reference's pages too, and its rule goes with it.
+                                                + (f" {STAMP_RULE}" if material.get("stamped") else "")})
             out += material_blocks(material, f"{r['label']} ({r['name']})", r["name"])
         else:
             body = items_text(r.get("items") or []) or "(this step produced no output)"
@@ -207,13 +215,14 @@ def build_request(cfg: Section, *, step: dict, model: str, doc_name: str, pages:
     refs = refs or []
     if material is None and pdf is not None:
         material = {"kind": "pdf", "pdf": pdf}
-    content: list[dict] = reference_blocks(refs)
+    cite_pages = bool(step.get("track_pages", True))
+    content: list[dict] = reference_blocks(refs, cite_pages)
     content += material_blocks(material, f"{input_name or doc_name} pages {page_ranges(pages)}", doc_name)
     if sources:
         content.append({"type": "text", "text": items_text(sources)})
     content.append({"type": "text", "text": closing_text(doc_name, pages, material["kind"] if material else False,
                                                          len(sources), instruction, input_name, len(refs),
-                                                         bool(material and material.get("stamped")))})
+                                                         bool(material and material.get("stamped")), cite_pages)})
     params: dict[str, Any] = {
         "model": model_cfg(cfg, model).gateway_name,
         "max_tokens": int(max_tokens),
@@ -259,10 +268,36 @@ def extract_json(text: str) -> Any:
     """The JSON object in a reply, tolerating a code fence or a stray sentence around it."""
     t = _unfenced(text or "")
     try:
-        return json.loads(t)
+        return _storable(json.loads(t, parse_constant=_not_json, parse_float=_finite))
     except json.JSONDecodeError:
         pass
-    a, b = t.find("{"), t.rfind("}")
-    if a != -1 and b > a:
-        return json.loads(t[a:b + 1])
+    # The first object in the reply, wherever it ends: a note after it may hold braces of its own.
+    a = t.find("{")
+    while a != -1:
+        try:
+            value, _ = json.JSONDecoder(parse_constant=_not_json, parse_float=_finite).raw_decode(t, a)
+            return _storable(value)
+        except json.JSONDecodeError:
+            a = t.find("{", a + 1)
     raise ValueError("the reply holds no JSON object")
+
+
+def _not_json(name: str) -> Any:
+    raise ValueError(f"the reply holds {name}, which is not a JSON value")
+
+
+def _finite(text: str) -> float:
+    v = float(text)
+    if not math.isfinite(v):
+        raise ValueError(f"the reply holds a number too large to keep ({text[:20]})")
+    return v
+
+
+def _storable(value: Any) -> Any:
+    """The value, or ValueError when it cannot be stored: half of a character pair written as an escape passes
+    the JSON reader and is refused by the database, which used to end the whole job."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("the reply holds a broken character escape") from None
+    return value

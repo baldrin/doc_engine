@@ -82,7 +82,12 @@ async def cmd_preflight(cfg: Section) -> int:
                 ok = False
                 works = None
                 print(f"    thinking off as '{want}': {res.outcome} HTTP {res.http_status}: {_msg(res)}")
-                for alt, extra in forms.items():
+                # Another form is worth trying only when this one was refused as a request. A full quota or a
+                # gateway fault says nothing about the form, and advice to change it would be wrong.
+                refused_form = res.outcome == "permanent" and res.http_status is not None and 400 <= res.http_status < 500
+                if not refused_form:
+                    print("      the form could not be checked: the call failed for another reason. Run preflight again.")
+                for alt, extra in (forms.items() if refused_form else ()):
                     if alt == want:
                         continue
                     r2 = await execute_call(client, cfg, {**base, **extra})

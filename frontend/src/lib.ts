@@ -247,7 +247,7 @@ export async function api<T = any>(path: string, init?: RequestInit & { json?: u
 
 let configCache: Promise<AppConfig> | null = null;
 export function loadConfig(): Promise<AppConfig> {
-  if (!configCache) configCache = api<AppConfig>("/api/config");
+  if (!configCache) configCache = api<AppConfig>("/api/config").catch((e) => { configCache = null; throw e; });   // a failure is not kept
   return configCache;
 }
 export function useConfig(): AppConfig | null {
@@ -429,10 +429,11 @@ export const VALUE_TYPES: { key: ValueType; label: string }[] = [
 ];
 export const valueKey = (name: unknown): string => String(name ?? "").trim().split(/\s+/).join(" ").toLowerCase();
 export const placeholder = (name: string): string => `{{${name}}}`;
-const PLACEHOLDER = /\{\{\s*([^{}\n]+?)\s*\}\}/g;
+// As in flows.py: nothing here can match the same characters two ways, so a long run of spaces costs nothing.
+const PLACEHOLDER = /\{\{([^{}\n]*)\}\}/g;
 
 export function placeholdersIn(text: unknown): string[] {
-  return typeof text === "string" ? Array.from(text.matchAll(PLACEHOLDER), (m) => valueKey(m[1])) : [];
+  return typeof text === "string" ? Array.from(text.matchAll(PLACEHOLDER), (m) => valueKey(m[1])).filter(Boolean) : [];
 }
 
 /** The declared inputs a run needs: all of them, or only those read by the blocks in `keep` (a step test). */

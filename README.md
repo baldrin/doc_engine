@@ -139,7 +139,7 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 58 unit tests
+python -m pytest -q        # 60 unit tests
 python tests/e2e.py        # the end-to-end check: 64 checks against the fake gateway
 ```
 

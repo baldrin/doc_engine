@@ -87,6 +87,9 @@ async def cmd_samples(cfg: Section, args: argparse.Namespace) -> int:
     try:
         if await _tables_missing(db):
             return 1
+        # Bring the tables up to date first: a changed sample is written to columns that a newer version of the
+        # schema adds, and on a hosted start this command runs before `serve`, which would otherwise add them.
+        await apply_schema(db)
         print("building sample flows and documents (the 150-page document takes a few seconds)...")
         made = await samples.install_samples(db, cfg, force=args.force)
         print(f"created {made['flows']} flow(s) and {made['documents']} document(s)")
@@ -211,6 +214,16 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
             print(e)
             return 1
         default_id = next((d for d in args.document if "=" not in d), None)
+        # A name that matches no source is refused: left alone, that source would quietly take the bare id.
+        known = {flows.name_key(flows.node_title(n)) for n in flows.sources(flow["graph"])} | {n["id"] for n in flows.sources(flow["graph"])}
+        unknown = [k for k in by_source if k not in known and flows.name_key(k) not in known]
+        if unknown:
+            print(f'--document: this flow has no source named {", ".join(repr(k) for k in unknown)}. Its sources are: '
+                  + ", ".join(flows.node_title(n) for n in flows.sources(flow["graph"])) + ".")
+            return 1
+        if sum(1 for d in args.document if "=" not in d) > 1:
+            print("--document: give one id for every source, or \"Source name=ID\" for each source, not several bare ids.")
+            return 1
         try:
             documents = await planner.resolve_documents(db, flow["graph"], by_source, default_id)
         except ValueError as e:

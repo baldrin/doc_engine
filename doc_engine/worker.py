@@ -46,6 +46,9 @@ class Worker:
         self.docs = DocumentCache(db)
         self._wake = asyncio.Event()
         self._stop = asyncio.Event()
+        # When this worker last could not reach the database (or started). For a while after that, other
+        # workers' heartbeats are as old as its own was, so an old heartbeat does not yet mean a dead worker.
+        self._db_trouble_at = time.monotonic()
         self._inflight: dict[int, asyncio.Task] = {}
         self._bg: list[asyncio.Task] = []
         self._jobs: OrderedDict[str, dict] = OrderedDict()
@@ -172,6 +175,7 @@ class Worker:
                     "INSERT INTO workers (worker_id) VALUES (%s) ON CONFLICT (worker_id) DO UPDATE SET heartbeat_at = clock_timestamp()",
                     (self.worker_id,))
             except Exception as e:
+                self._db_trouble_at = time.monotonic()
                 log.warning("heartbeat failed: %s", e)
             await asyncio.sleep(5)
 
@@ -182,7 +186,15 @@ class Worker:
         while not self._stop.is_set():
             await asyncio.sleep(interval)
             try:
-                row = await self.db.fetchone("SELECT de_reap(%s, %s) AS n", (dead, max_rec))
+                # This worker is alive: say so before judging anyone by a heartbeat.
+                await self.db.execute(
+                    "INSERT INTO workers (worker_id) VALUES (%s) ON CONFLICT (worker_id) DO UPDATE SET heartbeat_at = clock_timestamp()",
+                    (self.worker_id,))
+                # After the database was out of reach, every worker's heartbeat is old, the live ones included,
+                # and each writes a new one only on its next beat. Until they have had the time, workers are
+                # not judged dead by their heartbeat; an expired lease still returns a call to the queue.
+                settling = time.monotonic() - self._db_trouble_at < dead + 15
+                row = await self.db.fetchone("SELECT de_reap(%s, %s) AS n", (1e9 if settling else dead, max_rec))
                 if row and row["n"]:
                     log.warning("returned %d task(s) to the queue after a lost worker or lease", row["n"])
                     self.nudge()
@@ -193,6 +205,7 @@ class Worker:
                 await self._fail_lost_too_often()     # every round, so one left by a stopped process is picked up
                 await self.db.execute("DELETE FROM workers WHERE heartbeat_at < clock_timestamp() - interval '10 minutes'")
             except Exception as e:
+                self._db_trouble_at = time.monotonic()
                 log.warning("reaper failed: %s", e)
 
     async def _fail_lost_too_often(self) -> None:
@@ -598,11 +611,17 @@ class Worker:
         async def go(conn: psycopg.AsyncConnection) -> None:
             # A call whose job has already ended is not queued again. A warm-up is: calls of other jobs may be
             # waiting for it, and recording its reply is what releases them.
-            await conn.execute(
+            cur = await conn.execute(
                 "UPDATE tasks t SET state = CASE WHEN t.kind <> 'warmup' AND NOT EXISTS (SELECT 1 FROM jobs j "
                 "WHERE j.job_id = t.job_id AND j.state IN ('queued', 'running')) THEN 'cancelled' ELSE 'ready' END, "
                 "lease_owner = NULL, lease_expires_at = NULL, reservation_id = NULL "
-                "WHERE t.task_id = %s AND t.state = 'running' AND t.lease_owner = %s", (task["task_id"], self.worker_id))
+                "WHERE t.task_id = %s AND t.state = 'running' AND t.lease_owner = %s "
+                "RETURNING t.task_id, t.job_id, t.node_id, t.model", (task["task_id"], self.worker_id))
+            back = await cur.fetchone()
+            if back:
+                # The screens count a call as in flight from its admission until an event says otherwise.
+                await planner.emit(conn, "task_recovered", job_id=back["job_id"], node_id=back["node_id"],
+                                   task_id=back["task_id"], model=back["model"], data={"reason": outcome})
             # Calls of other jobs can be waiting for this one as the first of a wave. If it was just cancelled,
             # its reply will never be recorded, so they are released here. No result is read (see Db.tx).
             await conn.execute(_RELEASE_BEHIND_CANCELLED + " AND g.task_id = %s", (task["task_id"],))

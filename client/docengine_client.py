@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import csv
 import glob
+import http.client
 import json
 import mimetypes
 import os
@@ -36,6 +37,12 @@ from pathlib import Path
 from typing import Any
 
 ENDED = ("done", "failed", "cancelled")
+MISSES = 20        # status requests in a row that may fail before a job is given up on; it keeps running
+
+
+def passing(e: "Refused") -> bool:
+    """True for a failure that may be gone on the next try: no connection, a timeout, the server's own error."""
+    return e.status in (0, 408, 429) or e.status >= 500
 
 
 class Refused(Exception):
@@ -73,6 +80,9 @@ class Engine:
                 raise Refused(e.code, "", (text[:200] or e.reason) + hint) from None
         except urllib.error.URLError as e:
             raise Refused(0, "unreachable", f"could not reach {self.url}: {e.reason}") from None
+        except (OSError, http.client.HTTPException) as e:
+            # A connection reset or closed half way, or a reply that stopped arriving: the same thing to a caller.
+            raise Refused(0, "unreachable", f"lost the connection to {self.url}: {e}") from None
         try:
             return json.loads(raw)
         except ValueError:
@@ -135,8 +145,18 @@ class Engine:
 
     def wait(self, job_id: str, every: float = 2.0, on_status: Any = None) -> dict:
         """Polls until the job has ended and returns its last status."""
+        misses = 0
         while True:
-            st = self.status(job_id)
+            try:
+                st = self.status(job_id)
+                misses = 0
+            except Refused as e:
+                # One failed request does not end the watching: the job is running on the server either way.
+                misses += 1
+                if not passing(e) or misses >= MISSES:
+                    raise
+                time.sleep(min(30.0, every * misses))
+                continue
             if on_status:
                 on_status(st)
             if st["status"] in ENDED:
@@ -194,13 +214,8 @@ def parse_pairs(items: list[str], what: str) -> dict[str, str]:
 
 
 def parse_values(items: list[str]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for k, v in parse_pairs(items, "--value").items():
-        try:
-            out[k] = json.loads(v)          # numbers, true/false and JSON pass as what they are
-        except ValueError:
-            out[k] = v
-    return out
+    # Sent as typed. The engine reads each by its input's type; guessing here turned the text "1.10" into 1.1.
+    return dict(parse_pairs(items, "--value"))
 
 
 def save_results(res: dict, folder: Path) -> list[Path]:
@@ -217,8 +232,14 @@ def save_results(res: dict, folder: Path) -> list[Path]:
         p = folder / "all-sections.md"
         p.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
         written.append(p)
+    used = {"results", "all-sections"}          # two outputs with one name, or names that clean to the same, each get a file
     for o in res.get("outputs", []):
-        base = safe_name(o.get("name") or "output")
+        base = stem = safe_name(o.get("name") or "output")
+        n = 1
+        while base.lower() in used:
+            n += 1
+            base = f"{stem} ({n})"
+        used.add(base.lower())
         if o.get("text"):
             p = folder / f"{base}.md"
             p.write_text(o["text"], encoding="utf-8")
@@ -287,6 +308,9 @@ def cmd_run(eng: Engine, args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         print(f"\nstopped watching. The job keeps running: {jid}")
         return 130
+    except Refused as e:
+        print(f"\nstopped watching: {e}\nThe job was started and may still be running: {jid}")
+        return 3
     print(f'{clock()}  {st["status"]} after {took(time.monotonic() - t0)}')
     if st["status"] != "done":
         print(f'  {st.get("error") or "no reason given"}')
@@ -308,6 +332,9 @@ def cmd_run(eng: Engine, args: argparse.Namespace) -> int:
 def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
     paths: list[str] = []
     for pattern in args.files:
+        if Path(pattern).is_file():                # a file of exactly this name, even one with [ ] or * in it
+            paths.append(pattern)
+            continue
         found = sorted(glob.glob(pattern))
         paths += found if found else [pattern]
     missing = [p for p in paths if not Path(p).is_file()]
@@ -361,8 +388,18 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
             return
         try:
             st = eng.status(j["id"])
-        except Refused:
-            return                      # a missed poll is tried again on the next round
+            j["misses"] = 0
+        except Refused as e:
+            # A missed poll is tried again on the next round, but not for ever: a refusal that will not pass
+            # (a sign-in that ran out, a job that is gone) or too many misses in a row end the watching of
+            # this job, and the summary says so. The job itself is not touched.
+            j["misses"] = j.get("misses", 0) + 1
+            if passing(e) and j["misses"] < MISSES:
+                return
+            with lock:
+                j.update(status="failed", error=f"stopped watching: {e}. The job may still be running: {j['id']}", t1=time.monotonic())
+                print(f'{clock()}    lost      {took(j["t1"] - j["t0"]):>6}  {Path(path).name}  {j["error"]}')
+            return
         with lock:
             j.update(status=st["status"], progress=st["progress"], error=st.get("error"), server=st)
             if st["status"] in ENDED and "t1" not in j:

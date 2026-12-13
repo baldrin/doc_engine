@@ -588,6 +588,8 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const sending = useRef<Promise<unknown>>(Promise.resolve());
   const inFlight = useRef(0);
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadTry, setLoadTry] = useState(0);
   const skip = useRef({ save: true, dirty: true });
   const pendingSave = useRef<((keepalive?: boolean) => void) | null>(null);
   const [canvasKeys, setCanvasKeys] = useState(true);
@@ -608,12 +610,12 @@ function BuilderInner({ flowId }: { flowId: string }) {
       setInputs(f.graph.inputs || []);
       setDirty(f.version === 0 || !!f.draft_differs);
       setTimeout(() => { setReady(true); rf.fitView({ padding: 0.12, maxZoom: 1 }); }, 60);
-    }).catch((e) => toast(e.message, true));
+    }).catch((e) => { setLoadError(e.message || "The flow could not be loaded."); });
     api<Doc[]>("/api/documents").then((d) => {
       setDocs(d);
-    });
+    }).catch((e) => toast(e.message, true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flowId]);
+  }, [flowId, loadTry]);
 
   // The file for each source, used by the estimate and test runs: the last one chosen for this flow,
   // else the sample the block points at, else a file with exactly the block's name. Otherwise none:
@@ -695,7 +697,10 @@ function BuilderInner({ flowId }: { flowId: string }) {
       pendingSave.current = null;
       const send = () => (mine !== editSeq.current && !keepalive ? Promise.resolve() : putDraft(name, graph, keepalive).then(() => { if (mine === editSeq.current) setSaved("saved"); }))
         .catch((e) => {
-          if (e instanceof ApiError && e.body?.code === "changed_elsewhere") { setSaved("conflict"); return; }
+          const conflict = e instanceof ApiError && e.body?.code === "changed_elsewhere";
+          // The builder has been left: its own notice is gone, so the next screen says what was lost.
+          if (stopped || !alive.current) toast(`Your last change to ${name || "the flow"} was not saved: ${conflict ? "the flow was changed somewhere else" : e.message}`, true);
+          if (conflict) { setSaved("conflict"); return; }
           if (mine !== editSeq.current) return;
           // Not saved: say so, and keep trying while this is still the latest edit and the builder is open.
           setSaved("error");
@@ -926,6 +931,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
           pendingSave.current = null;
           putDraft(n, g, keepalive).then(() => { if (mine === editSeq.current) setSaved("saved"); })
             .catch((e2) => {
+              if (!alive.current) toast(`Your last change to ${n || "the flow"} was not saved: ${e2 instanceof ApiError && e2.body?.code === "changed_elsewhere" ? "the flow was changed somewhere else" : e2.message}`, true);
               if (e2 instanceof ApiError && e2.body?.code === "changed_elsewhere") { setSaved("conflict"); return; }
               if (mine === editSeq.current && !keepalive && alive.current) { pendingSave.current = retry; window.setTimeout(() => { if (alive.current) retry(); }, 5000); }
             });
@@ -1005,6 +1011,19 @@ function BuilderInner({ flowId }: { flowId: string }) {
     </span>
   ) : null;
 
+  // A flow that could not be loaded is not shown as an empty canvas: work done on it would never be saved.
+  if (loadError) return (
+    <div className="screen" style={{ height: "100%" }}>
+      <TopBar crumbs={<><Link to="/">Document Engine</Link><span>/</span><Link to="/">Flows</Link></>} title={<h1>Flow</h1>} />
+      <div style={{ margin: "60px auto", maxWidth: 520, textAlign: "center" }}>
+        <p style={{ fontSize: 16, fontWeight: 600 }}>This flow could not be loaded.</p>
+        <p className="hint" style={{ margin: "8px 0 18px" }}>{loadError}</p>
+        <button className="btn" onClick={() => { setLoadError(null); setLoadTry((n) => n + 1); }}>Try again</button>{" "}
+        <button className="btn primary" onClick={() => navigate("/")}>Back to the flows</button>
+      </div>
+    </div>
+  );
+
   return (
     <BuilderCtx.Provider value={ctx}>
       <div className="screen" style={{ height: "100%" }} onClick={() => menu && setMenu(null)}>
@@ -1045,7 +1064,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 onEdgeContextMenu={(e, ed) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: ed.id, edge: true }); }}
                 onNodeDoubleClick={(_, n) => { select(n.id); setTab("Prompt"); }}
                 onPaneClick={() => setMenu(null)}
-                deleteKeyCode={canvasKeys ? ["Backspace", "Delete"] : null} minZoom={0.3} maxZoom={1.6} snapToGrid snapGrid={[10, 10]}
+                deleteKeyCode={canvasKeys && !dialog && !menu ? ["Backspace", "Delete"] : null} minZoom={0.3} maxZoom={1.6} snapToGrid snapGrid={[10, 10]}
                 proOptions={{ hideAttribution: true }} defaultEdgeOptions={{ type: "flow" }}>
                 <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} color="var(--dots)" />
                 <MiniMap pannable zoomable style={{ width: 132, height: 78, border: "1px solid var(--line-2)", borderRadius: 6, background: "var(--surface-2)" }}
@@ -1155,7 +1174,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 <InputsEditor inputs={inputs} onChange={setInputs} onRename={renameInput} unused={unusedInputs} />
                 {estimate ? (
                   <div className="block">
-                    <div className="bh"><strong>Estimate by step</strong><span>{multi ? `${sourceNodes.length} files, ` : ""}{estimate.pages} pages</span></div>
+                    <div className="bh"><strong>Estimate by step</strong><span>{multi ? `${sourceNodes.length} files, ` : ""}{fmtInt(Number(estimate.pages) || 0)} pages</span></div>
                     <table className="table" style={{ fontSize: 12 }}>
                       <tbody>
                         {nodes.filter((n) => n.type === "step" && estimate.per_node[n.id]).map((n) => {
@@ -1277,7 +1296,7 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
     } catch (e: any) { toast(e.message, true); setBusy(false); }
   };
   return (
-    <Modal title={only ? `Test "${onlyTitle}"` : "Test run"} onClose={onClose}>
+    <Modal title={only ? `Test "${onlyTitle}"` : "Test run"} onClose={busy ? () => {} : onClose}>
       {only ? <p className="hint">Runs the flow up to this step.</p> : sources.length > 1 ? <p className="hint">Choose one file for each source.</p> : null}
       {sources.map((n) => (
         <DocPicker key={n.id} label={sources.length > 1 ? n.data.title : "File"} docs={docs} value={docBy[n.id] || ""} onChange={(id) => setDoc(n.id, id)}
@@ -1299,7 +1318,7 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
       </div>
       <p className="hint">Calls to {cfg?.gateway || "the gateway"} are billed.</p>
       <div className="foot">
-        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
         <button className="btn primary" disabled={busy || !ready || missing.length > 0} title={missing.length ? `Give a value for ${missing.join(", ")}` : ""} onClick={start}><Icon name="play" color="#fff" />{busy ? "Starting…" : "Start"}</button>
       </div>
     </Modal>
@@ -1316,7 +1335,7 @@ function LastOutputs({ flowId, nodeId, title, onClose }: { flowId: string; nodeI
           <p className="hint">Showing {data.tasks.length} outputs from the latest run. <Link to={`/runs/${data.job_id}`}>Open that run</Link></p>
           {data.tasks.map((t) => (
             <div key={t.task_id}>
-              <div className="hint" style={{ marginBottom: 4 }}>Pages {t.pages.join(", ")} · {t.output_tokens} tokens{t.stop_reason === "max_tokens" ? " · cut off at max output" : ""}</div>
+              <div className="hint" style={{ marginBottom: 4 }}>Pages {t.pages.join(", ")} · {t.output_tokens} tokens{t.stop_reason === "max_tokens" ? " · cut off at max output" : t.stop_reason === "model_context_window_exceeded" ? " · cut off: the request filled the model's context" : ""}</div>
               <pre className="raw">{t.output_data ? JSON.stringify(t.output_data, null, 1) : t.output_text}</pre>
             </div>
           ))}

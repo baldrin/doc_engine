@@ -16,17 +16,21 @@ page says what the statement says takes a reader, or a second model (not part of
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any
 
 from . import flows, planner
 from .db import Db
+from .gateway import TRUNCATED_STOPS
 
 # The same forms the Results screen turns into links: [p. 12], [pp. 12-14], [Invoice p. 2], [p. 8, p. 22].
 _BRACKET = re.compile(r"\[([^\[\]]{1,200})\]")
 _PAGES = re.compile(r"(^|[^A-Za-z])(?:pp?\.|pages?)\s*(\d+(?:\s*(?:,|-|–|to)\s*\d+)*)", re.I)
 _LEAD = re.compile(r"^[\s,;]+(?:(?:and|to)\s+|[&–-]\s*)?", re.I)
 MAX_LISTED = 60          # how many findings of one kind are listed; the counts are always complete
+MAX_LINE = 4000          # a line of an output is read this far; no real line is longer
 BROAD = 10               # a range of more pages than this, [pp. 1-138], points at no page in particular
 
 
@@ -56,7 +60,8 @@ def page_numbers(spec: str) -> list[int]:
         if m:
             a, b = int(m.group(1)), int(m.group(2))
             # A range written backwards, or an absurdly long one, is taken as its two ends.
-            out += list(range(a, b + 1)) if a <= b and b - a <= 500 else [a, b]
+            # A long forward range is kept whole (up to a sane limit), so it is seen as one broad reference.
+            out += list(range(a, b + 1)) if a <= b and b - a <= 100_000 else [a, b]
         elif part.strip().isdigit():
             out.append(int(part.strip()))
     return out
@@ -93,17 +98,39 @@ def _snippet(text: str, at: int, width: int = 110) -> str:
     return ("…" if start > 0 else "") + lead
 
 
+_FIXED_SENTENCES = ("NO EXPLICIT CONNECTION DOCUMENTED BY PROVIDER", "THIS SUMMARY IS BUILT FOR A MEDICATION REQUEST",
+                    "THEY DO NOT SUMMARISE THE DECISION OR THE APPEAL")
+
+
+def _is_table_rule(row: str) -> bool:
+    """A Markdown table rule: |---|:--:|. Tested without a pattern, so a long row costs no more than its length."""
+    r = row.strip()
+    return "--" in r and not r.strip("|:- \t")
+
+
+_CELL_PAGES = re.compile(r"(?:pp?\.)?\d+(?:[,\-–]\d+)*")
+
+
+def _ends_in_pages_cell(line: str) -> bool:
+    """True when the last cell of a table row holds only page numbers: | ... | 12 |, | ... | pp. 3-5, 9 |."""
+    if "|" not in line:
+        return False
+    cell = line.rstrip().rstrip("|").rsplit("|", 1)[-1]
+    cell = "".join(cell.split())                     # spaces carry no meaning here, and removing them keeps the test linear
+    return bool(cell) and len(cell) <= 200 and _CELL_PAGES.fullmatch(cell) is not None
+
+
 def uncited_lines(text: str) -> list[str]:
     """Lines of an output that say something and carry no page reference. Headings, table rules, labels and
     short lines are left out: they state nothing that a page could back."""
     out = []
     rows = (text or "").split("\n")
     for n, raw in enumerate(rows):
-        line = raw.strip()
+        line = raw.strip()[:MAX_LINE]
         # The header row of a table: the line above its rule.
-        if "|" in line and n + 1 < len(rows) and re.fullmatch(r"\s*\|?[\s:\-|]*-{2,}[\s:\-|]*", rows[n + 1]):
+        if "|" in line and n + 1 < len(rows) and _is_table_rule(rows[n + 1]):
             continue
-        if len(line) < 40 or line.startswith("#") or re.fullmatch(r"[\s|:\-–_*=]+", line):
+        if len(line) < 40 or line.startswith("#") or not line.strip(" \t|:-–_*="):
             continue
         if citations(line):
             continue
@@ -114,13 +141,16 @@ def uncited_lines(text: str) -> list[str]:
         body = re.sub(r"^[-*•\d.)\s|]+", "", line)
         # A table row whose reference sits in a Pages column written as bare numbers, a header row, or a line that
         # says nothing was found.
-        if re.search(r"\|\s*(?:pp?\.\s*)?\d[\d,\s\-–]*\s*\|?\s*$", line) or body.upper().startswith("NOT DOCUMENTED"):
+        if _ends_in_pages_cell(line) or body.upper().startswith("NOT DOCUMENTED"):
             continue
         if not re.search(r"[a-z]{3,}", body) or body.rstrip(":").isupper():
             continue
         # A label or a line that introduces what follows ("Attestations, quoted from the records:"), a line set
         # wholly in bold, and a statement that something is not in the record.
         if line.endswith(":") or re.fullmatch(r"\*\*[^*]+\*\*:?", line) or re.search(r"NOT DOCUMENTED\.?\**$", line):
+            continue
+        # Sentences a flow tells the model to write word for word: they state nothing found on a page.
+        if any(p in line.upper() for p in _FIXED_SENTENCES):
             continue
         out.append(line[:220])
     return out
@@ -165,6 +195,9 @@ async def check_job(db: Db, job_id: str) -> dict | None:
         "SELECT node_id, outcome, count(*) AS n, count(*) FILTER (WHERE truncated) AS cut FROM calls "
         "WHERE job_id = %s AND kind = 'call' GROUP BY node_id, outcome", (job_id,))
 
+    sends = {r["task_id"]: int(r["n"]) for r in await db.fetch(
+        "SELECT task_id, count(*) AS n FROM calls WHERE job_id = %s AND kind = 'call' GROUP BY task_id", (job_id,))}
+
     # ---------------------------------------------------------------- page references
     refs_total = refs_ok = data_total = data_ok = 0
     bad: list[dict] = []
@@ -176,6 +209,12 @@ async def check_job(db: Db, job_id: str) -> dict | None:
     # What each step referred to, whether or not a reader sees its output: node id -> sound references, output
     # tokens, and the pages referred to per source. Two runs of one file are compared on this (compare_jobs).
     per_step: dict[str, dict] = {}
+    reached: dict[Any, dict[Any, set[int]]] = {}        # task id -> {source id: pages that reached that call}
+    by_name: dict[str, str] = {}                          # an input's name or its file's name, lower case -> source id
+    for sid, src_node in sources.items():
+        for nm in (flows.node_title(src_node), (documents.get(sid) or {}).get("name")):
+            if nm:
+                by_name.setdefault(str(nm).lower(), sid)
     for t in tasks:
         if t["state"] != "done":
             continue
@@ -188,12 +227,39 @@ async def check_job(db: Db, job_id: str) -> dict | None:
         title = flows.node_title(node)
         payload = t.get("payload") or {}
         own_src = payload.get("src") or (flows.lineage_source(graph, t["node_id"]) if sources else None)
-        seen = set(t.get("pages") or [])
-        # Files handed to the step whole: any of their pages may be cited, by the name of their input.
-        whole = {str(r.get("label") or "").lower(): (r.get("node_id") or r.get("source_id"), int(r.get("pages") or 0))
-                 for r in payload.get("refs") or [] if r.get("kind") == "source"}
-        own_names = {flows.node_title(sources[own_src]).lower(), str((documents.get(own_src) or {}).get("name") or "").lower()} \
-            if own_src in sources else set()
+        # What reached this call, by source: its own pages; the pages behind every earlier output it was given,
+        # as material or as a reference; and every page of a file handed to it whole. A call may cite any of it.
+        reach: dict[Any, set[int]] = {own_src: set(t.get("pages") or [])}
+        for tid in list(payload.get("sources") or []) + [x for r in payload.get("refs") or [] if r.get("kind") != "source"
+                                                         for x in r.get("task_ids") or []]:
+            for sid, pp in reached.get(tid, {}).items():
+                reach.setdefault(sid, set()).update(pp)
+        whole: dict[str, tuple[Any, int]] = {}           # files handed over whole, by input name and by file name
+        for r in payload.get("refs") or []:
+            if r.get("kind") == "source":
+                sid, n_pages = r.get("node_id") or r.get("source_id"), int(r.get("pages") or 0)
+                reach.setdefault(sid, set()).update(range(1, n_pages + 1))
+                for nm in (r.get("label"), r.get("name")):
+                    if nm:
+                        whole[str(nm).lower()] = (sid, n_pages)
+        reached[t["task_id"]] = reach
+        seen = reach.get(own_src) or set()
+        shown_to = flows_ranges(seen)
+
+        def judge(name: str, page: int) -> tuple[bool, str, Any]:
+            """(sound, why not, the source the page belongs to) for one cited page."""
+            if name and name in whole:
+                return 1 <= page <= whole[name][1], "the file has no such page", whole[name][0]
+            if name and len(sources) > 1:
+                sid = by_name.get(name)
+                if sid is None:
+                    return False, "no file of this run has that name", None
+            else:
+                sid = own_src
+            last = int((documents.get(sid) or {}).get("pages") or (job["pages"] if len(sources) <= 1 else 0) or 0)
+            ok = page in reach.get(sid, ())
+            return ok, ("the file has no such page" if page < 1 or (last and page > last) else "this call was not shown that page"), sid
+
         text, data = t.get("output_text") or "", t.get("output_data")
         if data is None and text.strip():
             for c in citations(text):
@@ -205,32 +271,20 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                     for a, b in broad:
                         refs_total += 1
                         broad_total += 1
-                        if name and name in whole:
-                            ok = 1 <= a and b <= whole[name][1]
-                        elif name and len(sources) > 1 and name not in own_names:
-                            ok = False
-                        else:
-                            ok = a in seen and b in seen
-                        if ok:
+                        ends = [judge(name, a), judge(name, b)]
+                        if all(e[0] for e in ends):
                             refs_ok += 1
                             mine["references"] += 1
                         elif len(bad) < MAX_LISTED:
-                            bad.append({"step": title, "task_id": t["task_id"], "reference": c["text"], "page": a,
-                                        "why": "the range reaches beyond the pages this call was shown",
-                                        "shown_pages": flows_ranges(seen), "before": _snippet(text, c["at"])})
+                            why = next(e[1] for e in ends if not e[0])
+                            bad.append({"step": title, "task_id": t["task_id"], "reference": c["text"], "page": a if not ends[0][0] else b,
+                                        "why": why, "shown_pages": shown_to, "before": _snippet(text, c["at"])})
                         if len(broad_refs) < MAX_LISTED:
                             broad_refs.append({"step": title, "task_id": t["task_id"], "reference": c["text"],
                                                "pages": f"{a}-{b}", "count": b - a + 1, "before": _snippet(text, c["at"])})
                     for page in close:
                         refs_total += 1
-                        if name and name in whole:
-                            ok, why, src = 1 <= page <= whole[name][1], "the file has no such page", whole[name][0]
-                        elif name and len(sources) > 1 and name not in own_names:
-                            ok, why, src = False, "no file of this run has that name", None
-                        else:
-                            ok, src = page in seen, own_src
-                            last = (documents.get(own_src) or {}).get("pages") or job["pages"] or 0
-                            why = "the file has no such page" if page < 1 or page > last else "this call was not shown that page"
+                        ok, why, src = judge(name, page)
                         if ok:
                             refs_ok += 1
                             mine["references"] += 1
@@ -240,7 +294,7 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                                 cited[src].add(page)
                         elif len(bad) < MAX_LISTED:
                             bad.append({"step": title, "task_id": t["task_id"], "reference": c["text"], "page": page,
-                                        "why": why, "shown_pages": flows_ranges(seen), "before": _snippet(text, c["at"])})
+                                        "why": why, "shown_pages": shown_to, "before": _snippet(text, c["at"])})
             if t["node_id"] in shown and flows.step_data(node).get("track_pages", True):
                 lines = uncited_lines(text)
                 no_ref_total += len(lines)
@@ -259,7 +313,7 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                         cited[own_src].add(page)
                 elif len(bad) < MAX_LISTED:
                     bad.append({"step": title, "task_id": t["task_id"], "reference": f"{field}: {page}", "page": page,
-                                "why": "this call was not shown that page", "shown_pages": flows_ranges(seen), "before": ""})
+                                "why": "this call was not shown that page", "shown_pages": shown_to, "before": ""})
 
     never = []
     for sid, pages in cited.items():
@@ -274,12 +328,15 @@ async def check_job(db: Db, job_id: str) -> dict | None:
     for t in tasks:
         h = by_node.setdefault(t["node_id"], {"calls": 0, "done": 0, "failed": 0, "sent_again": 0, "rejections": 0,
                                                "cut_off": 0, "invalid_replies": 0})
-        h["calls"] += 1
+        # A call is counted when it was sent: a task cancelled before its turn came was never a call. "Sent
+        # again" is counted from the sends themselves; tasks.attempts also counts the failure that ended a call.
+        n = sends.get(t["task_id"], 0)
+        h["calls"] += n > 0 or t["state"] in ("done", "failed", "running")
         h["done"] += t["state"] == "done"
         h["failed"] += t["state"] == "failed"
-        h["sent_again"] += (t.get("attempts") or 0) > 0
+        h["sent_again"] += n > 1
         h["rejections"] += t.get("rejections") or 0
-        h["cut_off"] += t.get("stop_reason") == "max_tokens"
+        h["cut_off"] += t.get("stop_reason") in TRUNCATED_STOPS
     for c in calls:
         if c["node_id"] in by_node and c["outcome"] == "invalid":
             by_node[c["node_id"]]["invalid_replies"] += int(c["n"])
@@ -294,6 +351,7 @@ async def check_job(db: Db, job_id: str) -> dict | None:
         "job_id": job_id, "state": job["state"],
         "flow_id": job.get("flow_id"), "flow_name": job.get("flow_name"), "flow_version": job.get("flow_version"),
         "label": job.get("label") or "", "submitted_at": job.get("submitted_at"),
+        "graph_key": hashlib.sha256(json.dumps(flows.meaning(graph), sort_keys=True, default=str).encode()).hexdigest(),
         "steps": steps,
         "references": {"in_text": refs_total, "in_text_sound": refs_ok, "in_data": data_total, "in_data_sound": data_ok,
                        "unsound": bad, "unsound_count": (refs_total - refs_ok) + (data_total - data_ok),
@@ -394,7 +452,9 @@ async def compare_jobs(db: Db, a_id: str, b_id: str) -> dict | None:
 
     return {"a": _headline(a), "b": _headline(b),
             "same_flow": bool(a.get("flow_id")) and a.get("flow_id") == b.get("flow_id"),
-            "same_version": bool(a.get("flow_id")) and a.get("flow_id") == b.get("flow_id") and a.get("flow_version") == b.get("flow_version"),
+            # The same steps and settings, whatever the two runs are labelled: two runs of an unsaved draft carry
+            # no version number at all, and that says nothing about whether the draft changed in between.
+            "same_version": a.get("graph_key") == b.get("graph_key"),
             "several_files": len(common) > 1, "files": files, "steps": out_steps}
 
 
