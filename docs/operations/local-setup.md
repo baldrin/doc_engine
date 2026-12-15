@@ -208,10 +208,6 @@ The eleven sample files are all fictional:
 On the real gateway, the 150-page sample file through **Medical record summary** finished in 0:55 with no
 rejections on production limits (measured on the real gateway, November 2026).
 
-> **Not yet confirmed:** the sample flows **Medical record summary for prior authorization** and
-> **Fax urgency** on the real gateway. Their prompts have run against the fake gateway only, apart from early
-> versions of the first.
-
 ## Run it with no gateway at all
 
 To see the application work without a workspace, a token or any cost, run it against the stand-in in

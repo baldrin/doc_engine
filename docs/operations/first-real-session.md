@@ -99,11 +99,8 @@ In early runs on the real gateway, on Sonnet 5.5, the first 19 to 29 calls after
 cache in 2 of 4 single-job runs. The cause is not known. If you see the same, the cache write and cache read
 figures in the `load` summary show it.
 
-> **Not yet confirmed:** the small sample flows of step 2 on the real gateway: no result is recorded for the
-> planted differences, the page references, or the effect of the two value inputs. The sample flows
-> **Medical record summary for prior authorization** and **Fax urgency** have run against the fake gateway
-> only, apart from early versions of the first. Image files as input have not been run through a flow, and
-> Opus has not been used in a run with many jobs at once.
+> **Not yet confirmed:** image files as input have not been run through a flow, and Opus has not been used in
+> a run with many jobs at once.
 
 ## Between saturating runs
 

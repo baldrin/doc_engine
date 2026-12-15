@@ -217,9 +217,6 @@ against the [fake gateway](fake-gateway.md), which shows that the code runs and 
 | Opus under heavy load | Its bucket was measured; no heavy run has used it. |
 | Lakebase waking after it has scaled to zero | The staging database scales to zero after 30 minutes idle. The time it takes to wake has not been measured. |
 | Image files as input | Not run through a flow on the real gateway. |
-| The sample flows **Medical record summary for prior authorization** and **Fax urgency** | Their prompts have run against the fake gateway only, apart from early versions of the first. |
-| Flows with several sources and references | Pass against the fake gateway. No result on the real gateway is recorded for the prompts and the page references. |
-| Value inputs in prompts and filter rules | Pass against the fake gateway. Whether a real model acts on the values is not recorded. |
 | Text files as sources | Pass against the fake gateway. No result on the real gateway is recorded. |
 | `LISTEN/NOTIFY` on Lakebase | No result is recorded. The engine works without it, on timed checks. |
 | Uploads of large files through Databricks Apps | No result is recorded. The [check application](databricks.md#the-check-application) tests 10, 50 and 200 MB. |

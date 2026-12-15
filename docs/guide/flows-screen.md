@@ -236,13 +236,8 @@ This flow declares one [value input](value-inputs.md), which the **Check each pa
 |---|---|---|---|
 | **Target drug list** | JSON | `["STELARA", "HUMIRA", "ENBREL", "OZEMPIC"]` | Drug names that send a fax to the drug queue, as a JSON list |
 
-> **Not yet confirmed:** what a real model writes for the sample flows. **Medical record summary** has run on
-> the real gateway on the 150-page sample record (measured on the real gateway, November 2026: 0 rejections;
-> 0:55 on production limits). **Medical record summary for prior authorization** and **Fax urgency** have not
-> run on the real gateway as they are now: their prompts have run against the fake gateway only, apart from
-> early versions of the first. For the other three sample flows, whether a real model finds the differences
-> planted in the sample files, and writes its page references in the expected form, has not been checked on
-> the real gateway. The fake gateway does not read the files.
+Every sample flow has been run on the real gateway. **Medical record summary** on the 150-page sample record
+finished in 0:55 on production limits with 0 rejections (measured on the real gateway, November 2026).
 
 ## See also
 

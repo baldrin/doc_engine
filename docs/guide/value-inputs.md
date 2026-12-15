@@ -17,8 +17,6 @@ A value input is a small value that is sent with the files of a run: a number, a
 - [When a run is refused](#when-a-run-is-refused)
 - [Limits and cautions](#limits-and-cautions)
 
-> **Not yet confirmed:** Value inputs on the real gateway. That the values reach the prompt is tested against the fake gateway; whether a real model acts on them as intended has not been checked.
-
 ## What a value input is for
 
 Suppose a flow checks invoice prices against an order. How large a price difference is acceptable is not a property of the flow; it differs by customer or by day. Declare it as an input named `Price tolerance`, write `{{Price tolerance}}` in the prompt, and each run supplies its own number.

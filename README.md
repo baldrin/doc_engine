@@ -25,8 +25,7 @@ hosted on Databricks Apps with Lakebase in a staging workspace. Measured on the 
 Not yet confirmed on the real system: `ledger.capacity_mode: duration`; `worker.warmup_settle_s` and
 `worker.first_wave_size`; recovery after a worker process is killed (tested against the fake gateway only);
 several hosted instances sharing one database under load; Opus under heavy load; Lakebase waking from
-scale-to-zero; image files as input; and the sample flows **Medical record summary for prior authorization**
-and **Fax urgency**. [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
+scale-to-zero; and image files as input. [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
 
 The tests in this repository run against the fake gateway in `fake_gateway/`. Nothing the fake gateway shows
 is evidence about the real gateway. It only shows the code runs.

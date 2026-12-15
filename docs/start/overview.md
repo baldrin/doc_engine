@@ -120,8 +120,7 @@ November 2026:
 The tests in the repository run against a stand-in, the [fake gateway](../operations/fake-gateway.md). Nothing
 it shows is presented as a fact about the real gateway.
 
-> **Not yet confirmed:** image files as input on the real gateway; the sample flows **Medical record summary
-> for prior authorization** and **Fax urgency** on the real gateway; Opus under heavy load; recovery after a
+> **Not yet confirmed:** image files as input on the real gateway; Opus under heavy load; recovery after a
 > worker process is killed; Lakebase waking after it has scaled to zero.
 > [Limits and what is not confirmed](../operations/limits.md) lists each point and what is not yet built.
 

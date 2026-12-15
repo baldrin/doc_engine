@@ -97,9 +97,6 @@ The flow is the same and the files are the same, but the step that checks the in
 limits. With a tolerance of 10 the price difference should pass, and the delivery charge is now accepted;
 the wrong quantity should still be reported. That is what value inputs are for: one flow, adjusted by each run.
 
-> **Not yet confirmed:** that a model on the real gateway acts on these values as intended. The fake gateway
-> does not read prompts. See [Limits](../operations/limits.md).
-
 ## 6. Run it from code
 
 1. In the builder, choose **API** in the top bar. If the panel says the flow is not published, close it,

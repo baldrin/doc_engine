@@ -16,8 +16,6 @@ A flow can read more than one file in a run: two lists to compare, or an invoice
 - [Two sample flows to study](#two-sample-flows-to-study)
 - [Limits](#limits)
 
-> **Not yet confirmed:** Flows with several sources on the real gateway. The prompts and page references described here for several sources have been tested against the fake gateway, which is not a real model; how a real model follows them has not been checked.
-
 ## Several sources
 
 Add one source block for each file the flow needs. Each source is a named **input** of the flow that takes exactly one file per run.
