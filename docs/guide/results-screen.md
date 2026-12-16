@@ -311,8 +311,9 @@ The **Warm-up** column reads one of these:
 | **Sent. Wrote nothing to the cache.** | The warm-up came back and the model cached nothing. The prompt is most likely under the model's own minimum size. |
 | **Sent. It failed.** | The warm-up failed. The step's calls were sent without it. |
 | **Sent. Not finished.** or **Planned. Not sent yet.** | The job is still running. |
+| **Not sent. The job ended first.** or **Sent. The job ended before it finished.** | The job failed or was cancelled while the warm-up was waiting. The step's calls were stopped with it and were not sent. The warm-up did not fail. |
 | **Planned. It failed before a call was recorded.** | The warm-up was lost before it was sent. The step's calls were sent without it. |
-| **Not sent. The cache was warm already.** | Another job had warmed the same prompt a short time before, so no warm-up was needed. |
+| **Not sent. The cache was warm already.** | Another job had warmed the same prompt a short time before, so no warm-up was needed. For a job that ran before the engine kept a note of this, the table works it out: the prompt can be cached, the step has enough calls, warm-ups are on, and the step neither sent a warm-up nor waited for one. |
 | **Not sent. The step waited for another job's warm-up.** | Another job's warm-up for the same prompt was on its way. This step's calls waited for that one. |
 | **Not sent. The prompt is too short to cache.** | The step's **System** and **Task** texts are under the model's minimum size. |
 | **Not sent. The step has too few calls.** | The step has fewer calls than `worker.warmup_min_tasks`. |
@@ -330,6 +331,7 @@ about.
 | **This job read the cache and wrote nothing to it. It reused an entry that another job had already warmed. That is correct, and it is the cheapest outcome.** | Nothing is wrong. The job paid the low read price and no write price at all. |
 | **The prompt of this step is too short to be cached on** *model*. | The step gets no warm-up and every call pays the full input price for its prompt. See [The minimum cacheable size](../how-it-works/prompt-caching.md#the-minimum-cacheable-size). |
 | **This step has 1 call. A warm-up is sent only for a step with at least 3 calls. Its first call writes the cache instead.** | Expected for a step with few calls, such as a Reduce. Its one call shows cache write tokens and no cache read. |
+| **This step has 1 call. A warm-up is sent only for a step with at least 3 calls. Its call read an entry that was in the cache already.** | The same step, when another job had written the same prompt a short time before. The call shows cache read tokens and no cache write. The last sentence is left out when no call wrote or read the cache. |
 | **19 calls wrote the cache after the warm-up. They were sent before the entry could be read.** | The warm-up had completed, and some calls still did not read the cache. Each of them paid the write price. See [Optional first-wave settings](../how-it-works/prompt-caching.md#optional-first-wave-settings). |
 | **2 calls wrote the cache although it was taken to be warm.** | The step sent no warm-up because the entry was taken to be warm, and it was not readable, or it had expired. |
 | **The warm-up failed. The step's calls were sent without it.** | The step ran without the saving. The job is not affected otherwise. |
@@ -339,8 +341,8 @@ Why a step had no warm-up is not in the record of calls. The table reads it from
 it plans the step. A job that ran before these notes were kept is judged by the flow it ran and by today's
 settings, so a setting changed since then can give the wrong reason. The numbers are not affected.
 
-> **Not yet confirmed:** the cache table has been tested with unit tests only. It has not been looked at on
-> a run on the real gateway.
+> **Not yet confirmed:** the cache table has been tested with unit tests and against the fake gateway only. It
+> has not been looked at on a run on the real gateway.
 
 ## See also
 

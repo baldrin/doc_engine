@@ -1256,7 +1256,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 <span className="foot-est" title={"Estimated from each step's settings, and from real calls once a step has run. The figures for each step are in the panel on the right when no block is selected."
                   + (estimate?.gates?.length ? " This flow has a gate: one of its two branches runs, and the estimate counts the dearer one." : "")}>
                   <span className="k">Estimate</span>
-                  {estimate ? <>
+                  {estimate?.error ? <span>could not be worked out for this flow as it is drawn</span> : estimate ? <>
                     <strong>{estimate.gates?.length ? "at most about" : "about"} {fmtCost(estimate.cost)}</strong><span className="dot">·</span>
                     {estimate.gates?.length ? <><span>{estimate.gates.length === 1 ? "1 gate" : `${estimate.gates.length} gates`}, dearer branch counted</span><span className="dot">·</span></> : null}
                     <strong>{fmtInt(estimate.calls)} calls</strong><span className="dot">·</span>
@@ -1294,7 +1294,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 <DocPicker label="File" docs={docs} value={docBy[focusNode.id] || ""} onChange={(id) => setDoc(focusNode.id, id)} onUploaded={(d) => { addDoc(d); setDoc(focusNode.id, d.document_id); }} />
                 <p className="hint">PDF, image or text file.</p>
                 <p className="hint">Used for the estimate and for test runs.</p>
-                <SourcePages key={focusNode.id} data={focusNode.data} doc={docFor(focusNode.id)} update={(p) => updateNode(focusNode.id, p)} />
+                <SourcePages key={focusNode.id} data={focusNode.data} doc={docFor(focusNode.id)} refused={estimate?.per_node?.[focusNode.id]?.selection_problem} update={(p) => updateNode(focusNode.id, p)} />
                 <p className="hint"><Link to="/files">Manage files</Link></p>
               </>
             ) : focusNode?.type === "output" ? (
@@ -1346,6 +1346,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 {estimate?.gates?.map((g) => (
                   <p className="hint" key={g.node_id}>Gate {g.title}: one exit runs. If would cost about {fmtCost(g.if)}, Otherwise about {fmtCost(g.otherwise)}. The estimate counts {EXIT_LABEL[g.counted]}, the dearer one.</p>
                 ))}
+                {selectionProblems(estimate).map((m, i) => <p className="hint" key={i} style={{ color: "var(--warn-text)" }}>{m} A run on this file would be refused.</p>)}
                 {estimate?.assumed_filter_ratio ? <p className="hint">Filters are estimated at 25% until the flow has run.</p> : null}
                 {estimate?.warmups ? <p className="hint">Plus {estimate.warmups} cache warm-up call{estimate.warmups === 1 ? "" : "s"}.</p> : null}
                 <p className="hint" title={`Del removes the selection, F2 renames, ${DUP_KEY} duplicates`}>Right-click a block for actions.</p>
@@ -1410,9 +1411,13 @@ function BuilderInner({ flowId }: { flowId: string }) {
   );
 }
 
+/** What the estimate says a run would be refused for: pages asked for that the chosen file does not have. */
+const selectionProblems = (est: Estimate | null): string[] =>
+  Object.values(est?.per_node || {}).map((p: any) => p?.selection_problem).filter((m): m is string => typeof m === "string" && !!m);
+
 /** A source's Pages setting: every page, fixed pages, or pages the run may choose. Every line that leaves the
  *  source carries only the selected pages, under their own page numbers. */
-function SourcePages({ data, doc, update }: { data: any; doc: Doc | null; update: (patch: any) => void }) {
+function SourcePages({ data, doc, refused, update }: { data: any; doc: Doc | null; refused?: string; update: (patch: any) => void }) {
   const set = pagesOf(data);
   // "Fixed pages" with nothing written yet is still every page in the flow, so the choice is kept here.
   const [mode, setMode] = useState<PageMode>(set.mode);
@@ -1432,9 +1437,11 @@ function SourcePages({ data, doc, update }: { data: any; doc: Doc | null; update
       {mode === "all" ? <p className="hint">Every page of the file is sent.</p> : (
         <>
           <input className="input" style={{ marginTop: 8 }} aria-label={mode === "caller" ? "Pages when the run gives none" : "Pages"}
-            placeholder={mode === "caller" ? "Every page" : "1-5, 9, 56-60"} value={set.pages}
+            placeholder={mode === "caller" ? "Every page" : "1-5, 9, 56-60"} value={typeof data?.pages === "string" ? data.pages : set.pages}
             onChange={(e) => update({ pages: e.target.value, pages_caller: mode === "caller" })} />
           {wrong ? <p className="hint" style={{ color: "var(--warn-text)" }}>{wrong}</p> : null}
+          {/* The pages are written correctly, and a run on the chosen file would still be refused. */}
+          {!wrong && refused ? <p className="hint" style={{ color: "var(--warn-text)" }}>{refused} A run on this file would be refused.</p> : null}
           <p className="hint">{mode === "fixed"
             ? (set.pages ? "Only these pages are sent, and a run cannot change them." : "Write the pages. Until you do, every page is sent.")
             : `A run may send its own pages. These are sent when it sends none${set.pages ? "" : ": left empty, that is every page"}.`}</p>
@@ -1529,6 +1536,7 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
         <strong>{est ? `${est.gates?.length ? "at most about" : "about"} ${fmtCost(est.cost)}` : "…"}</strong>
         {est && Object.values(est.per_node || {}).some((p: any) => p?.selection) ? <><span className="dot">·</span><span>{fmtInt(est.pages)} selected pages</span></> : null}
       </div>
+      {selectionProblems(est).map((m, i) => <p className="hint" key={i} style={{ color: "var(--warn-text)" }}>{m} This run would be refused.</p>)}
       {est?.gates?.length ? <p className="hint">This flow has {est.gates.length === 1 ? "a gate" : `${est.gates.length} gates`}. One branch of a gate runs, and the figures count the dearer one.</p> : null}
       <p className="hint">Calls to {cfg?.gateway || "the gateway"} are billed.</p>
       <div className="foot">

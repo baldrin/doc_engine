@@ -175,6 +175,64 @@ def test_a_warm_up_that_failed_or_wrote_nothing_is_shown_as_that():
     assert len(there["hints"]) == 1                    # reads and no write anywhere in the job
 
 
+def test_a_warm_up_stopped_with_its_job_is_not_a_warm_up_that_failed():
+    # A job that fails or is cancelled leaves its queued warm-up 'cancelled'. The step's calls were stopped too.
+    plan = {"read": _plan(8, warmup=True)}
+    unsent = cache_use.summarize(CFG, _flow(), [], plan, {"read": "cancelled"})["steps"][0]
+    assert unsent["step"] == "Read" and unsent["calls"] == 0 and unsent["hints"] == []
+    assert unsent["warmup"]["status"] == "cancelled" and not unsent["warmup"]["sent"]
+    assert unsent["warmup"]["text"] == "Not sent. The job ended first."
+    # sent once, rejected, back in the queue, and then the job ended
+    sent = cache_use.summarize(CFG, _flow(), [_row("read", "warmup", answered=0, ok=0)], plan, {"read": "cancelled"})["steps"][0]
+    assert sent["warmup"]["sent"] and sent["warmup"]["status"] == "cancelled" and sent["hints"] == []
+    assert sent["warmup"]["text"] == "Sent. The job ended before it finished."
+    for step in (unsent, sent):
+        assert "failed" not in step["warmup"]["text"] and "without it" not in " ".join(step["hints"])
+    # a warm-up that did write the cache before the job ended is still one that worked
+    ok = cache_use.summarize(CFG, _flow(), [_row("read", "warmup", wrote=1735, writers=1)], plan, {"read": "done"})["steps"][0]
+    assert ok["warmup"]["status"] == "ok"
+
+
+def test_a_step_with_too_few_calls_says_what_its_calls_did_and_nothing_it_cannot_know():
+    base = "This step has 1 call. A warm-up is sent only for a step with at least 3 calls."
+    wrote = cache_use.summarize(CFG, _flow(), [_row("sum", inp=9000, wrote=1800, writers=1)], {"sum": _plan(1)})
+    assert wrote["steps"][0]["hints"] == [base + " Its first call writes the cache instead."]
+    # the call read an entry that was there: the step's note must not say it wrote one, beside a job note that says
+    # the job wrote nothing
+    read = cache_use.summarize(CFG, _flow(), [_row("sum", inp=9000, read=1800, readers=1)], {"sum": _plan(1)})
+    assert read["steps"][0]["hints"] == [base + " Its call read an entry that was in the cache already."]
+    assert len(read["hints"]) == 1 and "wrote nothing" in read["hints"][0]
+    assert not any("writes the cache" in h for h in read["steps"][0]["hints"])
+    two = cache_use.summarize(CFG, _flow(), [_row("sum", calls=2, read=3600, readers=2)], {"sum": _plan(2)})
+    assert two["steps"][0]["hints"] == ["This step has 2 calls. A warm-up is sent only for a step with at least 3 calls. "
+                                        "Its calls read an entry that was in the cache already."]
+    # no call came back yet: only the rule is said
+    none = cache_use.summarize(CFG, _flow(), [_row("sum", answered=0)], {"sum": _plan(1)})
+    assert none["steps"][0]["hints"][0] == base
+
+
+def test_a_job_planned_before_the_planner_noted_a_warm_cache_is_still_read_as_one():
+    old = {"tasks": 8, "warmup": False, "shared_warmup": False}                 # the note of an earlier version
+    calls = [_row("read", calls=8, inp=16000, read=13880, readers=8)]
+    out = cache_use.summarize(CFG, _flow(), calls, {"read": old})
+    # cacheable, enough calls, warm-ups on, no warm-up of its own and none shared: the cache was found warm
+    assert out["steps"][0]["warmup"]["status"] == "already_warm"
+    assert out["steps"][0]["warmup"]["text"] == "Not sent. The cache was warm already." and out["steps"][0]["hints"] == []
+    assert len(out["hints"]) == 1
+    # each of the other ways through the planner is still told apart
+    assert cache_use.summarize(CFG, _flow(), calls, {"read": {**old, "shared_warmup": True}})["steps"][0]["warmup"]["status"] == "shared"
+    assert cache_use.summarize(CFG, _flow(), calls, {"read": {**old, "tasks": 2}})["steps"][0]["warmup"]["status"] == "few_calls"
+    short = [dict(_row("label", calls=8, inp=1600))]
+    assert cache_use.summarize(CFG, _flow(), short, {"label": old})["steps"][0]["warmup"]["status"] == "too_short"
+    assert cache_use.summarize(CFG, _flow(), calls, {"read": {**old, "warmup": True}}, {"read": "ready"})["steps"][0]["warmup"]["status"] == "pending"
+    # today's note says it outright, and a job with no note at all is not guessed at
+    assert cache_use.summarize(CFG, _flow(), calls, {"read": _plan(8)})["steps"][0]["warmup"]["status"] == "none"
+    assert cache_use.summarize(CFG, _flow(), calls)["steps"][0]["warmup"]["status"] == "none"
+    off = load_config(ROOT / "config.example.yaml")
+    off.worker["cache_warmup"] = False
+    assert cache_use.summarize(off, _flow(), calls, {"read": old})["steps"][0]["warmup"]["status"] == "off"
+
+
 def test_the_share_counts_only_calls_that_came_back_with_token_counts():
     # 10 sends: 2 were rejected and carry no token counts. 6 of the 8 that answered read the cache.
     out = cache_use.summarize(CFG, _flow(), [_row("read", calls=10, answered=8, inp=16000, read=6 * 1735, readers=6)],

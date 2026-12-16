@@ -154,6 +154,16 @@ def count(spec: Any, total: int) -> int:
     return len(keep) or int(total)
 
 
+def file_problem(spec: Any, total: int, name: str = "The file") -> str | None:
+    """Why a run with this selection would be refused for a file of `total` pages, or None when it would go
+    ahead. For an estimate, which counts pages without refusing: it can still say that the run will."""
+    try:
+        select(spec, total, name)
+    except PagesError as e:
+        return str(e)
+    return None
+
+
 def consecutive(pages: list[int]) -> bool:
     """True when the pages, in the order given, are neighbours: no page of the file lies between two of them."""
     return all(b - a == 1 for a, b in zip(pages, pages[1:]))

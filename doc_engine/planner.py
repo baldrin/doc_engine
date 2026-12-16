@@ -621,10 +621,52 @@ async def fail_job(conn: psycopg.AsyncConnection, job_id: str, error: str, state
     await conn.execute(
         "UPDATE tasks SET state = 'ready', gate_task_id = NULL WHERE state = 'waiting' AND job_id <> %s AND gate_task_id IN "
         "(SELECT task_id FROM tasks WHERE job_id = %s AND state = 'cancelled')", (job_id, job_id))
+    if state != "cancelled":
+        await skip_behind_gates(conn, job_id)
     await conn.execute(
         "UPDATE job_steps SET state = %s, finished_at = clock_timestamp() WHERE job_id = %s AND state NOT IN ('done', 'skipped')",
         ("cancelled" if state == "cancelled" else "failed", job_id))
     await emit(conn, "job_cancelled" if state == "cancelled" else "job_failed", job_id=job_id, data={"error": error})
+
+
+async def skip_behind_gates(conn: psycopg.AsyncConnection, job_id: str) -> None:
+    """A job is failing. A gate that has not decided cannot test its rule any more: the step before it failed, or
+    did not finish because the job failed. The gate takes neither exit, and it and every block behind both
+    exits are marked as not run, with the reason, as when the step before a gate produced no result. It is not
+    sent down Otherwise. The job still fails, and every other block that did not finish is marked failed by
+    the caller."""
+    cur = await conn.execute("SELECT graph FROM jobs WHERE job_id = %s", (job_id,))
+    job = await cur.fetchone()
+    graph = (job or {}).get("graph") or {}
+    nodes = flows.nodes_by_id(graph) if graph.get("nodes") else {}
+    if not any(flows.is_gate(n) for n in nodes.values()):
+        return
+    cur = await conn.execute(
+        "SELECT node_id, state, title, skip_reason, gate_exit, gate_why FROM job_steps WHERE job_id = %s", (job_id,))
+    rows = {r["node_id"]: dict(r) for r in await cur.fetchall()}
+    # The steps a call of which failed: the others did not finish because the job stopped.
+    cur = await conn.execute(
+        "SELECT DISTINCT node_id FROM tasks WHERE job_id = %s AND state = 'failed' AND kind <> 'warmup'", (job_id,))
+    failed = {r["node_id"] for r in await cur.fetchall()}
+    settled = ("done", "skipped")
+    for nid in flows.topo_order(graph):
+        row, edge = rows.get(nid), flows.material_edge(graph, nid)
+        if row is None or edge is None or row["state"] in settled or edge["source"] not in rows:
+            continue
+        before = rows[edge["source"]]
+        if flows.is_gate(nodes[nid]) and before["state"] not in settled:
+            why = f"{before['title']} failed" if edge["source"] in failed else f"{before['title']} did not finish, because the job failed"
+        elif before["state"] == "skipped" and before.get("_failing"):
+            why = skip_reason(before, flows.is_gate(nodes[edge["source"]]), flows.edge_exit(edge))
+        else:
+            continue
+        row.update(state="skipped", skip_reason=why, _failing=True)
+        await conn.execute(
+            "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items = '[]'::jsonb, planned = true, "
+            "started_at = coalesce(started_at, clock_timestamp()), finished_at = clock_timestamp() "
+            "WHERE job_id = %s AND node_id = %s", (why, job_id, nid))
+        await emit(conn, "step_skipped", job_id=job_id, node_id=nid,
+                   data={"reason": why, "output": nodes[nid]["type"] == "output", "gate": nodes[nid]["type"] == "gate"})
 
 
 MAX_JOBS_PER_SUBMIT = 50      # one request from the screen, or one `load` command

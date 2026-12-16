@@ -793,6 +793,10 @@ def test_lines_that_say_nothing_was_found_are_recognised_by_a_narrow_rule():
                  "There is no biopsy report in the record.",
                  "There are no laboratory results among these pages.",
                  "The record does not mention a prior surgery.",
+                 "The records provided do not include an operative note.",
+                 "No fracture or dislocation was seen on the x-ray of 5 June.",
+                 "No new complaints were reported at the follow-up visit.",
+                 "There is no record of a prior authorization request in the file.",
                  # every sentence of the line says nothing was found
                  "No pages from another patient were identified. No conflicting dates were found."):
         assert absent(line), line
@@ -804,6 +808,29 @@ def test_lines_that_say_nothing_was_found_are_recognised_by_a_narrow_rule():
                  "There is no fracture and the wrist was splinted.",
                  "The record does not mention surgery but does list two admissions.",
                  "No change in dose was noted, which stayed at 90 mg.",
+                 # the same with no "was" in the part that was added: a participle, a present-tense verb, a dash, a comma
+                 "No fracture found on x-ray and patient discharged with a wrist sprain.",
+                 "No fracture seen on x-ray and sprain diagnosed.",
+                 "No fracture seen on x-ray and sprain noted.",
+                 "No fracture, sprain noted.",
+                 "No fracture and sprain noted.",
+                 "There is no fracture and the wrist shows a sprain.",
+                 "There is no fracture - the wrist shows a moderate sprain treated with a splint",
+                 "There is no fracture, the wrist shows a sprain.",
+                 "The records do not mention a prior surgery, the patient denies one.",
+                 "No abnormality detected on MRI - patient returned to full duty on 5 June",
+                 "No abnormality detected on MRI \u2013 patient returned to full duty",
+                 "No new complaints reported at the visit where the patient presented with chest pain.",
+                 "No complaints reported at the visit with chest pain treated on the same day by the doctor.",
+                 "No fracture found on x-ray after treatment with a cast for six weeks in the spring of this year.",
+                 # "no" that is not about something missing from the record
+                 "There is no doubt the claimant fractured his left wrist at work.",
+                 "There is no question of a fracture.",
+                 "No longer present on follow-up imaging after treatment.",
+                 "No surgery was indicated.",
+                 "There is no need for surgery in the record.",
+                 # a thing not found that runs on too long to be only that
+                 "There is no fracture of the left wrist the claimant says he broke at work last year.",
                  # a second sentence states a finding
                  "No fracture was found. The patient was sent home with a splint.",
                  # "no" at the start of a sentence that is not about something missing

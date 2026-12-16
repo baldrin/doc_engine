@@ -332,6 +332,9 @@ const edgeTypes = { run: RunEdge };
 // ---------------------------------------------------------------- gauges
 
 /** Checks on this run that need no model: page references, pages nothing refers to, and how the run went. */
+/** "24 pages", or "7 pages sent" when the two runs were sent only some of the file's pages. */
+const sentOf = (f: any) => (f.pages_sent != null && f.pages_sent !== f.pages ? `${fmtInt(f.pages_sent)} pages sent` : `${fmtInt(f.pages)} pages`);
+
 function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }) {
   const [c, setC] = useState<any | null>(null);
   const [err, setErr] = useState("");
@@ -402,11 +405,11 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
                 {cmp.files.map((f: any, i: number) => (
                   <div key={i} style={{ margin: "2px 0 6px" }}>
                     {cmp.several_files ? <div className="hint">{f.file}</div> : null}
-                    {!f.only_a.count && !f.only_b.count ? <p style={{ margin: 0 }}>None: both runs refer to the same {fmtInt(f.both)} of {fmtInt(f.pages)} pages.</p> : (
+                    {!f.only_a.count && !f.only_b.count ? <p style={{ margin: 0 }}>None: both runs refer to the same {fmtInt(f.both)} of {sentOf(f)}.</p> : (
                       <>
                         <p style={{ margin: "2px 0" }}>Only this run: {f.only_a.count ? <>pages <b>{f.only_a.ranges}</b> ({f.only_a.count})</> : "none"}</p>
                         <p style={{ margin: "2px 0" }}>Only the other run: {f.only_b.count ? <>pages <b>{f.only_b.ranges}</b> ({f.only_b.count})</> : "none"}</p>
-                        <p className="hint" style={{ margin: "2px 0" }}>Both: {fmtInt(f.both)} of {fmtInt(f.pages)} pages{f.neither.count ? ` · neither: pages ${f.neither.ranges}` : ""}</p>
+                        <p className="hint" style={{ margin: "2px 0" }}>Both: {fmtInt(f.both)} of {sentOf(f)}{f.neither.count ? ` · neither: pages ${f.neither.ranges}` : ""}</p>
                       </>
                     )}
                   </div>

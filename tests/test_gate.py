@@ -16,6 +16,8 @@ import pytest
 from doc_engine import flows, planner
 from doc_engine.config import ROOT, load_config
 
+from .test_pages import _Db as _PagesDb
+
 CFG = load_config(ROOT / "config.example.yaml")
 MODELS = list(CFG.models)
 URGENT = {"field": "route", "op": "equals", "value": "URGENT"}
@@ -97,9 +99,12 @@ def test_any_and_every_with_several_results():
     assert flows.gate_outcome({**gate, "over": "all"}, [{"route": "URGENT"}] * 3, "Decide")["exit"] == "if"
     assert flows.gate_outcome(gate, [{"route": "ROUTINE"}] * 3, "Decide")["exit"] == "otherwise"
     # Otherwise is the exact opposite of If: whatever the results and the setting, exactly one exit is taken
-    for over in ("any", "all"):
-        for results in ([{"route": "URGENT"}], mixed, [{"route": "ROUTINE"}] * 2, [None, {"route": "URGENT"}]):
-            assert flows.gate_outcome({**gate, "over": over}, results, "Decide")["exit"] in flows.GATE_EXITS
+    for results in ([{"route": "URGENT"}], mixed, [{"route": "ROUTINE"}] * 2, [None, {"route": "URGENT"}], [{}, None]):
+        met = [isinstance(r, dict) and r.get("route") == "URGENT" for r in results]
+        for over, want in (("any", any(met)), ("all", all(met))):
+            out = flows.gate_outcome({**gate, "over": over}, results, "Decide")
+            assert out["exit"] == ("if" if want else "otherwise"), (over, results)
+            assert (out["matched"], out["results"]) == (sum(met), len(results))
     assert flows.describe_gate({**gate, "over": "all"}, "Decide") == "every result of Decide: route is URGENT"
 
 
@@ -286,6 +291,31 @@ def test_the_estimate_counts_what_is_before_the_gate_and_the_dearer_branch():
     assert p2["b"]["counted"] is False and p2["routine"]["counted"] is False and p2["a"]["counted"] is True
 
 
+def test_the_estimate_of_a_gate_that_is_not_connected_yet():
+    whole = flows.estimate(_flow(decide_window=1), 12, CFG)
+    # a gate just added from the library, with no line in and none out: the figures of the flow are as they were
+    g = _flow(decide_window=1)
+    g["nodes"].append({"id": "g9", "type": "gate", "data": {"title": "New gate"}})
+    est = flows.estimate(g, 12, CFG)
+    assert est["cost"] == pytest.approx(whole["cost"]) and est["calls"] == whole["calls"] > 0
+    assert est["per_node"]["g9"] == {"gate": True, "counted_exit": "if", "exit_cost": {"if": 0.0, "otherwise": 0.0}, "counted": True}
+    assert [x["node_id"] for x in est["gates"]] == ["gate", "g9"] and est["gates"][1]["if"] == est["gates"][1]["otherwise"] == 0
+    # the line in was deleted: the steps on the exits cannot be sized, and the rest of the flow still is
+    g = _flow(decide_window=1)
+    g["edges"] = [e for e in g["edges"] if e["id"] != "e2"]
+    est = flows.estimate(g, 12, CFG)
+    per = est["per_node"]
+    assert per["gate"]["gate"] is True and "urgent" not in per and "routine" not in per
+    assert est["cost"] == pytest.approx(per["decide"]["cost"] + per["slip"]["cost"]) and est["cost"] > 0
+    # the step the gate tests is itself not connected, and so is a gate with lines out and nothing in
+    g = _flow(decide_window=1)
+    g["edges"] = [e for e in g["edges"] if e["id"] not in ("e1", "e5")]
+    est = flows.estimate(g, 12, CFG)
+    assert est["cost"] == 0 and est["calls"] == 0 and est["per_node"]["gate"]["exit_cost"] == {"if": 0.0, "otherwise": 0.0}
+    # a flow that is nothing but a gate
+    assert flows.estimate({"nodes": [{"id": "g", "type": "gate", "data": {}}], "edges": []}, 12, CFG)["cost"] == 0
+
+
 # ------------------------------------------------------------ a run, with the planner's own decisions
 
 class _Cursor:
@@ -413,6 +443,26 @@ def test_the_branches_join_again_by_reference(monkeypatch):
         assert slip["refs"][skipped] == []
 
 
+def test_a_step_on_one_branch_that_references_the_other_runs_only_when_its_own_branch_is_taken(monkeypatch):
+    # Closing works through Urgent note (the If branch) and takes Routine summary (the Otherwise branch) as a reference
+    g = _flow()
+    g["nodes"] += [_step("closing", "Closing"), {"id": "o_closing", "type": "output", "data": {"title": "Closing"}}]
+    g["edges"] += [{"id": "c1", "source": "urgent", "target": "closing", "data": {"instruction": "reduce"}},
+                   {"id": "c2", "source": "routine", "target": "closing", "data": {"role": "reference"}},
+                   {"id": "c3", "source": "closing", "target": "o_closing", "data": {}}]
+    assert _errors(g) == []
+    took_if = _Run(g, {"decide": [{"route": "URGENT"}]}).go(monkeypatch)
+    # its own branch ran: it runs, and the reference to the other branch is empty
+    assert took_if.state("closing") == "done" and took_if.planned["closing"]["from"] == "urgent"
+    assert took_if.planned["closing"]["refs"] == {"routine": []} and took_if.state("o_closing") == "done"
+    took_otherwise = _Run(g, {"decide": [{"route": "ROUTINE"}]}).go(monkeypatch)
+    # its own branch did not run: a reference that ran does not make it run
+    assert "closing" not in took_otherwise.planned and took_otherwise.state("closing") == "skipped"
+    assert took_otherwise.why("closing") == ("Urgent note did not run, because Urgent? took its Otherwise exit "
+                                             "(Decide: route is URGENT was not so)")
+    assert took_otherwise.state("o_closing") == "skipped" and took_otherwise.state("routine") == "done"
+
+
 def test_outputs_on_the_branch_not_taken_say_they_were_not_written(monkeypatch):
     r = _Run(_flow(), {"decide": [{"route": "URGENT"}]}).go(monkeypatch)
     assert r.state("o_urgent") == "done" and r.steps["o_urgent"]["items"] == r.steps["urgent"]["items"]
@@ -473,6 +523,202 @@ def test_stop_or_allow_and_several_lines_from_one_exit(monkeypatch):
     assert stop.steps["gate"]["gate_exit"] == "otherwise"                  # taken, with nothing on it
     assert stop.state("urgent") == stop.state("also") == stop.state("o_urgent") == "skipped"
     assert "urgent" not in stop.planned and "also" not in stop.planned and stop.state("slip") == "done"
+
+
+# ------------------------------------------------------------ the planner's own plan_target behind a gate
+
+class _Planned(_PagesDb):
+    """A job in memory whose calls are planned by the real planner.plan_target (tests/test_pages.py), with the
+    statements a gate, a Filter and "earlier outputs" add. A step finishes when the test hands it its results."""
+
+    async def execute(self, sql: str, params: tuple = ()) -> Any:
+        q = " ".join(sql.split())
+        if q.startswith("SELECT output_data FROM tasks"):
+            return _Cursor([{"output_data": t.get("output_data")} for t in self.tasks if t["task_id"] in params[0]])
+        if q.startswith("SELECT task_id, output_data FROM tasks"):
+            return _Cursor([{"task_id": t["task_id"], "output_data": t.get("output_data")} for t in self.tasks if t["task_id"] in params[0]])
+        if q.startswith("SELECT task_id, output_tokens AS billed"):
+            return _Cursor([{"task_id": t, "billed": 40, "chars": 72} for t in params[0]])
+        if q.startswith("UPDATE job_steps SET state = 'done', gate_exit = %s, gate_why = %s"):
+            self.steps[params[5]].update(state="done", gate_exit=params[0], gate_why=params[1], items=params[3].obj)
+        elif q.startswith("UPDATE job_steps SET state = 'skipped', skip_reason = %s"):
+            self.steps[params[-1]].update(state="skipped", skip_reason=params[0], items=[])
+        elif q.startswith("UPDATE job_steps SET state = 'done', items_in = %s, items = %s"):
+            self.steps[params[3]].update(state="done", items=params[1].obj)
+        elif q.startswith("UPDATE job_steps SET state = 'done', items_in = coalesce"):
+            self.steps[params[3]].update(state="done", items=[], items_kept=params[1])
+        else:
+            return await super().execute(sql, params)
+        return _Cursor()
+
+    def finish(self, node_id: str, results: list[dict]) -> "_Planned":
+        """Every call of a step came back: its results are kept, the step is done, and what follows is planned."""
+        mine = [t for t in self.tasks if t["node_id"] == node_id]
+        assert len(mine) == len(results), (node_id, len(mine))
+        for t, data in zip(mine, results):
+            t.update(state="done", output_data=data)
+        self.steps[node_id].update(state="done", items=[{"pages": t["pages"], "task_id": t["task_id"], "src": t["payload"].get("src")}
+                                                        for t in mine])
+        asyncio.run(planner.plan_from(self, CFG, self.job, node_id))
+        return self
+
+    def calls(self, node_id: str) -> list[dict]:
+        return [t for t in self.tasks if t["node_id"] == node_id]
+
+
+def test_lines_leaving_a_gate_are_planned_as_lines_from_the_step_before_it():
+    # Decide reads the selected pages one at a time. On If, Urgent note is a Map in windows of two that receives the
+    # earlier outputs and their pages. On Otherwise, Routine summary is behind a Filter.
+    g = _flow(decide_window=1)
+    _node(g, "src")["data"]["pages"] = "2-4, 9"
+    for nid in ("decide", "urgent", "routine", "slip"):
+        _node(g, nid)["data"]["model"] = "haiku"
+    _edge(g, "e3")["data"] = {"exit": "if", "instruction": "map", "window": 2, "overlap": 0, "consume": "both"}
+    _edge(g, "e4")["data"] = {"exit": "otherwise", "instruction": "filter", "rule": {"field": "pages_seen", "op": "greater_than", "value": 1}}
+    assert _errors(g) == []
+    doc = {"document_id": "doc_1", "name": "fax.pdf", "pages": 12, "kind": "pdf", "page_tokens": None}
+    answers = [{"route": "ROUTINE", "pages_seen": 1}, {"route": "URGENT", "pages_seen": 2}, {"route": "ROUTINE", "pages_seen": 3},
+               {"route": "ROUTINE", "pages_seen": 0}]
+
+    run = _Planned().submit(g, doc)
+    decide = run.calls("decide")
+    assert [t["pages"] for t in decide] == [[2], [3], [4], [9]] and not run.calls("urgent") and not run.calls("routine")
+    run.finish("decide", answers)
+    assert run.steps["gate"]["gate_exit"] == "if" and "1 of 4 results" in run.steps["gate"]["gate_why"]
+    # windows of two over Decide's four results, each with the ids of the calls it reads and their own pages
+    urgent = run.calls("urgent")
+    assert [t["pages"] for t in urgent] == [[2, 3], [4, 9]]
+    assert [t["payload"]["sources"] for t in urgent] == [[decide[0]["task_id"], decide[1]["task_id"]], [decide[2]["task_id"], decide[3]["task_id"]]]
+    assert all(t["payload"]["consume"] == "both" and t["payload"]["instruction"] == "map" and t["payload"]["src"] == "src" for t in urgent)
+    # the very same calls as when the line is drawn from Decide itself, with no gate
+    direct = _Planned().submit(_without_gate(g), doc).finish("decide", answers)
+    shape = lambda ts: [(t["pages"], t["payload"]["consume"], t["payload"]["instruction"], len(t["payload"]["sources"]),  # noqa: E731
+                         t["input_estimate"], t["max_tokens"]) for t in ts]
+    assert shape(direct.calls("urgent")) == shape(urgent)
+    # the branch not taken made no call, and the step that joins the two was planned with what there was
+    assert not run.calls("routine") and run.steps["routine"]["state"] == "skipped" and run.steps["o_routine"]["state"] == "skipped"
+    assert len(direct.calls("routine")) == 2
+    # the step that joins the two branches waits for the one that runs, and is then planned with one empty reference
+    assert not run.calls("slip")
+    run.finish("urgent", [{}, {}])
+    slip = run.calls("slip")
+    assert len(slip) == 1 and run.steps["o_urgent"]["state"] == "done"
+    refs = {r["node_id"]: r for r in slip[0]["payload"]["refs"]}
+    assert set(refs) == {"urgent", "routine"} and len(refs["urgent"]["task_ids"]) == 2 and refs["routine"]["task_ids"] == []
+
+    # the rule not met: the Filter on the Otherwise exit reads Decide's results and keeps the items that match its own rule
+    other = _Planned().submit(g, doc).finish("decide", [dict(a, route="ROUTINE") for a in answers])
+    assert other.steps["gate"]["gate_exit"] == "otherwise" and not other.calls("urgent")
+    routine = other.calls("routine")
+    assert [t["pages"] for t in routine] == [[3], [4]] and [t["payload"]["sources"] for t in routine] == [[decide[1]["task_id"]], [decide[2]["task_id"]]]
+    assert all(t["payload"]["instruction"] == "filter" for t in routine)
+    assert other.steps["routine"]["items_in"] == 4 and shape(routine) == shape(direct.calls("routine"))
+    # a Filter on the exit that keeps nothing: the step is done with no call, not skipped, since the gate did lead to it
+    none = _Planned().submit(g, doc).finish("decide", [{"route": "ROUTINE", "pages_seen": 0}] * 4)
+    assert not none.calls("routine") and none.steps["routine"]["state"] == "done" and none.steps["routine"]["items_kept"] == 0
+
+
+class _Failing:
+    """A job at the moment it fails: the rows planner.skip_behind_gates reads, and what it writes."""
+
+    def __init__(self, graph: dict, states: dict[str, str], failed: set[str], gate: dict | None = None) -> None:
+        self.graph, self.failed = graph, failed
+        self.events: list[tuple[str, str, dict]] = []
+        self.steps = {n["id"]: {"node_id": n["id"], "title": flows.node_title(n), "state": states.get(n["id"], "waiting"),
+                                "skip_reason": None, "gate_exit": None, "gate_why": None} for n in graph["nodes"]}
+        self.steps["gate"].update(gate or {})
+
+    async def execute(self, sql: str, params: tuple = ()) -> _Cursor:
+        sql = " ".join(sql.split())
+        if sql.startswith("SELECT graph FROM jobs"):
+            return _Cursor([{"graph": self.graph}])
+        if sql.startswith("SELECT node_id, state, title, skip_reason, gate_exit, gate_why FROM job_steps"):
+            return _Cursor([dict(r) for r in self.steps.values()])
+        if sql.startswith("SELECT DISTINCT node_id FROM tasks") and "state = 'failed'" in sql and "kind <> 'warmup'" in sql:
+            return _Cursor([{"node_id": n} for n in sorted(self.failed)])
+        if sql.startswith("UPDATE job_steps SET state = 'skipped', skip_reason = %s"):
+            self.steps[params[2]].update(state="skipped", skip_reason=params[0])
+        elif sql.startswith("INSERT INTO events"):
+            self.events.append((params[0], params[2], params[5].obj))
+        else:
+            raise AssertionError(f"a statement the test does not know: {sql[:90]}")
+        return _Cursor()
+
+    def go(self) -> "_Failing":
+        asyncio.run(planner.skip_behind_gates(self, "j"))
+        return self
+
+    def now(self) -> dict[str, tuple[str, str | None]]:
+        return {k: (v["state"], v["skip_reason"]) for k, v in self.steps.items()}
+
+
+def test_a_failed_step_before_a_gate_means_neither_exit_and_both_branches_say_why():
+    g = _flow()
+    g["nodes"].append(_step("more", "More"))
+    g["edges"].append({"id": "e11", "source": "routine", "target": "more", "data": {"instruction": "reduce"}})
+    # a call of Decide failed: the gate cannot test its rule. It is not sent down Otherwise.
+    r = _Failing(g, {"src": "done", "decide": "running"}, {"decide"}).go()
+    now = r.now()
+    assert now["gate"] == ("skipped", "Decide failed") and r.steps["gate"]["gate_exit"] is None
+    for nid in ("urgent", "routine"):
+        assert now[nid] == ("skipped", "Urgent? took neither exit, because Decide failed")
+    assert now["o_urgent"] == ("skipped", "Urgent note did not run, because Decide failed")
+    assert now["o_routine"] == now["more"] == ("skipped", "Routine summary did not run, because Decide failed")
+    # the step that failed, and a step that works through it without a gate, are left for the caller to mark failed
+    assert now["decide"] == ("running", None) and now["slip"] == ("waiting", None) and now["o_slip"] == ("waiting", None)
+    skipped = {nid: d for kind, nid, d in r.events if kind == "step_skipped"}
+    assert set(skipped) == {"gate", "urgent", "routine", "more", "o_urgent", "o_routine"}
+    assert skipped["gate"] == {"reason": "Decide failed", "output": False, "gate": True} and skipped["o_urgent"]["output"] is True
+    # the job failed somewhere else while Decide was still at work: the reason says that, not that Decide failed
+    r = _Failing(g, {"src": "done", "decide": "running"}, {"elsewhere"}).go()
+    assert r.now()["gate"] == ("skipped", "Decide did not finish, because the job failed")
+    assert r.now()["urgent"] == ("skipped", "Urgent? took neither exit, because Decide did not finish, because the job failed")
+    assert r.now()["o_urgent"] == ("skipped", "Urgent note did not run, because Decide did not finish, because the job failed")
+    # a gate that had decided is left alone: the step that failed on the exit it took is a failed step like any other
+    done = {"src": "done", "decide": "done", "gate": "done", "urgent": "running", "routine": "skipped", "o_routine": "skipped",
+            "more": "skipped"}
+    r = _Failing(g, done, {"urgent"}, {"gate_exit": "if", "gate_why": "Decide: route is URGENT was so"}).go()
+    assert r.events == [] and r.now()["urgent"] == ("running", None) and r.now()["o_urgent"] == ("waiting", None)
+    # a second gate behind the first takes neither exit in its turn
+    g2 = _flow()
+    _node(g2, "routine")["data"]["output"] = _node(g2, "decide")["data"]["output"]
+    g2["nodes"] += [{"id": "g2", "type": "gate", "data": {"title": "Second", "rule": dict(URGENT)}}, _step("a", "A")]
+    g2["edges"] += [{"id": "x1", "source": "routine", "target": "g2", "data": {}},
+                    {"id": "x2", "source": "g2", "target": "a", "data": {"exit": "if", "instruction": "reduce"}}]
+    now = _Failing(g2, {"src": "done", "decide": "running"}, {"decide"}).go().now()
+    assert now["g2"] == ("skipped", "Routine summary did not run, because Decide failed")
+    assert now["a"] == ("skipped", "Second took neither exit, because Routine summary did not run, because Decide failed")
+    # a flow with no gate is not read at all
+    plain = _without_gate(_flow())
+    plain["nodes"].append({"id": "gate", "type": "output", "data": {"title": "Not a gate"}})     # the row _Failing updates
+    r = _Failing(plain, {"src": "done", "decide": "running"}, {"decide"}).go()
+    assert r.events == [] and all(state != "skipped" for state, _ in r.now().values())
+
+
+def test_a_job_that_fails_settles_its_gates_and_a_cancelled_one_does_not(monkeypatch):
+    called: list[str] = []
+
+    async def settle(conn, job_id):
+        called.append(job_id)
+
+    class Conn:
+        def __init__(self) -> None:
+            self.sql: list[str] = []
+
+        async def execute(self, sql: str, params: tuple = ()) -> _Cursor:
+            sql = " ".join(sql.split())
+            self.sql.append(sql)
+            return _Cursor([{"job_id": params[-1]}] if sql.startswith("UPDATE jobs SET state") else [])
+
+    monkeypatch.setattr(planner, "skip_behind_gates", settle)
+    failed = Conn()
+    asyncio.run(planner.fail_job(failed, "j1", "Decide: the gateway said no"))
+    assert called == ["j1"]
+    # the gates are settled before the blocks that did not finish are marked failed, and those marked not run stay so
+    marks = [s for s in failed.sql if s.startswith("UPDATE job_steps SET state = %s")]
+    assert len(marks) == 1 and "state NOT IN ('done', 'skipped')" in marks[0]
+    asyncio.run(planner.fail_job(Conn(), "j2", "cancelled by the user", state="cancelled"))
+    assert called == ["j1"]                              # a cancelled job is cancelled throughout
 
 
 def test_the_reason_a_block_does_not_run():

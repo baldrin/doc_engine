@@ -12,6 +12,7 @@ Nothing here says anything about the real gateway. It shows that the code still 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import signal
@@ -199,6 +200,61 @@ def gate_graph(op: str = "equals", starve: bool = False) -> dict:
     ]}
 
 
+async def fail_step(conninfo: dict, job_id: str, node_id: str, title: str) -> None:
+    """Fails a job at one step, in one transaction, the way the worker does when a call of that step fails."""
+    from psycopg.rows import dict_row
+    from doc_engine import planner
+    conn = await psycopg.AsyncConnection.connect(**conninfo, options=f"-c search_path={SCHEMA}", row_factory=dict_row)
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT 1 FROM jobs WHERE job_id = %s FOR UPDATE", (job_id,))
+            await conn.execute("UPDATE tasks SET state = 'failed', error = 'failed by the check', finished_at = clock_timestamp() "
+                               "WHERE job_id = %s AND node_id = %s AND kind = 'call'", (job_id, node_id))
+            await planner.fail_job(conn, job_id, f"{title}: failed by the check")
+    finally:
+        await conn.close()
+
+
+def cache_table_checks(a: "App", ids: list[str], warmups: int) -> None:
+    """The cache table of ten jobs that started with a cold cache: its figures are those of the record of calls."""
+    tables = {j: a.http.get(f"/api/jobs/{j}/cache") for j in ids}
+    ok = all(r.status_code == 200 for r in tables.values())
+    off = []
+    for j, r in tables.items():
+        if not ok:
+            break
+        t = r.json()
+        want = a.sql(
+            "SELECT count(*) FILTER (WHERE kind <> 'warmup'), coalesce(sum(input_tokens) FILTER (WHERE kind <> 'warmup'), 0), "
+            "coalesce(sum(cache_read) FILTER (WHERE kind <> 'warmup'), 0), coalesce(sum(cache_write) FILTER (WHERE kind <> 'warmup'), 0), "
+            "count(*) FILTER (WHERE kind <> 'warmup' AND cache_read > 0), count(*) FILTER (WHERE kind <> 'warmup' AND cache_write > 0), "
+            "coalesce(sum(cache_read), 0), coalesce(sum(cache_write), 0), count(DISTINCT node_id) "
+            "FROM calls WHERE job_id = %s AND node_id IS NOT NULL", j)[0]
+        tt = t["totals"]
+        got = (tt["calls"], tt["input_tokens"], tt["cache_read"], tt["cache_write"], tt["calls_read"], tt["calls_wrote"],
+               tt["job_cache_read"], tt["job_cache_write"], len(t["steps"]))
+        if got != tuple(int(v) for v in want) or sum(s["calls"] for s in t["steps"]) != tt["calls"]:
+            off.append((j, got, want))
+    check(ok and not off, "the cache table of each job agrees with the record of calls", str(off[:2]) or str(
+        [(r.status_code, r.text[:120]) for r in tables.values() if r.status_code != 200][:2]))
+    if not ok:
+        return
+    steps = [s for r in tables.values() for s in r.json()["steps"]]
+    sent = [s for s in steps if s["warmup"]["sent"]]
+    check(len(sent) == warmups and all(s["warmup"]["status"] == "ok" and s["warmup"]["cache_write"] + s["warmup"]["cache_read"] > 0 for s in sent),
+          "the cache table shows each warm-up that was sent, and what it wrote to the cache or read from it",
+          f"{len(sent)} shown for {warmups} sent; {[s['warmup'] for s in sent][:2]}")
+    known = {"ok", "shared", "already_warm", "too_short", "few_calls"}
+    told = {s["warmup"]["status"] for s in steps}
+    check(told <= known and not any("warm-up failed" in h for s in steps for h in s["hints"]),
+          "every step of the ten jobs says whether it had a warm-up, and why not when it had none", str(sorted(told)))
+    reused = [r.json() for r in tables.values() if r.json()["totals"]["job_cache_read"] and not r.json()["totals"]["job_cache_write"]]
+    check(all(any("reused an entry" in h for h in t["hints"]) for t in reused)
+          and all(not t["hints"] for t in (r.json() for r in tables.values()) if t["totals"]["job_cache_write"]),
+          "a job that read the cache and wrote nothing says it reused another job's entry", f"{len(reused)} such jobs")
+    check(a.http.get("/api/jobs/job_not_there/cache").status_code == 404, "the cache table of an unknown job is not found")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true", help="keep the test schema afterwards")
@@ -338,6 +394,8 @@ def main() -> int:
             check(ok, f"round {rnd + 1}: ten jobs with a cold cache all finish and share one warm-up per prompt",
                   f"{sent} warm-ups for {distinct} prompts; {stuck} calls still waiting; "
                   f"{[j['state'] for j in jobs if j['state'] != 'done']}")
+            if rnd == 0:
+                cache_table_checks(a, ids, sent)
             if not ok:
                 bad_ids = [j["job_id"] for j in jobs if j["state"] != "done"]
                 print("    calls of the unfinished jobs, by state:", a.sql(
@@ -402,6 +460,13 @@ def main() -> int:
         left = a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND state IN ('waiting','ready','running','lost')", ids[0])[0][0]
         check(job["state"] == "cancelled" and left == 0, "a cancelled job stops and leaves no waiting calls",
               f"state {job['state']}, tasks left {left}")
+        # A warm-up that was stopped with its job is not reported as a warm-up that failed.
+        t = a.http.get(f"/api/jobs/{ids[0]}/cache").json()
+        gave_up = a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND kind = 'warmup' AND state = 'failed'", ids[0])[0][0]
+        said = [s_["warmup"]["status"] for s_ in t.get("steps", [])]
+        check(t.get("state") == "cancelled" and (gave_up > 0 or "failed" not in said)
+              and (gave_up > 0 or not any("warm-up failed" in h for s_ in t["steps"] for h in s_["hints"])),
+              "the cache table of a cancelled job reports no failed warm-up", str(said))
 
         # ---------------------------------------------------------------- the public endpoint
         print("public endpoint")
@@ -513,6 +578,40 @@ def main() -> int:
               and steps["join"]["state"] == "done" and has_text(outs["o_join"]) and outs["gates"][0]["exit"] is None,
               "no result before the gate: both branches are marked as not run, and the rest of the flow still runs",
               str({n: steps[n]["state"] for n in ("yes", "no", "join")}))
+
+        # The step before the gate fails. Decide is put on a model that is held back, so its call waits; the call
+        # is then marked failed and the job is failed with the planner's own function, as the worker does it.
+        held = gate_graph("equals")
+        next(n for n in held["nodes"] if n["id"] == "decide")["data"]["model"] = "opus"
+        a.sql("UPDATE quota SET hold_until = clock_timestamp() + interval '10 minutes' WHERE model = 'opus' RETURNING 1")
+        try:
+            r = a.http.post("/api/jobs", json={"graph": held, "flow_name": "e2e gate", "document_id": "doc_sample_trade_po"})
+            r.raise_for_status()
+            jid = r.json()["job_ids"][0]
+            waiting = 0
+            for _ in range(240):
+                waiting = a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND node_id = 'decide' AND kind = 'call' "
+                                "AND state = 'ready'", jid)[0][0]
+                if waiting:
+                    break
+                time.sleep(0.25)
+            if check(waiting == 1, "the call of the step before the gate waits for its model", str(waiting)):
+                asyncio.run(fail_step(conninfo, jid, "decide", "Decide"))
+        finally:
+            a.sql("UPDATE quota SET hold_until = NULL WHERE model = 'opus' RETURNING 1")
+        job = a.wait_jobs([jid], 30)[0]
+        job = a.http.get(f"/api/jobs/{jid}").json()
+        steps = {s_["node_id"]: s_ for s_ in job["steps"]}
+        check(job["state"] == "failed" and steps["decide"]["state"] == "failed" and steps["gate"]["state"] == "skipped"
+              and steps["gate"]["gate_exit"] is None and steps["gate"]["skip_reason"] == "Decide failed",
+              "the step before the gate failed: the job fails and the gate takes neither exit",
+              f"{job['state']} {steps.get('decide', {}).get('state')} {steps.get('gate')}")
+        check(all(steps[n]["state"] == "skipped" and steps[n]["skip_reason"] == "Urgent? took neither exit, because Decide failed"
+                  for n in ("yes", "no"))
+              and steps["o_yes"]["state"] == steps["o_no"]["state"] == "skipped" and "Decide failed" in steps["o_no"]["skip_reason"]
+              and steps["join"]["state"] == "failed" and calls_of(job, "yes", "no", "gate") == 0,
+              "the step before the gate failed: both branches are marked as not run with the reason, and not sent down Otherwise",
+              str({n: (steps[n]["state"], steps[n]["skip_reason"]) for n in ("yes", "no", "o_yes", "o_no", "join")}))
 
         # The sample file, imported, published and run as a caller would.
         sample = json.loads((ROOT / "samples" / "gate" / "fax-triage.flow.json").read_text())

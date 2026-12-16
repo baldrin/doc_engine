@@ -267,14 +267,15 @@ Each entry of `progress.steps`:
 | `reason` | string or null | For a `skipped` step: why it did not run, in words |
 
 A step is `skipped` when it is behind the exit a gate did not take, or when the step it works through did not
-run. It made no calls. A job with skipped steps still ends as `done`.
+run. It made no calls. A job with skipped steps still ends as `done`, unless a step failed: a job that failed
+before a gate could decide ends as `failed`, and the steps behind that gate are `skipped` with the reason.
 
 Each entry of `progress.gates`:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `gate` | string | The gate's title |
-| `status` | string | `waiting` until the step before the gate has finished; `done` when the gate took an exit; `skipped` when it took neither; `failed` or `cancelled` when the job ended first |
+| `status` | string | `waiting` until the step before the gate has finished; `done` when the gate took an exit; `skipped` when it took neither, which includes a job that failed before the gate could decide; `cancelled` when the job was cancelled first |
 | `exit` | string or null | `if` or `otherwise`: the exit the gate took. `null` when it has not decided, or took neither exit. |
 | `reason` | string or null | Why, in words: the rule and how many results met it. For a `skipped` gate, why its rule could not be tested. |
 
@@ -304,7 +305,9 @@ Each entry of `progress.gates`:
 because a filter decides how many items the next step receives. Treat the call counts as a sign of life, not as a
 percentage. The number of steps is fixed from the start, so `steps_done` of `steps_total` is the figure to show
 as progress. When a job fails or is cancelled, its steps that were not yet `done` take the status `failed` or
-`cancelled`. See [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
+`cancelled`. One exception: when a job fails before a [gate](../guide/gates.md) has decided, the gate and the
+steps behind both of its exits are `skipped`, with a `reason` such as `Urgent? took neither exit, because Decide
+failed`. See [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
 
 | Status | Meaning | Final |
 |---|---|---|

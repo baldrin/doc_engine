@@ -138,9 +138,11 @@ Three results are worth knowing before you read it:
 - **A step with no warm-up.** Either its prompt is too short to cache on its model, or it has fewer calls than `worker.warmup_min_tasks`. The table says which. A step with one call and a long prompt writes the cache with that call.
 - **Ordinary calls that wrote the cache after a warm-up.** They were sent before the entry could be read. This is the first-wave miss described under [Optional first-wave settings](#optional-first-wave-settings).
 
+A warm-up that was still waiting when its job failed or was cancelled is shown as **Not sent. The job ended first.** It is not counted as a warm-up that failed: the step's calls were stopped with it.
+
 The engine does not work out beforehand whether a job has enough tokens for a warm-up. The decision is made step by step, by the conditions under [When a warm-up is sent](#when-a-warm-up-is-sent): the length of the step's prompt and the number of its calls.
 
-> **Not yet confirmed:** the cache table has been tested with unit tests only. It has not been looked at on a run on the real gateway.
+> **Not yet confirmed:** the cache table has been tested with unit tests and against the fake gateway only. It has not been looked at on a run on the real gateway.
 
 > **Not yet confirmed:** the sharing of one warm-up between jobs, and the 240 seconds of `worker.warmup_ttl_s`, have not been checked one by one on the real gateway. What was observed there is that the warm-up works and that calls read the cache.
 

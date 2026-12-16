@@ -123,6 +123,7 @@ A [gate](../guide/gates.md) runs one of its two branches, and which one is not k
 - A step on an exit is sized exactly as if it were connected to the step before the gate: the same items arrive, with the line's own instruction and its own **What each call receives**.
 - A branch is everything that works through an exit: the steps on it, the steps that work through those, and so on. The cost of each branch is added up. The totals count everything outside the gate plus the **dearer** branch. The calls and the tokens in the totals are those of that same branch.
 - A gate inside a branch is handled the same way first, so a branch counts the dearer side of any gate within it.
+- A gate with no line in yet, or one whose step is not connected, adds nothing. The steps on its exits cannot be sized until it is connected, so they are left out, and the rest of the flow is estimated as usual.
 - An exit with no line costs nothing.
 
 The estimate with a gate is therefore the most a run should cost. A run that takes the cheaper exit costs less. The builder writes `at most about` before the cost, names the gate, and gives the cost of each exit. `python -m doc_engine load --dry-run` prints one line per gate with the same figures.

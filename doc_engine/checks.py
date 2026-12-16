@@ -141,15 +141,24 @@ def _ends_in_pages_cell(line: str) -> bool:
 #   3. "There is no X in the record."   also are, was, were; the words after X are optional
 #   4. "The record does not mention X." also records, document, file, chart, submission, pages; contain, include,
 #                                       show, list, report, state, identify, indicate, document, mention
-# After the verb only a phrase saying where or by whom may follow ("in the submitted records", "by the patient").
-# A sentence that goes on to say something else ("No fracture was found, but a sprain was treated", "No fracture
-# was seen and a sprain was noted") has none of these shapes: X and the phrase after the verb may hold no second
-# verb such as was, is or has, and no word that turns the sentence. Neither has a line with a second sentence
-# that states a finding. When unsure, the line stays with the ordinary lines.
+# After the verb only a short phrase saying where or by whom may follow ("in the submitted records", "by the
+# patient"): at most eight words, with no "and", "or", "with", "where", "when", "after" or "before" in it.
+#
+# A sentence that goes on to say something else has none of these shapes, and the line stays with the ordinary
+# lines ("No fracture was found, but a sprain was treated", "No fracture seen on x-ray and sprain diagnosed",
+# "There is no fracture - the wrist shows a sprain"). So X, the thing not found, is held short and plain:
+#   - no second verb such as was, is or has, and none of the words of shape 1 (found, noted, seen ...);
+#   - no "and", and a comma only in a list that has "or" in it ("No fracture, dislocation or effusion was seen");
+#   - no dash between words, and no word that turns the sentence (but, however, except, which, where ...);
+#   - in shapes 3 and 4, at most six words and no comma;
+#   - not "no longer", "no doubt", "no question", "no need" and the like, which are not about the record.
+# "No surgery was indicated" is a clinical judgement, not an absence in the record, so "indicated" is not one of
+# the words. Neither has a line with a second sentence that states a finding. When unsure, the line stays with
+# the ordinary lines.
 _FOUND = (r"(?:identified|found|documented|noted|reported|present|recorded|seen|mentioned|listed|observed|detected|"
-          r"included|provided|described|available|submitted|stated|indicated)")
+          r"included|provided|described|available|submitted|stated)")
 _BE = r"(?:was|were|is|are|has\s+been|have\s+been|had\s+been)"
-_WHERE = r"(?P<w>\s+(?:anywhere\s+)?(?:in|within|on|among|across|for|during|at|by|from|throughout)\s+[^,;:]{1,60})?"
+_WHERE = r"(?:\s+(?:anywhere\s+)?(?:in|within|on|among|across|for|during|at|by|from|throughout)\s+(?P<w>[^,;:]{1,60}))?"
 _SUBJECT = r"(?P<x>[^.;:!?]{1,120}?)"
 _ABSENT = [re.compile(p, re.I) for p in (
     rf"no\s+{_SUBJECT}\s+(?:{_BE}\s+)?{_FOUND}{_WHERE}",
@@ -158,19 +167,46 @@ _ABSENT = [re.compile(p, re.I) for p in (
     rf"(?:the|this|these)\s+(?:records?|documents?|file|chart|submission|pages)(?:\s+(?:reviewed|provided|submitted))?\s+"
     rf"(?:does|do|did)\s+not\s+(?:contain|include|mention|document|show|list|report|state|identify|indicate)\s+{_SUBJECT}",
 )]
+_SHORT_SUBJECT = (2, 3)          # the shapes, counted from 0, whose X has no verb after it to end it
 # A word that turns the sentence towards something that was found.
 _TURN = re.compile(r"\b(?:but|however|except|although|though|until|while|whereas|other\s+than|apart\s+from|aside\s+from|"
-                   r"besides|only|yet|despite|unless|because|since|which|who|that)\b", re.I)
+                   r"besides|only|yet|despite|unless|because|since|which|who|whom|whose|that|where|when)\b", re.I)
+# A dash between words starts a second statement. A hyphen inside a word (x-ray, follow-up) does not.
+_DASH = re.compile(r"\s-+\s|[–—]")
 # A second verb inside X or inside the phrase after the verb: the sentence says more than that nothing was found.
 _VERB = re.compile(r"\b(?:was|were|is|are|be|been|has|have|had|does|do|did|will|would|can|could|should|may|might)\b", re.I)
+_FOUND_WORD = re.compile(rf"\b{_FOUND}\b", re.I)
+# Words that join a second statement to the phrase after the verb.
+_WHERE_JOIN = re.compile(r"\b(?:and|or|nor|with|after|before|then|so)\b", re.I)
+# "No longer present", "There is no doubt ...": the word after "no" shows the sentence is not about the record.
+_NOT_A_THING = re.compile(r"(?:longer|doubt|question|need|reason|way|sooner|matter|wonder)\b", re.I)
+_AND = re.compile(r"\band\b", re.I)
+_OR = re.compile(r"\b(?:or|nor)\b", re.I)
+
+
+def _plain_subject(x: str, short: bool) -> bool:
+    """True when X, the thing a sentence says was not found, is short and plain enough to be only that."""
+    if _VERB.search(x) or _FOUND_WORD.search(x) or _AND.search(x) or _NOT_A_THING.match(x.strip()):
+        return False
+    if "," in x and (short or not _OR.search(x)):
+        return False
+    return not short or len(x.split()) <= 6
+
+
+def _plain_where(w: str) -> bool:
+    """True when the phrase after the verb only says where or by whom."""
+    return len(w.split()) <= 8 and not _VERB.search(w) and not _WHERE_JOIN.search(w)
 
 
 def _absent_sentence(s: str) -> bool:
-    if _TURN.search(s):
+    if _TURN.search(s) or _DASH.search(s):
         return False
-    for p in _ABSENT:
+    for n, p in enumerate(_ABSENT):
         m = p.fullmatch(s)
-        if m and not any(_VERB.search(m.groupdict().get(g) or "") for g in ("x", "w")):
+        if m is None:
+            continue
+        g = m.groupdict()
+        if (g.get("x") is None or _plain_subject(g["x"], n in _SHORT_SUBJECT)) and (g.get("w") is None or _plain_where(g["w"])):
             return True
     return False
 
@@ -534,8 +570,12 @@ async def compare_jobs(db: Db, a_id: str, b_id: str) -> dict | None:
             """The pages a run sent: a run whose source selected pages could refer to those only."""
             return set(planner.sent_pages({"selection": x["selection"], "pages": x["pages"]})) if x.get("selection") else every
         ca, cb = sent_in(xa) - set(xa["never_cited"]), sent_in(xb) - set(xb["never_cited"])
-        neither = sorted(every - ca - cb)
+        # Only a page that was sent to at least one of the two runs can be a page neither refers to.
+        sent = sent_in(xa) | sent_in(xb)
+        neither = sorted(sent - ca - cb)
         files.append({"file": xa.get("file") or xa.get("input"), "file_id": f, "pages": xa["pages"],
+                      # How many pages the two runs were sent between them: all of them when neither selected pages.
+                      "pages_sent": len(sent),
                       "both": len(ca & cb), "only_a": only(ca, cb), "only_b": only(cb, ca),
                       "neither": {"count": len(neither), "ranges": flows_ranges(neither)}})
 

@@ -154,6 +154,8 @@ export interface Estimate {
   warmups?: number;
   assumed_filter_ratio?: boolean;
   per_node: Record<string, any>;
+  /** Set when the figures could not be worked out. They are then all 0 and must not be shown as an estimate. */
+  error?: string;
   /** One exit of a gate runs. The totals count the dearer one; this says which, and what each would cost. */
   gates?: { node_id: string; title: string; counted: GateExit; if: number; otherwise: number }[];
 }

@@ -505,6 +505,23 @@ def test_results_and_checks_use_the_files_own_page_numbers():
     assert cov["pages"] == 24 and cov["selection"] == "1-4, 9-10, 20" and cov["selected"] == 7
     assert cov["never_cited"] == [4, 10]                    # only pages that were sent can be missed
 
+    # Two runs side by side: a page that neither run was sent is not a page "neither refers to"
+    cmp = asyncio.run(checks.compare_jobs(Db(), "j", "k"))
+    f = cmp["files"][0]
+    assert (f["pages"], f["pages_sent"], f["both"]) == (24, 7, 5)
+    assert f["neither"] == {"count": 2, "ranges": "4, 10"} and f["only_a"]["count"] == f["only_b"]["count"] == 0
+
+    # One run selected pages and the other was sent the whole file: every page was sent to one of them
+    whole = _Db().submit(_flow(window=3, overlap=1), _doc(24))
+
+    class Mixed(Db):
+        async def fetchone(self, sql: str, params: tuple = ()) -> dict:
+            job = whole.job if params[0] == "whole" else run.job
+            return {**job, "state": "done", "flow_name": "F", "flow_version": 1, "label": "", "submitted_at": None}
+
+    f = asyncio.run(checks.compare_jobs(Mixed(), "j", "whole"))["files"][0]
+    assert (f["pages"], f["pages_sent"]) == (24, 24) and f["neither"]["count"] == 24 - 5
+
 
 # ------------------------------------------------------------ the estimate
 
@@ -530,6 +547,20 @@ def test_the_estimate_counts_only_the_selected_pages():
     # an estimate never refuses: pages that cannot be read, or that the file does not have, count as every page
     assert flows.estimate(_flow("60-56", window=1), 40, CFG)["calls"] == 40
     assert flows.estimate(_flow("45", window=1), 40, CFG)["calls"] == 40
+    # it says so when a run on that file would be refused, in the words the run would use
+    assert flows.estimate(_flow("45", window=1), 40, CFG)["per_node"]["src"]["selection_problem"] == "Page 45 was asked for, and The file has 40 pages."
+    part = flows.estimate(_flow("1-5, 9", window=1), {"src": 7}, CFG)
+    assert part["calls"] == 5 and part["per_node"]["src"]["selection_problem"] == "Page 9 was asked for, and The file has 7 pages."
+    assert "select no page" in flows.estimate(_flow("50-", window=1), {"src": 40}, CFG)["per_node"]["src"]["selection_problem"]
+    assert "runs backwards" in flows.estimate(_flow("60-56", window=1), 40, CFG)["per_node"]["src"]["selection_problem"]
+    refused = flows.estimate(_flow("1-5", caller=True, window=1), {"src": 40}, CFG, selections={"src": "45"})
+    assert refused["per_node"]["src"]["selection_problem"].startswith("Page 45 was asked for")       # the run's own pages too
+    # nothing is said for pages a run accepts (a trimmed range is a note, not a refusal), for a file whose length
+    # is not known, or for a file that is not a PDF
+    for est in (fixed, flows.estimate(_flow("36-60", window=1), 40, CFG), flows.estimate(_flow("145-160", window=1), {}, CFG),
+                flows.estimate(_flow("9", window=1), {"src": 7}, CFG, kinds={"src": "text"}, page_tokens={"src": 400.0})):
+        assert "selection_problem" not in est["per_node"]["src"]
+    assert page_selection.file_problem("1-3", 40) is None and page_selection.file_problem("", 40) is None
     assert page_selection.count("1-5, 9", 40) == 6 and page_selection.count("", 40) == 40 and page_selection.count("3, 3, 2-4", 40) == 3
     # a source attached as a reference costs its selected pages on every call
     two = flows.estimate(_two_sources(), {"src": 6, "po": 5}, CFG)
@@ -568,3 +599,20 @@ def test_a_flow_with_nothing_set_behaves_exactly_as_before():
     assert flows.estimate(_flow(), 40, CFG)["per_node"]["src"] == {"items_out": 40}
     # the sample flows set no pages
     assert all(flows.source_pages(n)["mode"] == "all" for n in flows.sources(g))
+
+
+# ------------------------------------------------------------ the client's --pages
+
+def test_the_client_reads_pages_for_one_file_or_by_input_and_refuses_a_mix():
+    import sys
+    sys.path.insert(0, str(ROOT / "client"))
+    try:
+        from docengine_client import parse_pages
+    finally:
+        sys.path.remove(str(ROOT / "client"))
+    assert parse_pages([]) is None and parse_pages(["1-5, 9"]) == "1-5, 9"
+    assert parse_pages(["Invoice=1-2", "Purchase order=3-"]) == {"Invoice": "1-2", "Purchase order": "3-"}
+    for mixed in (["1-5", "Invoice=1-2"], ["1-5", "7-9"]):
+        with pytest.raises(SystemExit) as stop:
+            parse_pages(mixed)
+        assert "give the pages once" in str(stop.value)

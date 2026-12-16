@@ -90,7 +90,10 @@ def summarize(cfg: Section, graph: dict, calls: list[dict], planned: dict[str, d
         # ------------------------------------------------ the warm-up: sent or not, and how it went
         if wu_row is not None:
             state = warmup_states.get(nid)
-            status = "ok" if wu["ok"] else "failed" if state in ("failed", "cancelled") or state is None else "pending"
+            # A job that failed or was cancelled leaves its queued warm-up 'cancelled' (planner.fail_job). That is
+            # not a warm-up that failed: the step's calls were stopped with it and never sent.
+            status = ("ok" if wu["ok"] else "cancelled" if state == "cancelled"
+                      else "failed" if state == "failed" or state is None else "pending")
             if status == "ok":
                 text = (f"Sent. Wrote {wu['cache_write']:,} tokens to the cache." if wu["cache_write"]
                         else "Sent. Wrote nothing: it read an entry that was there already." if wu["cache_read"]
@@ -101,14 +104,18 @@ def summarize(cfg: Section, graph: dict, calls: list[dict], planned: dict[str, d
             elif status == "failed":
                 text = "Sent. It failed."
                 hints.append("The warm-up failed. The step's calls were sent without it.")
+            elif status == "cancelled":
+                text = "Sent. The job ended before it finished."
             else:
                 text = "Sent. Not finished."
             if wu["calls"] > 1:
                 text += f" Sent {wu['calls']} times."
         elif nid in warmup_states:
             # A warm-up was planned and no call of it is on record: it has not been sent yet, or it was lost.
-            status = "failed" if warmup_states[nid] in ("failed", "cancelled") else "pending"
-            text = "Planned. It failed before a call was recorded." if status == "failed" else "Planned. Not sent yet."
+            state = warmup_states[nid]
+            status = "failed" if state == "failed" else "cancelled" if state == "cancelled" else "pending"
+            text = ("Planned. It failed before a call was recorded." if status == "failed"
+                    else "Not sent. The job ended first." if status == "cancelled" else "Planned. Not sent yet.")
             if status == "failed":
                 hints.append("The warm-up failed. The step's calls were sent without it.")
         else:
@@ -122,10 +129,19 @@ def summarize(cfg: Section, graph: dict, calls: list[dict], planned: dict[str, d
                              f"and every call pays the full input price for it.")
             elif tasks is not None and int(tasks) < min_tasks:
                 status = "few_calls"
+                # What the calls did is said only when the record of calls shows it.
+                did = (" Its first call writes the cache instead." if c["calls_wrote"]
+                       else f" {'Its call' if c['calls'] == 1 else 'Its calls'} read an entry that was in the cache already."
+                       if c["calls_read"] else "")
                 hints.append(f"This step has {_plural(int(tasks))}. A warm-up is sent only for a step with at least "
-                             f"{min_tasks} calls. Its first call writes the cache instead.")
+                             f"{min_tasks} calls.{did}")
             elif not w.get("cache_warmup", True):
                 status = "off"
+            elif "found_warm" not in pe and tasks is not None and cacheable:
+                # A job planned before the planner noted it. The prompt can be cached, the step has enough calls,
+                # warm-ups are on, and the step neither sent a warm-up nor waited for another job's: the one way
+                # left through planner.plan_target is that the cache was found warm. Judged by today's settings.
+                status = "already_warm"
             else:
                 status = "none"
             text = _NOT_SENT[status]

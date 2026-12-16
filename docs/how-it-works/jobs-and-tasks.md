@@ -87,7 +87,9 @@ A skipped step is settled, like a done one, so what comes after it is not left w
 - A step or an output that **works through** a skipped step is skipped too, with a reason that leads back to the gate.
 - A step that only **references** a skipped step is planned as usual. That reference is sent empty. This is how two branches join again.
 
-When the step before a gate has no result to test, because it made no calls or did not run, the gate itself is `skipped` and takes neither exit. Every step on both exits is then skipped. When that step fails, the job fails as for any failed step.
+When the step before a gate has no result to test, because it made no calls or did not run, the gate itself is `skipped` and takes neither exit. Every step on both exits is then skipped.
+
+When that step fails, the job fails as for any failed step. A gate that had not decided by then takes neither exit as well: `fail_job` marks it `skipped`, and every block behind both of its exits, with the reason (`Decide failed`, or `Decide did not finish, because the job failed` when the job failed at another step). This is done before the other unfinished steps are marked `failed`. A cancelled job is not treated this way: all its unfinished blocks are `cancelled`.
 
 A job whose remaining steps are all `done` or `skipped` is `done`.
 

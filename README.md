@@ -25,7 +25,7 @@ hosted on Databricks Apps with Lakebase in a staging workspace. Measured on the 
 Not yet confirmed on the real system: `ledger.capacity_mode: duration`; `worker.warmup_settle_s` and
 `worker.first_wave_size`; recovery after a worker process is killed (tested against the fake gateway only);
 several hosted instances sharing one database under load; Opus under heavy load; Lakebase waking from
-scale-to-zero; gates and page selection (both tested against the fake gateway only); the cache table of the Results screen (unit tests only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
+scale-to-zero; gates and page selection (both tested against the fake gateway only); the cache table of the Results screen (unit tests and the fake gateway only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
 
 The tests in this repository run against the fake gateway in `fake_gateway/`. Nothing the fake gateway shows
 is evidence about the real gateway. It only shows the code runs.
@@ -141,8 +141,8 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 119 unit tests
-python tests/e2e.py        # the end-to-end check: 112 checks against the fake gateway
+python -m pytest -q        # 128 unit tests
+python tests/e2e.py        # the end-to-end check: 121 checks against the fake gateway
 ```
 
 The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and

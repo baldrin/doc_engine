@@ -213,7 +213,7 @@ Four figures head the dialog:
 
 A reference that names more than 10 pages in one range, such as `[pp. 1-138]`, points at no page in particular. It is counted as one reference, it is listed under **Pages nothing refers to**, and it does not count as a reference to each page in the range.
 
-**Beside another run of the same file** compares this run with another finished run that read the same file. Choose the other run from the list. It shows the headline figures of both runs side by side, the pages the outputs refer to in one run and not in the other, and a table with one row per step: its references, its output tokens and the pages only one run refers to. A page that a step reading the pages refers to in one run only was read differently; a page the reading steps agree on and a writing step refers to in one run only was left out when writing. Neither says which run is right. When the two runs did not run the same steps and settings, a note says so.
+**Beside another run of the same file** compares this run with another finished run that read the same file. Choose the other run from the list. It shows the headline figures of both runs side by side, the pages the outputs refer to in one run and not in the other (when a run sent only [some pages](page-selection.md) of the file, out of the pages sent to either run), and a table with one row per step: its references, its output tokens and the pages only one run refers to. A page that a step reading the pages refers to in one run only was read differently; a page the reading steps agree on and a writing step refers to in one run only was left out when writing. Neither says which run is right. When the two runs did not run the same steps and settings, a note says so.
 
 Below them are four lists:
 
@@ -241,15 +241,28 @@ A line is counted here only when every sentence in it has one of these forms:
 
 | Form | Examples |
 |---|---|
-| **No** ... **was identified** | `No pages from another patient were identified.` `No fever, chills or night sweats were reported.` `No abnormality found on imaging.` The last word may be identified, found, documented, noted, reported, present, recorded, seen, mentioned, listed, observed, detected, included, provided, described, available, submitted, stated or indicated. |
+| **No** ... **was identified** | `No pages from another patient were identified.` `No fever, chills or night sweats were reported.` `No abnormality found on imaging.` The last word may be identified, found, documented, noted, reported, present, recorded, seen, mentioned, listed, observed, detected, included, provided, described, available, submitted or stated. |
 | **None identified** | `None identified in the records reviewed.` `None were found.` `Other patients: none identified.` |
 | **There is no** ... | `There is no biopsy report in the record.` |
 | **The record does not** ... | `The record does not mention a prior surgery.` Also the records, the document, the file, the chart, the submission, the pages. |
 
 After the last word, only a short phrase that says where or by whom may follow, such as `in the submitted
-records` or `by the patient`. A sentence that goes on to state something stays with the ordinary lines:
-`No fracture was found, but a sprain was treated.` So does a line whose second sentence states a finding. The
-rule is narrow on purpose. When it is unsure, the line is counted as a line without a reference.
+records` or `by the patient`. The phrase has at most eight words.
+
+A sentence that goes on to state something stays with the ordinary lines. So does a line whose second sentence
+states a finding. The rule is narrow on purpose. When it is unsure, the line is counted as a line without a
+reference. These all stay with the ordinary lines:
+
+| What keeps a line with the ordinary lines | Example |
+|---|---|
+| A word that turns the sentence: but, however, except, although, which, that, where, when and the like | `No fracture was found, but a sprain was treated.` |
+| **and** in the thing not found, or **and**, **or**, **with**, **after** or **before** in the phrase after the last word | `No fracture seen on x-ray and sprain diagnosed.` |
+| A dash between words | `No abnormality detected on MRI - patient returned to full duty.` |
+| A second verb such as was, is or has, or a second word from the list above | `No fracture was seen and a sprain was noted.` |
+| A comma, unless it is in a list with **or** in the first form | `The records do not mention a prior surgery, the patient denies one.` `No fever, chills or night sweats were reported.` is still counted here. |
+| In the last two forms, more than six words for the thing not found | `There is no fracture of the left wrist the claimant says he broke at work.` |
+| **No longer**, **no doubt**, **no question**, **no need**, **no reason** | `No longer present on follow-up imaging.` `There is no doubt the claimant fractured his wrist.` |
+| A clinical judgement that is not about the record | `No surgery was indicated.` |
 
 A line of either kind that carries a page reference is in neither list.
 
@@ -373,7 +386,7 @@ In these lines, *Name* stands for the name of the block.
 | *Name* **· all 50 done** | Every call of a step has finished. |
 | *Name* **· nothing to do** | A step had no items to work on, and was skipped. |
 | *Name* **· took If:** reason, or **· took Otherwise:** reason | A [gate](gates.md) tested its rule and took that exit. The reason gives the rule and how many results met it. |
-| *Name* **· took neither exit:** reason | A gate could not test its rule, because the step before it produced no result. |
+| *Name* **· took neither exit:** reason | A gate could not test its rule, because the step before it produced no result, did not run, or failed. |
 | *Name* **· not run:** reason | A step on the exit a gate did not take, or behind a gate that took neither exit. Steps and outputs further along are marked **Not run** without a line of their own. |
 | *Name* **· ready** | An output is complete. |
 

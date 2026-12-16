@@ -1099,6 +1099,12 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
             per_node[nid] = {"items_out": items[nid]}
             if selects:                   # only the selected pages are sent, so only they are counted
                 per_node[nid].update(file_pages=in_file, selection=str(spec).strip())
+                # The estimate never refuses. When a run with these pages on a file of this length would be
+                # refused, it says so beside its figures. Only when the length of the file was given.
+                known = nid in by_source or not isinstance(pages, dict)
+                wrong = page_selection.file_problem(spec, in_file) if known else None
+                if wrong:
+                    per_node[nid]["selection_problem"] = wrong
             continue
         e = material_edge(graph, nid)
         if e is None or e["source"] not in items:
@@ -1205,7 +1211,8 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
             add(below[nid], sides[pick])
             gates.append({"node_id": nid, "title": node_title(nodes[nid]), "counted": pick,
                           "if": sides["if"]["cost"], "otherwise": sides["otherwise"]["cost"]})
-            per_node[nid].update(counted_exit=pick, exit_cost={x: sides[x]["cost"] for x in GATE_EXITS})
+            # A gate with no usable line in was not sized above: nothing works through it, and both exits cost nothing.
+            per_node.setdefault(nid, {"gate": True}).update(counted_exit=pick, exit_cost={x: sides[x]["cost"] for x in GATE_EXITS})
         else:
             add(below[nid], own.get(nid) or zero())
         e = parent.get(nid)

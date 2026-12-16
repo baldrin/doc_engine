@@ -153,6 +153,8 @@ Only the selected pages cost anything. The [estimate](../how-it-works/estimates.
 
 The figure under the canvas then reads **selected pages**, for example `record.pdf, 10 selected pages`.
 
+The estimate never refuses. When the pages name a page the chosen file does not have, or select no page of it, a run on that file would be [refused](#when-the-pages-do-not-fit-the-file). The estimate still shows figures, and a line in the source's panel, under **Estimate by step** and in the test run dialog says so, for example `Page 45 was asked for, and The file has 40 pages. A run on this file would be refused.` The figures then count the parts of the selection that the file has, or every page when it has none of them.
+
 ## What page selection is not
 
 - It does not look at what a page holds. It selects by page number. To keep pages by what they hold, use a [Filter](instructions.md#filter).

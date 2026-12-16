@@ -102,9 +102,12 @@ A gate can only test its rule when the step before it produced a result. In thes
 |---|---|
 | The step before the gate produced no result, for example because a Filter before it kept nothing. | The gate **took neither exit**, because that step produced no result to test. |
 | The step before the gate did not run, because it is behind the exit another gate did not take. | The gate **took neither exit**, because that step did not run. |
-| The step before the gate failed. | The job fails, as it does for any failed step. Nothing after it runs. |
+| The step before the gate failed. | The job fails, as it does for any failed step. The gate **took neither exit**, because that step failed. |
+| The job failed at another step before the step before the gate had finished. | The job fails. The gate **took neither exit**, because that step did not finish. |
 
 Every step behind both exits is then marked as not run, with that reason. The gate does not take **Otherwise** in these cases: that would say the rule was tested and not met.
+
+In the last two cases the job has failed, so it returns no results. Its steps that were not behind the gate, and had not finished, are marked **failed** as for any failed job. A job that is cancelled is different: its gate and the steps behind it are marked **cancelled** with the rest.
 
 ## What a run looks like
 
