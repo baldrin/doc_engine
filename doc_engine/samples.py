@@ -374,8 +374,114 @@ def _trade_doc(kind: str) -> list[list[tuple]]:
                    "of the supplier named above.")]]
 
 
+PLAN = "Example Mutual Health Plan"
+CLAIM_NO = "CLM-TEST-770143"
+
+
+def _appeal_doc() -> list[list[tuple]]:
+    """A two-page letter asking a fictional health plan to reconsider a denied claim."""
+    return [[("h", "Appeal of a Denied Claim"),
+             ("kv", [("To", f"{PLAN}, Appeals Department"), ("From", PATIENT), ("Date", "2024-04-02"),
+                     ("Member number", "EXM-000-417-TEST"), ("Claim number", CLAIM_NO),
+                     ("Date of service", "2024-02-19"), ("Provider", CLINIC)]),
+             ("p", "To the Appeals Department: I am writing to appeal your decision of 2024-03-12 to deny the claim "
+                   "named above. I ask that the decision is reconsidered and that the claim is paid under my plan."),
+             ("p", "Your notice says the MRI of the lumbar spine was denied as not medically necessary. I disagree. "
+                   "The scan was ordered after three months of treatment that did not help, as my plan's own "
+                   "policy requires before imaging is approved."),
+             ("p", "This is a first level appeal. Please treat this letter as my formal written request for "
+                   "reconsideration, sent within the 180 days your notice allows.")],
+            [("h", "Appeal of a Denied Claim, continued"),
+             ("kv", [("Claim number", CLAIM_NO), ("Member", PATIENT)]),
+             ("h", "Grounds for this appeal"),
+             ("p", "1. The denial states that conservative treatment was not documented. The enclosed letter from "
+                   "my clinician lists the treatment that was tried first and the dates."),
+             ("p", "2. The denial cites a policy that applies to repeat imaging. This was the first scan."),
+             ("h", "Enclosed"),
+             ("p", "A copy of your denial notice. A letter of support from my clinician. The order for the scan."),
+             ("p", "Please send your written decision on this appeal to the address on file. If the denial is "
+                   "upheld, I ask for the next level of review."),
+             ("p", f"Yours faithfully, {PATIENT}")]]
+
+
+def _denial_doc() -> list[list[tuple]]:
+    """A two-page notice from a fictional health plan that a claim was denied."""
+    return [[("h", "Notice of Adverse Benefit Determination"),
+             ("kv", [("From", f"{PLAN}, Claims Department"), ("To", PATIENT), ("Notice date", "2024-03-12"),
+                     ("Member number", "EXM-000-417-TEST"), ("Claim number", CLAIM_NO),
+                     ("Date of service", "2024-02-19"), ("Provider", CLINIC)]),
+             ("p", "We have reviewed the claim named above. This notice tells you that the claim has been DENIED. "
+                   "No payment will be made by the plan for the service listed below."),
+             ("table", ("Service", "Billed", "Plan pays", "Decision"),
+              [("MRI lumbar spine without contrast", "1,480.00", "0.00", "Denied")], (0, 0.5, 0.66, 0.82)),
+             ("kv", [("Reason code", "N-17"), ("Reason", "Not medically necessary under imaging policy IMG-TEST-04")]),
+             ("p", "The records we received do not show that conservative treatment was tried before the scan was "
+                   "ordered, which the policy requires.")],
+            [("h", "Notice of Adverse Benefit Determination, continued"),
+             ("kv", [("Claim number", CLAIM_NO), ("Member", PATIENT)]),
+             ("h", "What this denial means for you"),
+             ("p", "The provider may bill you for the amount shown as billed. This notice is not a bill."),
+             ("h", "Your right to appeal"),
+             ("p", "You may ask us to reconsider this denial. Send a written appeal within 180 days of the notice "
+                   "date to the Appeals Department at the address on your member card. Include the claim number "
+                   "and any records that support your request."),
+             ("p", "You may ask for a free copy of the policy and of the records used to make this decision."),
+             ("p", f"{PLAN} is a fictional organisation.")]]
+
+
+# The mixed record: which of its pages are not medical, by page number. The others are record pages.
+MIXED_PAGES = 16
+MIXED_OTHER = {1: "fax cover sheet", 7: "billing statement", 8: "separator sheet", 16: "fax transmission report"}
+
+
+def _mixed_record_doc() -> list[list[tuple]]:
+    """A short patient record as it might arrive by fax: twelve record pages, and four pages that are not
+    medical (a fax cover sheet, a billing statement, a separator sheet and a transmission report). None of
+    its pages is a claim appeal or a claim denial."""
+    medical = MIXED_PAGES - len(MIXED_OTHER)
+    other = {
+        1: [("h", "Fax Cover Sheet"),
+            ("kv", [("To", "Records Intake, Example Review Office"), ("Fax", "555-0199"),
+                    ("From", f"{CLINIC}, Medical Records"), ("Fax back", "555-0142"), ("Date", "2024-12-03"),
+                    ("Pages", f"{MIXED_PAGES} including this sheet"), ("Subject", "Requested patient record")]),
+            ("p", "The pages that follow are the record you asked for. Please call the number above if any "
+                  "page is missing or cannot be read."),
+            ("p", "Confidential: this fax is meant only for the person named above. If it reached you by "
+                  "mistake, please destroy it and tell the sender.")],
+        7: [("h", "Patient Account Statement"),
+            ("kv", [("Account holder", PATIENT), ("Account number", "ACCT-TEST-20417"),
+                    ("Statement date", "2024-11-30"), ("From", f"{CLINIC}, Billing Office")]),
+            ("table", ("Date", "Description", "Charge", "Paid", "Balance"),
+             [("2024-09-04", "Office visit", "140.00", "140.00", "0.00"),
+              ("2024-10-16", "Office visit", "140.00", "112.00", "28.00"),
+              ("2024-10-16", "Laboratory handling fee", "25.00", "0.00", "25.00"),
+              ("2024-11-12", "Office visit", "140.00", "0.00", "140.00")], (0, 0.18, 0.56, 0.7, 0.84)),
+            ("kv", [("Amount due", "193.00"), ("Due date", "2024-12-30")]),
+            ("p", "Please pay by the due date. Payment can be made by card at the front desk or by post. "
+                  "Questions about this statement go to the billing office.")],
+        8: [("h", "Separator Sheet"),
+            ("p", "This sheet separates two parts of the record. It holds no other information."),
+            ("kv", [("Next part", "Records from 2024"), ("Prepared by", "Medical Records")])],
+        16: [("h", "Fax Transmission Report"),
+             ("kv", [("Sent from", "555-0142"), ("Sent to", "555-0199"), ("Started", "2024-12-03 09:14"),
+                     ("Duration", "00:06:41"), ("Pages sent", str(MIXED_PAGES)), ("Result", "OK")]),
+             ("p", "End of transmission.")],
+    }
+    pages, k = [], 0
+    for no in range(1, MIXED_PAGES + 1):
+        if no in other:
+            pages.append(other[no])
+        else:
+            pages.append(patient_page(random.Random(f"mixed:{k}"), k, medical))
+            k += 1
+    return pages
+
+
 # document id -> (file name, pages as block lists)
 SHORT_DOCS: dict[str, tuple[str, Any]] = {
+    "doc_sample_claim_appeal": ("Claim appeal letter.pdf", _appeal_doc),
+    "doc_sample_claim_denial": ("Claim denial notice.pdf", _denial_doc),
+    "doc_sample_medical_mixed": ("Patient record with other pages.pdf", _mixed_record_doc),
     "doc_sample_meds_admission": ("Medication list, admission.pdf", lambda: _meds_doc("admission")),
     "doc_sample_meds_discharge": ("Medication list, discharge.pdf", lambda: _meds_doc("discharge")),
     "doc_sample_trade_po": ("Purchase order.pdf", lambda: _trade_doc("po")),
@@ -759,6 +865,16 @@ def _fax_urgency_flow() -> dict:
 SAMPLE_FLOWS.append(("flow_sample_fax_urgency", "Fax urgency",
                      "Checks every page of a faxed prior authorization request for a request for urgent handling "
                      "and for the drugs asked for, then gives one routing decision.", _fax_urgency_flow))
+
+
+def _screened_summary_flow() -> dict:
+    from . import screened_summary_flow
+    return screened_summary_flow.flow()
+
+
+SAMPLE_FLOWS.append(("flow_sample_screened_summary", "Medical record summary, screened",
+                     "Classifies every page first. One claim appeal or claim denial page stops the run. "
+                     "Otherwise only the medical pages are summarized, with page citations.", _screened_summary_flow))
 SAMPLE_DOCS = [("medical", 150), ("medical", 24), ("contract", 60)]
 
 

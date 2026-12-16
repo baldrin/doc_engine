@@ -230,6 +230,7 @@ against the [fake gateway](fake-gateway.md), which shows that the code runs and 
 | Lakebase waking after it has scaled to zero | The staging database scales to zero after 30 minutes idle. The time it takes to wake has not been measured. |
 | Text files as sources | Pass against the fake gateway. No result on the real gateway is recorded. |
 | [Gates](../guide/gates.md): the exit taken, steps that do not run, outputs not written, and the estimate with a gate | Pass against the fake gateway. Not run on the real gateway. |
+| The sample flow [**Medical record summary, screened**](../guide/flows-screen.md#medical-record-summary-screened) | Passes against the fake gateway. Not run on the real gateway. How often Claude Haiku wrongly drops a medical page, or wrongly stops a file as an appeal or a denial, has not been measured. The other six sample flows have run on the real gateway. |
 | [Page selection](../guide/page-selection.md): fixed pages and pages a run supplies, trimming, refusals, windows with a gap and the sentence that tells the model so, and the estimate | Pass against the fake gateway. Not run on the real gateway, so how a model reads a window with a gap has not been seen. |
 | **Cache use** on the [Results screen](../guide/results-screen.md#cache-use): the cache table and its notes | Pass as unit tests and against the fake gateway. Not looked at on a run on the real gateway. |
 | `LISTEN/NOTIFY` on Lakebase | No result is recorded. The engine works without it, on timed checks. |

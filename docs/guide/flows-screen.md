@@ -18,7 +18,7 @@ builds or runs flows. It also describes the top bar, which is the same on every 
 - [Delete a flow](#delete-a-flow)
 - [The sample flows](#the-sample-flows)
 
-> **Screenshot to add:** `images/flows-screen-overview.png`. The Flows screen with the six sample flows and one flow of your own, in the light theme, top bar visible with the Import and New flow buttons.
+> **Screenshot to add:** `images/flows-screen-overview.png`. The Flows screen with the seven sample flows and one flow of your own, in the light theme, top bar visible with the Import and New flow buttons.
 
 ## The top bar
 
@@ -135,8 +135,8 @@ Sample flows have no **Delete** button.
 
 ## The sample flows
 
-Six flows are installed with Document Engine, together with [sample files](files-screen.md#the-sample-files)
-to run them on. Each sample flow already has its sample files chosen, so it can be run as it is. All six are
+Seven flows are installed with Document Engine, together with [sample files](files-screen.md#the-sample-files)
+to run them on. Each sample flow already has its sample files chosen, so it can be run as it is. All seven are
 installed as version 1 and published.
 
 | Flow | What it does | Sources |
@@ -147,6 +147,7 @@ installed as version 1 and published.
 | **Check an invoice against its order** | Reads the order and the delivery note, then checks each invoice page against both. | Three: **Purchase order**, **Delivery note**, **Invoice** |
 | **Medical record summary for prior authorization** | Extracts four kinds of record from every group of pages, then writes one section of a summary per step, each returned as its own output with page references. | One: **Medical record** |
 | **Fax urgency** | Checks every page of a faxed prior authorization request for a request for urgent handling and for the drugs asked for, then gives one routing decision. | One: **Fax** |
+| **Medical record summary, screened** | Classifies every page first. One claim appeal or claim denial page stops the run. Otherwise only the medical pages are summarized, with page references. | One: **Patient record** |
 
 An administrator can bring the installed samples up to date with the `samples --force` command. A sample flow
 that has changed arrives as a new version; nothing is overwritten, and a sample whose draft has unsaved edits
@@ -236,8 +237,64 @@ This flow declares one [value input](value-inputs.md), which the **Check each pa
 |---|---|---|---|
 | **Target drug list** | JSON | `["STELARA", "HUMIRA", "ENBREL", "OZEMPIC"]` | Drug names that send a fax to the drug queue, as a JSON list |
 
-Every sample flow has been run on the real gateway. **Medical record summary** on the 150-page sample record
-finished in 0:55 on production limits with 0 rejections (measured on the real gateway, November 2026).
+### Medical record summary, screened
+
+The summary branch of **Medical record summary**, with a cheap check of every page in front of it. It is there
+to save money on files that hold pages nobody needs summarized, and on files that should not be summarized at
+all. It uses a [gate](gates.md) and a [Filter](instructions.md#filter) on one of the gate's exits.
+
+| Block | What it does |
+|---|---|
+| **Classify page** | One call per page, on Claude Haiku ([Map](instructions.md) with a window of 1). Schema output: `category`, one of `medical`, `claim_appeal`, `claim_denial` or `other`; `is_appeal_or_denial`, `yes` or `no`; and `reason`, one short sentence. |
+| **Appeal or denial?** | The gate. Rule: `is_appeal_or_denial` equals `yes`, with **Any result**. Nothing is connected to its **If** exit. |
+| **Summarize page** | On the **Otherwise** exit, behind a Filter that keeps the results whose `category` is `medical`. **What each call receives** is **Their pages**, so each kept page is sent by itself. Claude Sonnet. |
+| **Final summary** | Merges the page notes into one summary ([Reduce](instructions.md)). Claude Opus, with the settings of the same step in **Medical record summary**. |
+| **Summary with citations** | The output, shown as text. |
+
+A run ends in one of three ways.
+
+| What the pages are | What happens | What the run shows |
+|---|---|---|
+| At least one page is a claim appeal or a claim denial. | The gate takes **If**. Nothing is connected there, so the run stops. The only calls made are the classify calls. | The gate reads **Took If**. **Summarize page** and **Final summary** are marked **Not run**. The output is reported as not written, with the reason. The run finishes as complete. |
+| No page is an appeal or a denial, and some pages are medical. | The gate takes **Otherwise**. The Filter keeps the medical pages. Each is summarized by itself, and the summary is written. | The gate reads **Took Otherwise**. **Summarize page** shows how many pages were kept. The summary cites the pages by the numbers they have in the file. |
+| No page is an appeal or a denial, and no page is medical. | The gate takes **Otherwise**. The Filter keeps nothing, so neither summary step makes a call. | Both summary steps are done with no calls. The output is written but empty: its tab reads **This output is empty. No items reached it.** The run finishes as complete. |
+
+Four things to know before relying on it:
+
+- **What it saves.** A page that is not medical costs one small Haiku call and nothing more. A file with an
+  appeal or a denial in it costs the classify calls only: no Sonnet call and no Opus call is made.
+- **One page stops the whole file.** The gate is set to **Any result**. A single page classified as a claim
+  appeal or a claim denial stops the run, however many medical pages the file also holds. Nothing is summarized.
+- **Pages are summarized one at a time.** **Medical record summary** reads four pages together, with one page of
+  overlap. This flow sends each page by itself. A page that continues from the page before it is read without
+  that page. The prompt tells the model to say when a page starts or ends part of the way through a note.
+- **A wrongly dropped page is lost without a message.** The classifier is told to choose `medical` when it is
+  unsure. Even so, a medical page it calls `other` is left out of the summary, and the summary does not say so.
+  To see what was dropped, add an output to **Classify page** and read the `category` and `reason` of each page.
+
+The two fields of **Classify page** are separate answers. The gate reads `is_appeal_or_denial` and the Filter
+reads `category`. The prompt tells the model to keep them in agreement.
+
+It runs on three sample files, one for each way a run can end:
+
+| File | Pages | Expected result |
+|---|---|---|
+| `Patient record with other pages.pdf` (chosen by default) | 16 | Twelve medical pages are summarized. Pages 1, 7, 8 and 16 are a fax cover sheet, a billing statement, a separator sheet and a fax transmission report, and are dropped. |
+| `Claim appeal letter.pdf` | 2 | The run stops at the gate. |
+| `Claim denial notice.pdf` | 2 | The run stops at the gate. |
+
+To compare, run **Medical record summary** on the same file and read the two summaries side by side.
+
+> **Not yet confirmed:** this flow has been tested against the fake gateway only, not on a real model. How
+> often Claude Haiku wrongly drops a medical page, or wrongly stops a file, has not been measured. Compare
+> its summary with the summary of **Medical record summary** on your own files before relying on it. The
+> expected results in the table above are what the flow is built to do, not what a model was seen to do.
+
+### Runs on the real gateway
+
+Every sample flow except **Medical record summary, screened** has been run on the real gateway.
+**Medical record summary** on the 150-page sample record finished in 0:55 on production limits with 0
+rejections (measured on the real gateway, November 2026).
 
 ## See also
 

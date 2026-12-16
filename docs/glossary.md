@@ -260,9 +260,9 @@ See [Settings](operations/settings.md).
 
 ## Sample flow
 
-One of the six flows installed with the application, each marked **Sample** on the Flows screen: Medical record
+One of the seven flows installed with the application, each marked **Sample** on the Flows screen: Medical record
 summary, Contract file review, Compare two medication lists, Check an invoice against its order, Medical record
-summary for prior authorization, and Fax urgency. Its card offers **Duplicate** and no **Delete**.
+summary for prior authorization, Fax urgency, and Medical record summary, screened. Its card offers **Duplicate** and no **Delete**.
 See [Flows screen](guide/flows-screen.md).
 
 ## Save counter

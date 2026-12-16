@@ -97,7 +97,7 @@ Continue at [Check it before spending anything](#check-it-before-spending-anythi
    python -m doc_engine db init
    ```
 
-6. Install the sample material: six sample flows and eleven fictional sample files.
+6. Install the sample material: seven sample flows and fourteen fictional sample files.
 
    ```bash
    python -m doc_engine samples
@@ -185,15 +185,16 @@ To choose the address yourself, set `server.host` in the settings file, or the e
    A healthy reply is `{"ok": true, "workers": 1}`. `workers` is the number of worker processes seen in the
    last 30 seconds. With none, the reply is HTTP 503 and nothing will make calls.
 
-3. Open `http://localhost:8000`. The **Flows** screen lists the six samples: **Medical record summary**,
+3. Open `http://localhost:8000`. The **Flows** screen lists the seven samples: **Medical record summary**,
    **Contract file review**, **Compare two medication lists**, **Check an invoice against its order**,
-   **Medical record summary for prior authorization** and **Fax urgency**.
+   **Medical record summary for prior authorization**, **Fax urgency** and
+   **Medical record summary, screened**.
 
 4. Open **Medical record summary**, choose **Test run**, and pick the 24-page sample file,
    `Patient record (short, 24 pages).pdf`. The [Run screen](../guide/run-screen.md) shows the job live.
    Expect it to finish with no rejections.
 
-The eleven sample files are all fictional:
+The fourteen sample files are all fictional:
 
 | File | Pages | Used by |
 |---|---|---|
@@ -204,6 +205,8 @@ The eleven sample files are all fictional:
 | `Purchase order.pdf`, `Delivery note.pdf`, `Invoice.pdf` | 2, 2 and 3 | **Check an invoice against its order** |
 | `Purchase order (text export).txt`, `Delivery note, page 1 (scan).png` | The same order as a text file, and its delivery note's first page as an image | No sample flow; they are there to try a text file and an image as a source |
 | `Prior authorization record (fictional).pdf` | 30 | **Medical record summary for prior authorization** and **Fax urgency** |
+| `Patient record with other pages.pdf` | 16 | **Medical record summary, screened** |
+| `Claim appeal letter.pdf`, `Claim denial notice.pdf` | 2 each | **Medical record summary, screened**, to see a run stop at its gate |
 
 On the real gateway, the 150-page sample file through **Medical record summary** finished in 0:55 with no
 rejections on production limits (measured on the real gateway, November 2026).

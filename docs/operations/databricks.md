@@ -135,7 +135,7 @@ On every start, in this order:
    and complete calls. It keeps existing data.
 2. Copies each model's limits from the settings into the `quota` table. The ledger's running state is kept. A
    model that was taken out of the settings is removed once none of its calls are waiting or in flight.
-3. If the database holds no flows and no files, creates the six sample flows and the eleven sample files. This
+3. If the database holds no flows and no files, creates the seven sample flows and the fourteen sample files. This
    takes a few seconds. The sample flows are created already published, so the
    [public endpoint](../api/README.md) has something to call from the start.
 4. Starts the worker inside the process, unless `worker.enabled` is `false`.
@@ -267,7 +267,7 @@ first. Then deploy the app and check, in this order:
 
 | # | Check | How |
 |---|---|---|
-| 1 | The app starts. | The app's address opens the **Flows** screen, which lists the six sample flows. An import error at start means `requirements.txt` was not installed. |
+| 1 | The app starts. | The app's address opens the **Flows** screen, which lists the seven sample flows. An import error at start means `requirements.txt` was not installed. |
 | 2 | The database is reached and a worker is alive. | `/api/health` answers `{"ok": true, "workers": 1}`. |
 | 3 | The tables are in the engine's own schema. | The start completes. A start that fails while applying the schema means the app's role may not create the schema, or tables and functions in it. |
 | 4 | The timings are in the expected range. | `/api/diag`: compare `database_ms.read_round_trip` and `worker.admission_ms` with [what the hosted application measured](#what-the-hosted-application-measured). |

@@ -172,6 +172,10 @@ The repository holds a flow that uses a gate with a step on each exit and a late
 
 It has three outputs. One of **Urgent note** and **Routine summary** is not written in every run.
 
+One installed sample flow uses a gate as well:
+[**Medical record summary, screened**](flows-screen.md#medical-record-summary-screened). Its gate has nothing
+on the **If** exit, so a run stops there, and a Filter on the line that leaves the **Otherwise** exit.
+
 ## What a gate is not
 
 - It decides for whole steps. It cannot stop a step part of the way through its pages.

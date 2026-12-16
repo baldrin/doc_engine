@@ -23,7 +23,7 @@ If you are new, read [Concepts](../start/concepts.md) first, then follow [Build 
 
 | Page | What it covers |
 |---|---|
-| [Flows screen](flows-screen.md) | The list of flows: creating, importing, opening, duplicating and deleting them, and the six sample flows. |
+| [Flows screen](flows-screen.md) | The list of flows: creating, importing, opening, duplicating and deleting them, and the seven sample flows. |
 | [Flow builder](builder.md) | The complete reference for the builder: top bar, library, canvas, right-hand panel and problems bar; how a flow is saved, exported and put back to its latest version. |
 | [Files screen](files-screen.md) | Every stored file: uploading, and removing files you no longer need. |
 | [Run screen](run-screen.md) | One job, live: progress by step, quota, calls in flight and the event feed; every call of a step with its reply and the request it was sent. |

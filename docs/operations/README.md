@@ -86,7 +86,7 @@ code runs and says nothing about the real gateway.
 
 > **Not yet confirmed:** `duration` capacity mode, the two settings against first-wave cache misses, recovery
 > after a worker process is killed, several hosted instances under load, Opus under heavy load, the time
-> Lakebase takes to wake after it has been idle, image files as input, and two of the sample flows on the real
+> Lakebase takes to wake after it has been idle, image files as input, and one of the sample flows on the real
 > gateway. The table is in [Limits and what is not confirmed](limits.md#not-yet-confirmed-on-the-real-system).
 
 Until data handling has been decided, upload only synthetic files. See

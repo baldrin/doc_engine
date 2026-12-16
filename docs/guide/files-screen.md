@@ -134,7 +134,7 @@ Sample files have no **Remove** button and cannot be removed.
 
 ## The sample files
 
-Eleven fictional files are installed with Document Engine. Every name, date and value in them is invented.
+Fourteen fictional files are installed with Document Engine. Every name, date and value in them is invented.
 
 | File | Type | Pages | Used by |
 |---|---|---|---|
@@ -147,6 +147,9 @@ Eleven fictional files are installed with Document Engine. Every name, date and 
 | `Delivery note.pdf` | PDF | 2 | **Check an invoice against its order**, the **Delivery note** source |
 | `Invoice.pdf` | PDF | 3 | **Check an invoice against its order**, the **Invoice** source |
 | `Prior authorization record (fictional).pdf` | PDF | 30 | **Medical record summary for prior authorization** and **Fax urgency** |
+| `Patient record with other pages.pdf` | PDF | 16 | **Medical record summary, screened** (chosen by default) |
+| `Claim appeal letter.pdf` | PDF | 2 | **Medical record summary, screened**, to see a run stop at its gate |
+| `Claim denial notice.pdf` | PDF | 2 | **Medical record summary, screened**, to see a run stop at its gate |
 | `Purchase order (text export).txt` | Text | | The same purchase order as plain text |
 | `Delivery note, page 1 (scan).png` | Image | 1 | The first page of the same delivery note as a picture |
 
@@ -161,6 +164,11 @@ The short files differ from each other on purpose, so the sample flows have some
 - The invoice, against the order and the delivery note: it bills six standing desk frames where five were
   delivered, prices the monitor arm at 68.50 where the order says 62.50, and adds a delivery and handling
   charge of 45.00 that the order excludes.
+
+`Patient record with other pages.pdf` is a short record as it might arrive by fax. Twelve of its pages are
+record pages. Four are not medical: page 1 is a fax cover sheet, page 7 a billing statement, page 8 a
+separator sheet and page 16 a fax transmission report. None of its pages is an appeal or a denial. The appeal
+letter and the denial notice are about one fictional claim.
 
 The prior authorization record is built to be awkward in the way real records are: it is a fax made up of
 several separate records, and most of its pages print a page number of their own that differs from the page's

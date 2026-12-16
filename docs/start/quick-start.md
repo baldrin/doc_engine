@@ -18,11 +18,11 @@ line. You need the address of a running Document Engine. If nobody has set one u
 
 ## 1. Open a sample flow
 
-Open the application in a browser. The first screen is **Flows**. Six sample flows are installed, each marked
+Open the application in a browser. The first screen is **Flows**. Seven sample flows are installed, each marked
 **Sample**. Choose **Check an invoice against its order**: it is small, at six model calls on its sample
 files, and it uses several files and [value inputs](concepts.md#value-input).
 
-> **Screenshot to add:** `images/flows-screen-samples.png`. The Flows screen with the six sample flow cards, the pointer over "Check an invoice against its order".
+> **Screenshot to add:** `images/flows-screen-samples.png`. The Flows screen with the seven sample flow cards, the pointer over "Check an invoice against its order".
 
 The flow opens in the [flow builder](../guide/builder.md). Read it from left to right:
 

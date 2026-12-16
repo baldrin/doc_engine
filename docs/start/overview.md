@@ -67,7 +67,7 @@ flowchart LR
 The whole job is roughly two hundred model calls. The person who starts it sees each step fill in live, and at
 the end reads a summary in which every statement opens the page it came from.
 
-Six sample flows are installed with the application, each with sample files to run it on:
+Seven sample flows are installed with the application, each with sample files to run it on:
 
 | Sample flow | What it shows |
 |---|---|
@@ -77,6 +77,7 @@ Six sample flows are installed with the application, each with sample files to r
 | **Check an invoice against its order** | Three files and two [value inputs](concepts.md#value-input). The [quick start](quick-start.md) runs this one. |
 | **Medical record summary for prior authorization** | Four extracting steps, then one step per section of the summary, each section returned as its own output |
 | **Fax urgency** | Every page of a fax checked on its own, then one routing decision, both returned as tables |
+| **Medical record summary, screened** | Every page classified first by a cheap model. A [gate](../guide/gates.md) stops the run when a page is a claim appeal or a claim denial. Otherwise only the medical pages are summarized. Not yet run on the real gateway. |
 
 ## Who uses it, and how
 

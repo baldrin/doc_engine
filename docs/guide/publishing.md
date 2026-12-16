@@ -36,7 +36,7 @@ A flow has at most one published version. The badge beside the flow's name in th
 
 On the [Flows screen](flows-screen.md), a flow that has a published version is marked **Published** beside its version number.
 
-> **Note:** The six sample flows are published when they are installed, so the API has something to call from the start.
+> **Note:** The seven sample flows are published when they are installed, so the API has something to call from the start.
 
 ## Save version
 
