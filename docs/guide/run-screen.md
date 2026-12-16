@@ -73,7 +73,7 @@ edited here. Drag the background to move the picture and scroll to zoom.
 
 ### Blocks
 
-Each block is marked **SOURCE**, **STEP** or **OUTPUT**, and shows its name. On a run with one source, the
+Each block is marked **SOURCE**, **STEP**, **OUTPUT** or **GATE**, and shows its name. On a run with one source, the
 source block shows the file's name. On a run with several sources, each source block shows the source's name,
 and the file's name appears when you hover over it.
 
@@ -89,10 +89,15 @@ status, and at the bottom a progress bar.
 | Step | **50 done** | Every call of the step has finished. |
 | Step | **Skipped** | The step had nothing to do, for example because the filter before it kept no pages. |
 | Step | **Failed** | A call of this step failed for good, which ends the run. |
+| Step or output | **Not run** | The block is behind the exit a [gate](gates.md) did not take, or the step it works through did not run. It made no calls. The block is drawn dashed and faded; hover over it for the reason. |
 | Output | **Ready** | The output is complete and can be read on the Results screen. |
+| Gate | **Took If**, or **Took Otherwise** | The gate tested its rule and took that exit. The reason is under the status, and the exit not taken is struck through. A gate makes no call, so it has no progress bar. |
+| Gate | **Neither exit** | The gate could not test its rule: the step before it produced no result, or did not run. Every step behind both exits is **Not run**. |
 
 A spinning mark at the top right of a block means it is running, a green tick means it is done, and a warning
 sign means it failed.
+
+> **Not yet confirmed:** gates have been tested against the fake gateway only.
 
 ### Connections
 
@@ -103,7 +108,10 @@ The label on each connection names the [instruction](instructions.md) and shows 
 | **Map 4 / 1** | **12 / 50 windows**, or **waiting** | The step is applied to [windows](../glossary.md#window) of pages. The two numbers in the title are the window size and the overlap. The second line counts windows done. With a window of one page it counts **pages**. |
 | **Reduce** | **50 → 1**, then **merging 50**, then **50 → 1 done** | The step makes one call over everything the block before it produced. |
 | **Filter** | **9 of 150 kept**, or **waiting** | The step runs only on the items that match the rule. |
-| **Reference** (a dotted line) | **waiting for it**, **ready**, **on every call**, **used** | The block at the start of the line is handed whole to the step on each of its calls. |
+| **Reference** (a dotted line) | **waiting for it**, **ready**, **on every call**, **used**, or **did not run** | The block at the start of the line is handed whole to the step on each of its calls. **did not run** means that block was not run, so the reference is sent empty. |
+| **If · Reduce**, **Otherwise · Map 4 / 1** and the like | As for the instruction, or **exit not taken** | A line that leaves a [gate](gates.md). The label starts with the exit. Its counts are those of the step before the gate, whose data it carries. |
+
+The line into a gate has no label.
 
 While a step is running, the connection into it glows and dots travel along it. A connection that has not
 started is grey, and one that is finished is dimmed. Dotted reference lines do not animate.
@@ -172,7 +180,7 @@ when the run is opened again.
 
 | Run | The card says |
 |---|---|
-| **Run complete** | The number of calls, the number of rejections, the time taken and the cost, then how many outputs are ready, for example **2 outputs ready**. A **Results** button opens the [Results screen](results-screen.md). |
+| **Run complete** | The number of calls, the number of rejections, the time taken and the cost, then how many outputs are ready, for example **2 outputs ready**. When a step did not run, it also counts the outputs that were not written: **2 outputs ready · 1 not written (a step did not run)**. A **Results** button opens the [Results screen](results-screen.md). |
 | **Run failed** | The same figures, then the error that ended the run. The error starts with the name of the step it happened in. |
 | **Run cancelled** | The same figures, then **Cancelled**. |
 
@@ -334,6 +342,9 @@ In these lines, *Name* stands for the name of the block.
 | *Name* **· cut off at max output** | A call finished, but its reply reached the step's maximum output and was cut short. The result is kept and marked on the [Results screen](results-screen.md#truncated-output). |
 | *Name* **· all 50 done** | Every call of a step has finished. |
 | *Name* **· nothing to do** | A step had no items to work on, and was skipped. |
+| *Name* **· took If:** reason, or **· took Otherwise:** reason | A [gate](gates.md) tested its rule and took that exit. The reason gives the rule and how many results met it. |
+| *Name* **· took neither exit:** reason | A gate could not test its rule, because the step before it produced no result. |
+| *Name* **· not run:** reason | A step on the exit a gate did not take, or behind a gate that took neither exit. Steps and outputs further along are marked **Not run** without a line of their own. |
 | *Name* **· ready** | An output is complete. |
 
 ### Trouble and recovery

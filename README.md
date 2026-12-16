@@ -25,7 +25,7 @@ hosted on Databricks Apps with Lakebase in a staging workspace. Measured on the 
 Not yet confirmed on the real system: `ledger.capacity_mode: duration`; `worker.warmup_settle_s` and
 `worker.first_wave_size`; recovery after a worker process is killed (tested against the fake gateway only);
 several hosted instances sharing one database under load; Opus under heavy load; Lakebase waking from
-scale-to-zero; and image files as input. [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
+scale-to-zero; image files as input; and gates (tested against the fake gateway only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
 
 The tests in this repository run against the fake gateway in `fake_gateway/`. Nothing the fake gateway shows
 is evidence about the real gateway. It only shows the code runs.
@@ -106,7 +106,7 @@ The **API** button in the flow builder shows these commands for the flow on the 
 | `fake_gateway/` | A stand-in for the gateway, for development and tests |
 | `client/` | The two outside clients described above |
 | `tools/lakebase_check/` | A small stand-alone app that reports whether a Databricks workspace gives an app what the engine needs. See its [README](tools/lakebase_check/README.md). |
-| `samples/` | `medical-summary/`: the fictional 30-page prior authorization record and its answer key |
+| `samples/` | `medical-summary/`: the fictional 30-page prior authorization record and its answer key. `gate/`: a flow to import that uses a [gate](docs/guide/gates.md) |
 | `scripts/` | `dev_up.sh`: local Postgres, Python environment, `config.yaml`, schema and sample material |
 | `docs/` | The documentation |
 | `tests/` | Unit tests and the end-to-end check. See [Tests](#tests). |
@@ -122,8 +122,8 @@ The modules of `doc_engine/`:
 | `db.py` | The connection to Postgres, and applying the schema |
 | `api.py` | The web application and the addresses the screens use |
 | `public_api.py` | The public endpoint, `/api/v1` |
-| `flows.py` | What a flow is: validation, windows, filter rules, value inputs, the estimate |
-| `planner.py` | Turns a job into tasks as its steps finish; submits and cancels jobs |
+| `flows.py` | What a flow is: validation, windows, filter rules, gates, value inputs, the estimate |
+| `planner.py` | Turns a job into tasks as its steps finish; decides gates and marks the steps that do not run; submits and cancels jobs |
 | `worker.py` | Sends admitted tasks to the model and records the results |
 | `gateway.py` | One call to the gateway, its result and its cost |
 | `prompts.py` | Builds the request for a call, the cached part and the warm-up request included |
@@ -139,8 +139,8 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 60 unit tests
-python tests/e2e.py        # the end-to-end check: 64 checks against the fake gateway
+python -m pytest -q        # 87 unit tests
+python tests/e2e.py        # the end-to-end check: 82 checks against the fake gateway
 ```
 
 The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and

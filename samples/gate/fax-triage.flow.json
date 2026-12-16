@@ -1,0 +1,106 @@
+{
+ "name": "Fax triage with a gate",
+ "description": "Checks every page of a fax for a request for urgent handling. A gate then sends the fax down one of two branches, and a last step writes one routing slip from whichever branch ran.",
+ "graph": {
+  "inputs": [],
+  "nodes": [
+   {
+    "id": "fax",
+    "type": "source",
+    "position": {"x": 40, "y": 320},
+    "data": {"title": "Fax", "kind": "single", "default_document": "doc_sample_pa_record"}
+   },
+   {
+    "id": "pages",
+    "type": "step",
+    "position": {"x": 340, "y": 320},
+    "data": {
+     "title": "Check each page",
+     "system": "You read one page of a faxed prior authorization request. Decide whether this page asks for the request to be processed urgently. A page asks for urgent processing when it has a ticked box, a stamp or a written line that asks for expedited, urgent or rush handling of the request itself. A page that only describes how urgent requests work, or that says the patient is unwell, does not ask for it. When in doubt, answer ROUTINE.",
+     "instructions": "Check this page.",
+     "model": "haiku",
+     "max_tokens": 400,
+     "expected_output": 80,
+     "thinking": "off",
+     "track_pages": true,
+     "output": {
+      "type": "schema",
+      "fields": [
+       {"name": "urgency", "type": "enum", "values": ["URGENT", "ROUTINE"], "description": "Whether this page asks for urgent processing"},
+       {"name": "reason", "type": "string", "description": "What on the page decided it, in a few words"}
+      ]
+     }
+    }
+   },
+   {
+    "id": "gate",
+    "type": "gate",
+    "position": {"x": 660, "y": 150},
+    "data": {"title": "Any page urgent?", "rule": {"field": "urgency", "op": "equals", "value": "URGENT"}, "over": "any"}
+   },
+   {
+    "id": "urgent",
+    "type": "step",
+    "position": {"x": 1000, "y": 40},
+    "data": {
+     "title": "Urgent note",
+     "system": "You are given the page checks of one faxed prior authorization request. At least one page asks for urgent processing. Write a short note for the person who takes urgent requests: which pages ask for urgent processing and what each of them shows. Use only what the page checks say.",
+     "instructions": "Write the note in under 120 words.",
+     "model": "sonnet",
+     "max_tokens": 800,
+     "expected_output": 250,
+     "thinking": "off",
+     "track_pages": true,
+     "output": {"type": "text", "fields": []}
+    }
+   },
+   {
+    "id": "routine",
+    "type": "step",
+    "position": {"x": 1000, "y": 260},
+    "data": {
+     "title": "Routine summary",
+     "system": "You are given every page of one faxed prior authorization request that does not ask for urgent processing. Write a short summary for the routine queue: who the request is for, what is asked for, and which pages hold the request form and the supporting notes. Use only what the pages say.",
+     "instructions": "Write the summary in under 200 words.",
+     "model": "sonnet",
+     "max_tokens": 1200,
+     "expected_output": 400,
+     "thinking": "off",
+     "track_pages": true,
+     "output": {"type": "text", "fields": []}
+    }
+   },
+   {
+    "id": "slip",
+    "type": "step",
+    "position": {"x": 1340, "y": 480},
+    "data": {
+     "title": "Routing slip",
+     "system": "You write the routing slip for one faxed prior authorization request. You are given the page checks, and two references: the reference named Urgent note and the reference named Routine summary. Only one of the two was written for this fax. The other is empty, and reads \"(this step produced no output)\". Use the one that has content and ignore the empty one. Start with one line: Queue: URGENT when the Urgent note has content, or Queue: ROUTINE when the Routine summary has content. Then repeat the content of that reference without changing its meaning.",
+     "instructions": "Write the routing slip.",
+     "model": "haiku",
+     "max_tokens": 1500,
+     "expected_output": 450,
+     "thinking": "off",
+     "track_pages": true,
+     "output": {"type": "text", "fields": []}
+    }
+   },
+   {"id": "out_slip", "type": "output", "position": {"x": 1660, "y": 490}, "data": {"title": "Routing slip", "format": "text"}},
+   {"id": "out_urgent", "type": "output", "position": {"x": 1340, "y": 50}, "data": {"title": "Urgent note", "format": "text"}},
+   {"id": "out_routine", "type": "output", "position": {"x": 1340, "y": 270}, "data": {"title": "Routine summary", "format": "text"}}
+  ],
+  "edges": [
+   {"id": "e1", "source": "fax", "target": "pages", "data": {"instruction": "map", "window": 1, "overlap": 0}},
+   {"id": "e2", "source": "pages", "target": "gate", "data": {}},
+   {"id": "e3", "source": "gate", "target": "urgent", "data": {"exit": "if", "instruction": "reduce", "consume": "outputs"}},
+   {"id": "e4", "source": "gate", "target": "routine", "data": {"exit": "otherwise", "instruction": "reduce", "consume": "pages"}},
+   {"id": "e5", "source": "pages", "target": "slip", "data": {"instruction": "reduce", "consume": "outputs"}},
+   {"id": "e6", "source": "urgent", "target": "slip", "data": {"role": "reference"}},
+   {"id": "e7", "source": "routine", "target": "slip", "data": {"role": "reference"}},
+   {"id": "e8", "source": "slip", "target": "out_slip", "data": {}},
+   {"id": "e9", "source": "urgent", "target": "out_urgent", "data": {}},
+   {"id": "e10", "source": "routine", "target": "out_routine", "data": {}}
+  ]
+ }
+}

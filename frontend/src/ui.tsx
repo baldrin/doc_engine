@@ -16,6 +16,7 @@ const P: Record<string, ReactNode> = {
   fold: (<><path d="M4 12a8 8 0 1 0 3-6.2" /><path d="M4 4v4h4" /></>),
   reduce: <path d="M4 5l8 7-8 7M12 12h8" />,
   filter: <path d="M3 5h18l-7 8v6l-4-2v-4z" />,
+  gate: <path d="M3 12h7M10 12l5-6h6M10 12l5 6h6" />,
   flag: <path d="M5 21V4h11l-2 4 2 4H5" />,
   warn: (<><path d="M12 3l10 18H2z" /><path d="M12 10v4M12 17.5v.5" /></>),
   x: <path d="M6 6l12 12M18 6L6 18" />,

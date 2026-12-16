@@ -302,9 +302,11 @@ ORDER BY event_id;
 
 The kinds are `job_submitted`, `job_started`, `step_planned`, `filter_applied`, `task_admitted`,
 `task_progress`, `task_done`, `task_rejected`, `task_retry`, `task_failed`, `task_recovered`,
-`task_late_reply`, `step_done`, `job_done`, `job_failed` and `job_cancelled`. A `task_late_reply` is the reply
-of a call that had already been returned to the queue: the call is kept in `calls`, because it was paid for,
-and changes nothing else.
+`task_late_reply`, `step_done`, `gate_decided`, `step_skipped`, `job_done`, `job_failed` and `job_cancelled`. A
+`task_late_reply` is the reply of a call that had already been returned to the queue: the call is kept in
+`calls`, because it was paid for, and changes nothing else. A `gate_decided` event holds the exit a
+[gate](../guide/gates.md) took and why. A `step_skipped` event holds the reason a step, an output or a gate did
+not run.
 
 ### Calls recovered after a lost worker
 

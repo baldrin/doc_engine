@@ -2,8 +2,14 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 // ---------------------------------------------------------------- types
 
-export type NodeType = "source" | "step" | "output";
+export type NodeType = "source" | "step" | "output" | "gate";
 export type Instruction = "map" | "reduce" | "filter";
+/** The exits of a gate. A line that leaves a gate carries one of them. */
+export type GateExit = "if" | "otherwise";
+export const GATE_EXITS: GateExit[] = ["if", "otherwise"];
+export const EXIT_LABEL: Record<string, string> = { if: "If", otherwise: "Otherwise" };
+/** Where each exit's dot sits on a gate block, from its top. The same in the builder and on the Run screen. */
+export const EXIT_TOP: Record<GateExit, string> = { if: "34%", otherwise: "70%" };
 
 export interface Field {
   name: string;
@@ -29,12 +35,18 @@ export interface Rule {
   op: string;
   value?: any;
 }
-export interface EdgeData {
-  /** "material": what the step works through. "reference": sent whole with every call of the step.
-      "condition": the step runs only if the result of the step this comes from matches `rule`. */
-  role?: "material" | "reference" | "condition";
-  /** For a condition, when the deciding step gave several results: any of them, or every one. */
+/** A gate block: it tests one rule on the result of the step before it and hands that step's data on by one exit. */
+export interface GateData {
+  title: string;
+  rule?: Rule;
+  /** When the step before it gave several results: any of them must match, or every one. */
   over?: "any" | "all";
+}
+export interface EdgeData {
+  /** "material": what the step works through. "reference": sent whole with every call of the step. */
+  role?: "material" | "reference";
+  /** On a line that leaves a gate: the exit it leaves by. */
+  exit?: GateExit;
   instruction?: Instruction;
   window?: number;
   overlap?: number;
@@ -142,6 +154,8 @@ export interface Estimate {
   warmups?: number;
   assumed_filter_ratio?: boolean;
   per_node: Record<string, any>;
+  /** One exit of a gate runs. The totals count the dearer one; this says which, and what each would cost. */
+  gates?: { node_id: string; title: string; counted: GateExit; if: number; otherwise: number }[];
 }
 export interface JobStep {
   node_id: string;
@@ -154,6 +168,10 @@ export interface JobStep {
   items_kept: number | null;
   tasks_total: number;
   tasks_done: number;
+  skip_reason?: string | null;
+  /** For a gate: the exit it took, and why. */
+  gate_exit?: GateExit | null;
+  gate_why?: string | null;
 }
 export interface EngineEvent {
   event_id: number;
@@ -322,11 +340,14 @@ export const INSTRUCTION_COLOR: Record<string, { line: string; text: string; bri
   filter: { line: "#C2570C", text: "var(--ins-filter)", bright: "#FF9A3C" },
   fold: { line: "#6B3FC9", text: "var(--ins-fold)", bright: "#A07CFF" },
   reference: { line: "#7A8494", text: "var(--ins-ref)", bright: "#B6C0CE" },
-  condition: { line: "#A8790B", text: "var(--ins-cond)", bright: "#F2C14E" },
   none: { line: "#9AA3AE", text: "var(--muted)", bright: "#3DD68C" },
 };
 export const isRef = (e: { data?: EdgeData | null }): boolean => e.data?.role === "reference";
-export const isCond = (e: { data?: EdgeData | null }): boolean => e.data?.role === "condition";
+/** The step whose data a line carries: the block it comes from, or the step before the gate it leaves. */
+export function feederId(edges: { source: string; target: string; data?: EdgeData | null }[], gateIds: Set<string>, e: { source: string }): string {
+  if (!gateIds.has(e.source)) return e.source;
+  return edges.find((x) => x.target === e.source && !isRef(x))?.source || e.source;
+}
 
 export function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
@@ -441,14 +462,21 @@ export function placeholdersIn(text: unknown): string[] {
   return typeof text === "string" ? Array.from(text.matchAll(PLACEHOLDER), (m) => valueKey(m[1])).filter(Boolean) : [];
 }
 
+/** The texts of a rule's value, where a {{Name}} may be written. */
+export function ruleValues(rule?: Rule | null): unknown[] {
+  const v = rule?.value;
+  return Array.isArray(v) ? v : [v];
+}
+
 /** The declared inputs a run needs: all of them, or only those read by the blocks in `keep` (a step test). */
 export function inputsFor(graph: Graph, keep?: Set<string> | null): ValueInput[] {
   const declared = (graph.inputs || []).filter((i) => i.name.trim());
   if (!keep) return declared;
   const used = new Set<string>();
   for (const n of graph.nodes) {
-    if (n.type !== "step" || !keep.has(n.id)) continue;
-    [n.data?.system, n.data?.instructions].forEach((t) => placeholdersIn(t).forEach((k) => used.add(k)));
+    if (!keep.has(n.id)) continue;
+    if (n.type === "step") [n.data?.system, n.data?.instructions].forEach((t) => placeholdersIn(t).forEach((k) => used.add(k)));
+    if (n.type === "gate") ruleValues(n.data?.rule).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k)));
   }
   for (const e of graph.edges) {
     if (!keep.has(e.target) || !keep.has(e.source)) continue;

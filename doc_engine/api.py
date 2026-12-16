@@ -753,7 +753,7 @@ def create_app(cfg: Section) -> FastAPI:
         job["graph"] = g["graph"]
         job["steps"] = await db.fetch(
             "SELECT node_id, node_type, title, instruction, model, state, items_in, items_kept, tasks_total, tasks_done, "
-            "started_at, finished_at, skip_reason FROM job_steps WHERE job_id = %s", (job_id,))
+            "started_at, finished_at, skip_reason, gate_exit, gate_why FROM job_steps WHERE job_id = %s", (job_id,))
         job["cost"] = await _job_cost(job_id)
         if events:
             job["events"] = await db.fetch(
@@ -837,8 +837,16 @@ def create_app(cfg: Section) -> FastAPI:
         # "inputs": the documents of this job by input name, in the order the sources are drawn.
         inputs = [{"node_id": n["id"], "input": label[n["id"]], **documents[n["id"]]}
                   for n in flows.sources(job["graph"]) if n["id"] in documents]
+        # "gates": each gate of the flow, the exit it took and why. "exit" is None for one that took neither
+        # (state "skipped"), or that was not reached.
+        order = {nid: i for i, nid in enumerate(flows.topo_order(job["graph"]))}
+        gates = await db.fetch("SELECT node_id, title, state, gate_exit, gate_why, skip_reason FROM job_steps "
+                               "WHERE job_id = %s AND node_type = 'gate'", (job_id,))
+        gates.sort(key=lambda r: order.get(r["node_id"], 0))
         return {"document_id": job["document_id"], "document_name": job["document_name"], "state": job["state"],
                 "multi": multi, "inputs": inputs, "outputs": out,
+                "gates": [{"node_id": g["node_id"], "title": g["title"], "state": g["state"], "exit": g["gate_exit"],
+                           "reason": g["gate_why"] or g["skip_reason"]} for g in gates],
                 "values": [{"name": k, "value": v, "text": flows.render_value(v)}
                            for k, v in (job["input_values"] or {}).items()]}
 

@@ -262,6 +262,10 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
         print(f"per job: {est['calls']} calls, about {est['output_tokens']:,.0f} output tokens, about ${est['cost']:.2f}")
         print(f"total:   {est['calls'] * total_jobs} calls, about {est['output_tokens'] * total_jobs:,.0f} output tokens, "
               f"about ${est['cost'] * total_jobs:.2f}")
+        for g in est.get("gates") or []:
+            # One branch of a gate runs. The figures above count the dearer one.
+            print(f"gate {g['title']}: one exit runs. Counted: {flows.EXIT_LABEL[g['counted']]} "
+                  f"(If about ${g['if']:.2f}, Otherwise about ${g['otherwise']:.2f}).")
         if args.dry_run:
             return 0
         if total_jobs >= int(cfg.server.get("saturating_jobs", 4)) and not args.confirm_saturation:

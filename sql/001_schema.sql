@@ -77,13 +77,13 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS documents jsonb NOT NULL DEFAULT '{}':
 -- The value inputs this job ran with, {input name: value}. Already written into the job's graph.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS input_values jsonb NOT NULL DEFAULT '{}'::jsonb;
 
--- (Further down: job_steps.skip_reason, and the state 'skipped' for a step that did not run because its condition
--- did not hold or what it works through did not run.)
--- One row per step or output node of a job's flow.
+-- (Further down: job_steps.skip_reason, and the state 'skipped' for a step that did not run because it is behind
+-- the exit a gate did not take, or because what it works through did not run.)
+-- One row per source, step, output or gate node of a job's flow.
 CREATE TABLE IF NOT EXISTS job_steps (
     job_id      text NOT NULL REFERENCES jobs ON DELETE CASCADE,
     node_id     text NOT NULL,
-    node_type   text NOT NULL,                   -- source | step | output
+    node_type   text NOT NULL,                   -- source | step | output | gate
     title       text NOT NULL,
     instruction text,                            -- map | reduce | filter (how its input arrives)
     model       text,
@@ -97,8 +97,13 @@ CREATE TABLE IF NOT EXISTS job_steps (
     finished_at timestamptz,
     PRIMARY KEY (job_id, node_id)
 );
--- Why a step or an output did not run: its condition in words, or the step before it that did not run.
+-- Why a step, an output or a gate did not run: the gate that took another exit, or the step before it that did
+-- not run.
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS skip_reason text;
+-- For a gate (node_type 'gate'): the exit it took, 'if' or 'otherwise', and why, in words. Both stay empty when
+-- it took neither exit (state 'skipped'). A gate makes no call; its items are those of the step before it.
+ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS gate_exit text;
+ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS gate_why text;
 
 -- Set when a step's tasks have been created. A step is planned once its input and every reference are done.
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS planned boolean NOT NULL DEFAULT false;

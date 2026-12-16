@@ -79,7 +79,7 @@ Nothing the engine needs is held only in process memory. A process can stop at a
 | `flows`, `flow_versions` | Each flow's working draft and its saved versions |
 | `documents` | Every [file](../glossary.md#file), including its content. Instances share no disk, so files live in the database. |
 | `jobs` | One row per job, with the job's own copy of the flow |
-| `job_steps` | One row per source, step and output of a job: its state and progress |
+| `job_steps` | One row per source, step, output and gate of a job: its state and progress, why it did not run when it was skipped, and for a gate the exit it took |
 | `tasks` | One row per model call to make. The rows in state `ready` are the queue. |
 | `quota` | One row per model: its limits and the ledger's current level. This row is the single authority on what may be sent. |
 | `reservations` | One row per admitted call: what the ledger counts for it while it is in flight |

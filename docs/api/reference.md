@@ -186,9 +186,10 @@ The fields of `progress`:
 |---|---|---|
 | `calls_done` | number | Model calls finished, over all steps |
 | `calls_planned` | number | Model calls planned so far, over all steps |
-| `steps_done` | number | Steps of the flow whose status is `done` |
+| `steps_done` | number | Steps of the flow whose status is `done` or `skipped` |
 | `steps_total` | number | Steps the job has |
 | `steps` | array | One entry per step, in the order the steps run. See below. |
+| `gates` | array | One entry per [gate](../guide/gates.md) of the flow, in the order they are reached. Empty when the flow has none. See below. |
 
 Each entry of `progress.steps`:
 
@@ -196,9 +197,32 @@ Each entry of `progress.steps`:
 |---|---|---|
 | `step` | string | The step's title |
 | `instruction` | string | `map`, `reduce` or `filter`: how the step's input arrives |
-| `status` | string | `waiting`, `running`, `done`, `failed` or `cancelled` |
+| `status` | string | `waiting`, `running`, `done`, `skipped`, `failed` or `cancelled` |
 | `calls_done` | number | Calls of this step that have finished |
 | `calls_planned` | number | Calls of this step planned so far |
+| `reason` | string or null | For a `skipped` step: why it did not run, in words |
+
+A step is `skipped` when it is behind the exit a gate did not take, or when the step it works through did not
+run. It made no calls. A job with skipped steps still ends as `done`.
+
+Each entry of `progress.gates`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `gate` | string | The gate's title |
+| `status` | string | `waiting` until the step before the gate has finished; `done` when the gate took an exit; `skipped` when it took neither; `failed` or `cancelled` when the job ended first |
+| `exit` | string or null | `if` or `otherwise`: the exit the gate took. `null` when it has not decided, or took neither exit. |
+| `reason` | string or null | Why, in words: the rule and how many results met it. For a `skipped` gate, why its rule could not be tested. |
+
+```json
+"gates": [
+  { "gate": "Any page urgent?", "status": "done", "exit": "if",
+    "reason": "Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one" }
+]
+```
+
+> **Not yet confirmed:** gates, and so the `skipped` status and `progress.gates`, have been tested against the
+> fake gateway only.
 
 ```json
 "progress": {
@@ -237,7 +261,8 @@ Returns the outputs of a job whose status is `done`.
 | Field | Type | Meaning |
 |---|---|---|
 | `job_id`, `status`, `flow`, `flow_version`, `finished_at`, `files`, `values` | | As in the status reply |
-| `outputs` | array | One entry per Output block of the flow, in the order they are drawn from top to bottom |
+| `outputs` | array | One entry per Output block of the flow, in the order they are drawn from top to bottom. Every output of the flow is always here, also one that was not written. |
+| `gates` | array | As `progress.gates` in the status reply: the exit each gate took, and why |
 
 Each entry of `outputs`:
 
@@ -248,6 +273,16 @@ Each entry of `outputs`:
 | `text` | string | The text of every item, joined by blank lines. For most flows this is the answer. |
 | `items` | array | The individual results that reached the output. See below. |
 | `table` | object | Present when the feeding step has a schema: `{ "columns": [...], "rows": [ {...} ] }` |
+| `skipped` | boolean | `true` when the output was not written because the step that feeds it did not run. Its `text` is empty and it has no items. |
+| `reason` | string | Present when `skipped` is `true`: why, in words, naming the gate and the exit it took |
+
+A flow with a [gate](../guide/gates.md) runs one of two branches. An output on the other branch is returned with
+`"skipped": true`:
+
+```json
+{ "name": "Routine summary", "format": "text", "text": "", "items": [], "skipped": true,
+  "reason": "Routine summary did not run, because Any page urgent? took its If exit (Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one)" }
+```
 
 Each entry of `items`:
 

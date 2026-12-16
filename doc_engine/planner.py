@@ -133,7 +133,7 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
             ins = model = None
             if n["type"] == "step":
                 e = flows.material_edge(graph, n["id"])
-                ins = flows.edge_data(e, nodes[e["source"]]["type"])["instruction"]
+                ins = flows.edge_data(e, flows.feeder(graph, e, nodes)["type"])["instruction"]
                 model = flows.step_data(n)["model"]
             is_src = n["type"] == "source"
             await conn.execute(
@@ -164,7 +164,7 @@ async def plan_from(conn: psycopg.AsyncConnection, cfg: Section, job: dict, node
     graph = job["graph"]
     nodes = flows.nodes_by_id(graph)
     seen: set[str] = set()
-    # What comes after it by a connection: what works through it, what references it, and the steps it decides for.
+    # What comes after it by a connection: what works through it, what references it, and a gate that tests it.
     for target in [e["target"] for e in flows.outgoing(graph, node_id)]:
         if target in nodes and target not in seen:
             seen.add(target)
@@ -172,62 +172,93 @@ async def plan_from(conn: psycopg.AsyncConnection, cfg: Section, job: dict, node
 
 
 async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, target: dict) -> None:
-    """Plans `target` once: when the node it works through and every node it references are done."""
+    """Plans `target` once: when the node it works through and every node it references are done.
+    A gate is decided here, and a step behind the exit a gate did not take is marked as not run."""
     graph = job["graph"]
     job_id = job["job_id"]
     edge = flows.material_edge(graph, target["id"])
     if edge is None:
         return
     needed = [edge["source"]] + [r["source"] for r in flows.reference_edges(graph, target["id"])]
-    cond = flows.run_condition(graph, target["id"]) if target["type"] == "step" else None
-    waits_for = needed + ([cond["step"]] if cond and cond["step"] not in needed else [])
     cur = await conn.execute(
-        "SELECT node_id, state, planned, items, title, skip_reason FROM job_steps WHERE job_id = %s AND node_id = ANY(%s)",
-        (job_id, waits_for + [target["id"]]))
+        "SELECT node_id, state, planned, items, title, skip_reason, gate_exit, gate_why FROM job_steps "
+        "WHERE job_id = %s AND node_id = ANY(%s)", (job_id, needed + [target["id"]]))
     rows = {r["node_id"]: r for r in await cur.fetchall()}
     mine = rows.get(target["id"])
     # A step that did not run is finished too: what comes after it is settled, not left waiting.
-    if mine is None or mine["planned"] or any(rows.get(n, {}).get("state") not in ("done", "skipped") for n in waits_for):
+    if mine is None or mine["planned"] or any(rows.get(n, {}).get("state") not in ("done", "skipped") for n in needed):
         return
     await conn.execute("UPDATE job_steps SET planned = true WHERE job_id = %s AND node_id = %s", (job_id, target["id"]))
     nodes = flows.nodes_by_id(graph)
-    # Does it run at all? Not when what it works through did not run; not when its condition does not hold.
-    # A reference that did not run does not stop it: the step is handed an empty reference and says so.
-    why = None
-    title = flows.node_title(target)
-
-    def because(row: dict) -> str:
-        """Why a step before this one did not run, traced to the condition that started it."""
-        r = row.get("skip_reason") or ""
-        return r.split(", because ", 1)[1] if ", because " in r else r
-
-    if rows[edge["source"]]["state"] == "skipped":
-        src_row = rows[edge["source"]]
-        why = f"{src_row['title']} did not run" + (f", because {because(src_row)}" if because(src_row) else "")
-    elif cond is not None:
-        decider = rows.get(cond["step"]) or {}
-        said = flows.describe_condition(cond, decider.get("title") or "the deciding step")
-        if decider.get("state") == "skipped":
-            why = (f"{decider.get('title')}, which decides whether {title} runs, did not run"
-                   + (f", because {because(decider)}" if because(decider) else ""))
-        else:
-            ids = [it["task_id"] for it in (decider.get("items") or []) if it.get("task_id")]
-            results: list[Any] = []
-            if ids:
-                cur = await conn.execute("SELECT output_data FROM tasks WHERE task_id = ANY(%s) ORDER BY seq", (ids,))
-                results = [r["output_data"] for r in await cur.fetchall()]
-            if not flows.condition_holds(cond, results):
-                why = f"{title} runs only if {said}, and that was not so"
+    src_row = rows[edge["source"]]
+    why = skip_reason(src_row, flows.is_gate(nodes[edge["source"]]), flows.edge_exit(edge))
     if why is not None:
         await conn.execute(
             "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items = '[]'::jsonb, started_at = clock_timestamp(), "
             "finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s", (why, job_id, target["id"]))
         await emit(conn, "step_skipped", job_id=job_id, node_id=target["id"],
-                   data={"reason": why, "output": target["type"] == "output"})
+                   data={"reason": why, "output": target["type"] == "output", "gate": target["type"] == "gate"})
         await plan_from(conn, cfg, job, target["id"])
         return
-    await plan_target(conn, cfg, job, nodes[edge["source"]], edge, target, list(rows[edge["source"]]["items"] or []),
+    items = list(src_row["items"] or [])
+    if target["type"] == "gate":
+        await decide_gate(conn, cfg, job, target, src_row, items)
+        return
+    # A line that leaves a gate is an ordinary line from the step before the gate: the gate's items are that
+    # step's items, handed on unchanged.
+    await plan_target(conn, cfg, job, flows.feeder(graph, edge, nodes), edge, target, items,
                       {n: list(rows[n]["items"] or []) for n in needed[1:]})
+
+
+def skip_reason(before: dict, is_gate: bool, exit_: str | None) -> str | None:
+    """Why a block does not run, given the row of the block it works through, or None when it runs.
+
+    It does not run when what it works through did not run; when it is behind the exit its gate did not take;
+    or when its gate took neither exit. A reference that did not run does not stop a step: the step is handed
+    an empty reference and says so. `exit_` is the exit the connection leaves a gate by."""
+
+    def because(row: dict) -> str:
+        """Why a step before this one did not run, traced to the gate that started it."""
+        r = row.get("skip_reason") or ""
+        return r.split(", because ", 1)[1] if ", because " in r else r
+
+    if before["state"] == "skipped" and is_gate:
+        return f"{before['title']} took neither exit, because {before.get('skip_reason') or 'its rule could not be tested'}"
+    if before["state"] == "skipped":
+        return f"{before['title']} did not run" + (f", because {because(before)}" if because(before) else "")
+    if is_gate and exit_ != before.get("gate_exit"):
+        took = flows.EXIT_LABEL.get(before.get("gate_exit") or "", "other")
+        return f"{before['title']} took its {took} exit ({before.get('gate_why') or 'its rule decided'})"
+    return None
+
+
+async def decide_gate(conn: psycopg.AsyncConnection, cfg: Section, job: dict, gate: dict, tested: dict,
+                      items: list[dict]) -> None:
+    """The step before a gate has finished: test the rule on its results and take one exit. No call is made.
+
+    With no result to test, neither exit is taken: the gate is marked as not run, and so is every step behind
+    both exits. It is not sent down Otherwise, which would say the rule was tested and not met."""
+    job_id, nid = job["job_id"], gate["id"]
+    ids = [it["task_id"] for it in items if it.get("task_id")]
+    results: list[Any] = []
+    if ids:
+        cur = await conn.execute("SELECT output_data FROM tasks WHERE task_id = ANY(%s) ORDER BY seq", (ids,))
+        results = [r["output_data"] for r in await cur.fetchall()]
+    out = flows.gate_outcome(gate.get("data") or {}, results, tested["title"])
+    if out["exit"] is None:
+        await conn.execute(
+            "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items_in = 0, items = '[]'::jsonb, "
+            "started_at = clock_timestamp(), finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s",
+            (out["why"], job_id, nid))
+        await emit(conn, "step_skipped", job_id=job_id, node_id=nid, data={"reason": out["why"], "output": False, "gate": True})
+    else:
+        await conn.execute(
+            "UPDATE job_steps SET state = 'done', gate_exit = %s, gate_why = %s, items_in = %s, items = %s, "
+            "started_at = clock_timestamp(), finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s",
+            (out["exit"], out["why"], len(items), Jsonb(items), job_id, nid))
+        await emit(conn, "gate_decided", job_id=job_id, node_id=nid,
+                   data={"exit": out["exit"], "why": out["why"], "results": out["results"], "matched": out["matched"]})
+    await plan_from(conn, cfg, job, nid)
 
 
 # What a later step is sent of an earlier call is its text (or its data, when it has no text): see

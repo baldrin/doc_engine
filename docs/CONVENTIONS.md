@@ -9,7 +9,7 @@ docs/README.md                       home: the map of everything
 docs/glossary.md
 docs/start/        overview.md  concepts.md  quick-start.md
 docs/guide/        README.md  build-a-flow.md  flows-screen.md  builder.md  instructions.md  steps.md
-                   several-files.md  value-inputs.md  file-types.md  files-screen.md  test-runs.md
+                   several-files.md  gates.md  value-inputs.md  file-types.md  files-screen.md  test-runs.md
                    run-screen.md  activity-screen.md  results-screen.md  publishing.md
 docs/api/          README.md  reference.md  examples.md
 docs/how-it-works/ README.md  jobs-and-tasks.md  queue-and-priority.md  quota-ledger.md  heavy-load.md
@@ -37,7 +37,7 @@ another page explains, link it. Link terms to `glossary.md#term` where no page e
 - Use the product's words exactly as the screens show them (button and tab names in **bold**).
 - Vocabulary: a **file** is anything uploaded (PDF, image, text file); never call it a document. A file has
   **pages**. Use unit, item, window, step, instruction (Map, Reduce, Filter), flow, job, task, source,
-  reference, value input, as the glossary defines them. The product is called Document Engine.
+  reference, gate, value input, as the glossary defines them. The product is called Document Engine.
 - Say what happens and why it matters before how it is implemented.
 - Tables for options and settings; numbered lists for procedures; code fences with a language for commands,
   JSON and YAML.

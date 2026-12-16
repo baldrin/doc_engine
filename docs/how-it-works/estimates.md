@@ -13,6 +13,7 @@ The flow builder shows, in the bar under its canvas, how many model calls a run 
 - [Tokens per page, by file type](#tokens-per-page-by-file-type)
 - [Cost](#cost)
 - [Before and after a step has real runs](#before-and-after-a-step-has-real-runs)
+- [Gates](#gates)
 - [What the estimate leaves out](#what-the-estimate-leaves-out)
 - [How far to trust it](#how-far-to-trust-it)
 
@@ -103,6 +104,24 @@ What is learned is kept per flow, step, model and thinking level together. This 
 - The learned mean follows recent calls. It is a plain average over the first ten calls and then a moving average, so the figure can shift between runs on different files.
 
 The same learned mean is what the [quota ledger](quota-ledger.md#learned-expected-output-and-duration) counts for a call in flight. A step whose estimate has become accurate is also a step the scheduler handles well.
+
+## Gates
+
+A [gate](../guide/gates.md) runs one of its two branches, and which one is not known before the run. So the estimate does not add the two branches together.
+
+- A gate makes no call. It adds no calls, no tokens and no cost.
+- A step on an exit is sized exactly as if it were connected to the step before the gate: the same items arrive, with the line's own instruction and its own **What each call receives**.
+- A branch is everything that works through an exit: the steps on it, the steps that work through those, and so on. The cost of each branch is added up. The totals count everything outside the gate plus the **dearer** branch. The calls and the tokens in the totals are those of that same branch.
+- A gate inside a branch is handled the same way first, so a branch counts the dearer side of any gate within it.
+- An exit with no line costs nothing.
+
+The estimate with a gate is therefore the most a run should cost. A run that takes the cheaper exit costs less. The builder writes `at most about` before the cost, names the gate, and gives the cost of each exit. `python -m doc_engine load --dry-run` prints one line per gate with the same figures.
+
+One thing is counted high. A step that takes both branches as references is estimated as if both had run, although one of the two references will be empty.
+
+The cost of a finished run is not an estimate. It is the cost of the calls that were made.
+
+> **Not yet confirmed:** gates have been tested against the fake gateway only.
 
 ## What the estimate leaves out
 

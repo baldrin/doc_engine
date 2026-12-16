@@ -15,6 +15,7 @@ word up.
 - [Items](#items)
 - [Instruction](#instruction)
 - [Reference](#reference)
+- [Gate](#gate)
 - [Value input](#value-input)
 - [Output](#output)
 - [Versions and publishing](#versions-and-publishing)
@@ -75,6 +76,14 @@ whole, on every call, to consult. A reference can be the finished answer of anot
 A step that checks each invoice page against the purchase order has the invoice as its input and the order as
 a reference.
 More: [Several files in one flow](../guide/several-files.md).
+
+## Gate
+
+A **gate** is a block that sends a flow one of two ways. It tests one rule on the result of the step before
+it, for example "urgency equals URGENT". When the rule is met, the steps on its **If** exit run. When it is not,
+the steps on its **Otherwise** exit run. A gate makes no model call, and the steps on the exit not taken make
+none either.
+More: [Gates](../guide/gates.md).
 
 ## Value input
 

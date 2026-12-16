@@ -159,6 +159,46 @@ class App:
         return rows[0][0] == 0
 
 
+def gate_graph(op: str = "equals", starve: bool = False) -> dict:
+    """A small flow with a gate whose exit is known in advance, whatever the fake gateway answers.
+
+    Decide can only answer URGENT (its field allows one value), so the rule "route equals URGENT" is always met
+    and "route not_equals URGENT" never is. With `starve`, a filter before Decide keeps nothing, so Decide
+    produces no result and the gate has nothing to test. Yes is on If, No on Otherwise, and Join references both."""
+    def step(nid: str, title: str, y: int, x: int, fields: list[dict] | None = None) -> dict:
+        out = {"type": "schema", "fields": fields} if fields else {"type": "text", "fields": []}
+        return {"id": nid, "type": "step", "position": {"x": x, "y": y}, "data": {
+            "title": title, "model": "haiku", "max_tokens": 200, "expected_output": 40, "thinking": "off",
+            "system": "Answer briefly.", "instructions": "Do the step.", "output": out}}
+
+    def out(nid: str, title: str, y: int) -> dict:
+        return {"id": nid, "type": "output", "position": {"x": 1500, "y": y}, "data": {"title": title, "format": "text"}}
+
+    into_decide = ({"instruction": "filter", "rule": {"field": "kind", "op": "equals", "value": "NEVER"}} if starve
+                   else {"instruction": "reduce"})
+    return {"inputs": [], "nodes": [
+        {"id": "src", "type": "source", "position": {"x": 0, "y": 200}, "data": {"title": "File", "default_document": "doc_sample_trade_po"}},
+        step("first", "First", 200, 300, [{"name": "kind", "type": "enum", "values": ["A"]}]),
+        step("decide", "Decide", 200, 600, [{"name": "route", "type": "enum", "values": ["URGENT"]}]),
+        {"id": "gate", "type": "gate", "position": {"x": 900, "y": 200},
+         "data": {"title": "Urgent?", "rule": {"field": "route", "op": op, "value": "URGENT"}, "over": "any"}},
+        step("yes", "Yes", 60, 1200), step("no", "No", 340, 1200), step("join", "Join", 520, 1200),
+        out("o_yes", "Yes out", 60), out("o_no", "No out", 340), out("o_join", "Join out", 520),
+    ], "edges": [
+        {"id": "e1", "source": "src", "target": "first", "data": {"instruction": "map", "window": 1, "overlap": 0}},
+        {"id": "e2", "source": "first", "target": "decide", "data": into_decide},
+        {"id": "e3", "source": "decide", "target": "gate", "data": {}},
+        {"id": "e4", "source": "gate", "target": "yes", "data": {"exit": "if", "instruction": "reduce"}},
+        {"id": "e5", "source": "gate", "target": "no", "data": {"exit": "otherwise", "instruction": "reduce"}},
+        {"id": "e6", "source": "first", "target": "join", "data": {"instruction": "reduce"}},
+        {"id": "e7", "source": "yes", "target": "join", "data": {"role": "reference"}},
+        {"id": "e8", "source": "no", "target": "join", "data": {"role": "reference"}},
+        {"id": "e9", "source": "yes", "target": "o_yes", "data": {}},
+        {"id": "e10", "source": "no", "target": "o_no", "data": {}},
+        {"id": "e11", "source": "join", "target": "o_join", "data": {}},
+    ]}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true", help="keep the test schema afterwards")
@@ -392,6 +432,114 @@ def main() -> int:
         a.http.post("/api/flows/flow_sample_compare/unpublish").raise_for_status()
         check(a.http.get("/api/v1/flows/compare-two-medication-lists").status_code == 404,
               "a flow that is not published answers 404")
+
+        # ---------------------------------------------------------------- a gate
+        print("a gate")
+
+        def gate_run(graph: dict) -> tuple[dict, dict, dict]:
+            """Runs a graph once. Returns the job, its steps by block id, and its outputs by block id."""
+            r = a.http.post("/api/jobs", json={"graph": graph, "flow_name": "e2e gate", "document_id": "doc_sample_trade_po"})
+            r.raise_for_status()
+            jid = r.json()["job_ids"][0]
+            a.wait_jobs([jid])
+            job = a.http.get(f"/api/jobs/{jid}").json()
+            outs = a.http.get(f"/api/jobs/{jid}/outputs").json()
+            return job, {s["node_id"]: s for s in job["steps"]}, {o["node_id"]: o for o in outs["outputs"]} | {"gates": outs["gates"]}
+
+        def has_text(o: dict) -> bool:
+            return any(it.get("text") or it.get("data") for it in o.get("items", []))
+
+        def calls_of(job: dict, *nodes: str) -> int:
+            return a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND node_id = ANY(%s)", job["job_id"], list(nodes))[0][0]
+
+        probs = a.http.post("/api/validate", json={"graph": gate_graph()}).json()["problems"]
+        check(not [p for p in probs if p["level"] == "error"], "a flow with a gate has no problems", str(probs)[:300])
+        bad = gate_graph()
+        next(n for n in bad["nodes"] if n["id"] == "decide")["data"]["output"] = {"type": "text", "fields": []}
+        probs = a.http.post("/api/validate", json={"graph": bad}).json()["problems"]
+        check(any("needs a schema output" in p["message"] and p["node_id"] == "gate" for p in probs),
+              "a gate after a step with a text output is reported at the gate", str(probs)[:300])
+        est = a.http.post("/api/estimate", json={"graph": gate_graph(), "pages": 2}).json()
+        per = est.get("per_node", {})
+        check(len(est.get("gates") or []) == 1 and est["calls"] == sum(per[n]["calls"] for n in ("first", "decide", "join")) + 1
+              and {per["yes"]["counted"], per["no"]["counted"]} == {True, False},
+              "the estimate says a gate is present and counts one of its two branches", str(est)[:300])
+
+        job, steps, outs = gate_run(gate_graph("equals"))
+        check(job["state"] == "done" and steps["gate"]["state"] == "done" and steps["gate"]["gate_exit"] == "if"
+              and "route is URGENT was so" in (steps["gate"]["gate_why"] or ""),
+              "rule met: the gate takes If and says why", f"{job['state']} {job.get('error')} {steps.get('gate')}")
+        check(steps["yes"]["state"] == "done" and has_text(outs["o_yes"]) and steps["no"]["state"] == "skipped"
+              and "took its If exit" in (steps["no"]["skip_reason"] or ""),
+              "rule met: the step on If runs, and the step on Otherwise is marked as not run with the reason", str(steps.get("no")))
+        check(calls_of(job, "gate", "no") == 0 and calls_of(job, "yes") == 1 and a.steps_exact([job["job_id"]]),
+              "the gate and the branch not taken made no call", f"{calls_of(job, 'gate', 'no')} calls")
+        check(outs["o_no"]["skipped"] is True and "took its If exit" in (outs["o_no"]["skip_reason"] or "") and not outs["o_no"]["items"]
+              and outs["gates"] == [{"node_id": "gate", "title": "Urgent?", "state": "done", "exit": "if", "reason": steps["gate"]["gate_why"]}],
+              "the output on the branch not taken is listed as not written, with the reason", str(outs.get("o_no"))[:300])
+        check(steps["join"]["state"] == "done" and has_text(outs["o_join"]),
+              "a later step that references both branches still runs", str(steps.get("join")))
+        sent = a.http.get(f"/api/jobs/{job['job_id']}/tasks", params={"node_id": "join"}).json()
+        req = a.http.get(f"/api/jobs/{job['job_id']}/tasks/{sent[0]['task_id']}/request").json() if sent else {}
+        check(req.get("matches") is True and "(this step produced no output)" in json.dumps(req),
+              "the reference to the branch not taken is sent empty, and says so", str(req)[:200])
+        # What the step on If was sent is what it would be sent connected to Decide directly: Decide's one output.
+        direct = gate_graph("equals")
+        direct["nodes"] = [n for n in direct["nodes"] if n["id"] != "gate"]
+        direct["edges"] = [e for e in direct["edges"] if e["target"] != "gate" and e["id"] != "e5"]
+        next(e for e in direct["edges"] if e["id"] == "e4").update(source="decide", data={"instruction": "reduce"})
+        direct["nodes"] = [n for n in direct["nodes"] if n["id"] not in ("no", "o_no")]
+        direct["edges"] = [e for e in direct["edges"] if "no" not in (e["source"], e["target"]) and "o_no" != e["target"]]
+        job_d, steps_d, _ = gate_run(direct)
+        shape = "SELECT payload->>'consume', payload->>'instruction', jsonb_array_length(payload->'sources'), pages FROM tasks WHERE job_id = %s AND node_id = 'yes'"
+        check(job_d["state"] == "done" and a.sql(shape, job["job_id"]) == a.sql(shape, job_d["job_id"]),
+              "a step on an exit is sent the same as when it is connected to the step before the gate",
+              f"{a.sql(shape, job['job_id'])} vs {a.sql(shape, job_d['job_id'])}")
+
+        job, steps, outs = gate_run(gate_graph("not_equals"))
+        check(job["state"] == "done" and steps["gate"]["gate_exit"] == "otherwise" and steps["no"]["state"] == "done"
+              and has_text(outs["o_no"]) and steps["yes"]["state"] == "skipped" and outs["o_yes"]["skipped"] is True
+              and "took its Otherwise exit" in (outs["o_yes"]["skip_reason"] or "") and calls_of(job, "yes") == 0
+              and has_text(outs["o_join"]),
+              "rule not met: the gate takes Otherwise, and only that branch runs", f"{job['state']} {steps.get('gate')}")
+
+        job, steps, outs = gate_run(gate_graph("equals", starve=True))
+        check(job["state"] == "done" and steps["decide"]["state"] == "done" and steps["decide"]["tasks_total"] == 0
+              and steps["gate"]["state"] == "skipped" and steps["gate"]["gate_exit"] is None
+              and "produced no result" in (steps["gate"]["skip_reason"] or ""),
+              "no result before the gate: it takes neither exit", f"{job['state']} {job.get('error')} {steps.get('gate')}")
+        check(all(steps[n]["state"] == "skipped" and "took neither exit" in (steps[n]["skip_reason"] or "") for n in ("yes", "no"))
+              and outs["o_yes"]["skipped"] and outs["o_no"]["skipped"] and calls_of(job, "yes", "no", "gate") == 0
+              and steps["join"]["state"] == "done" and has_text(outs["o_join"]) and outs["gates"][0]["exit"] is None,
+              "no result before the gate: both branches are marked as not run, and the rest of the flow still runs",
+              str({n: steps[n]["state"] for n in ("yes", "no", "join")}))
+
+        # The sample file, imported, published and run as a caller would.
+        sample = json.loads((ROOT / "samples" / "gate" / "fax-triage.flow.json").read_text())
+        fid = a.http.post("/api/flows", json=sample).json()["flow_id"]
+        r = a.http.post(f"/api/flows/{fid}/publish")
+        check(r.status_code == 200, "the sample flow with a gate can be imported and published", f"{r.status_code} {r.text[:300]}")
+        r = a.http.post("/api/v1/flows/fax-triage-with-a-gate/jobs", json={"files": {"Fax": "doc_sample_pa_record"}})
+        if check(r.status_code == 202, "a caller starts the flow with a gate", f"{r.status_code} {r.text[:300]}"):
+            jid = r.json()["job_id"]
+            a.wait_jobs([jid])
+            st = a.http.get(f"/api/v1/jobs/{jid}").json()
+            gates = st["progress"].get("gates") or []
+            took = gates[0].get("exit") if gates else None
+            check(st["status"] == "done" and len(gates) == 1 and gates[0]["gate"] == "Any page urgent?" and gates[0]["status"] == "done"
+                  and took in ("if", "otherwise") and "Check each page: urgency is URGENT" in (gates[0].get("reason") or ""),
+                  "the job's status names the gate, the exit it took and why", str(st.get("progress"))[:400])
+            not_run = "Routine summary" if took == "if" else "Urgent note"
+            by_step = {s["step"]: s for s in st["progress"]["steps"]}
+            check(by_step.get(not_run, {}).get("status") == "skipped" and "Any page urgent? took its" in (by_step[not_run].get("reason") or "")
+                  and st["progress"]["steps_done"] == st["progress"]["steps_total"],
+                  "the job's status lists the step on the other exit as skipped, with the reason", str(by_step.get(not_run)))
+            res = a.http.get(f"/api/v1/jobs/{jid}/results").json()
+            by_out = {o["name"]: o for o in res.get("outputs", [])}
+            check(len(by_out) == 3 and by_out[not_run]["skipped"] is True and "Any page urgent? took its" in by_out[not_run].get("reason", "")
+                  and not by_out["Routing slip"]["skipped"] and by_out["Routing slip"]["text"] and res.get("gates") == gates,
+                  "the results hold every output: the branch not taken as not written, and the slip that joins both",
+                  str({k: (v.get("skipped"), v.get("reason")) for k, v in by_out.items()}))
 
         # ---------------------------------------------------------------- a worker that dies mid-run
         print("a worker killed mid-run")

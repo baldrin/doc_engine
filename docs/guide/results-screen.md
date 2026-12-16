@@ -84,6 +84,13 @@ output block in the [builder](builder.md): text or table.
 An output that received nothing reads **This output is empty. No items reached it.** This happens, for
 instance, when a [Filter](instructions.md) before it kept no pages.
 
+When the flow has a [gate](gates.md), one line per gate appears above the outputs: **Gate** *name* **took If**
+(or **took Otherwise**, or **took neither exit**), followed by the reason. An output on the branch that did not
+run still has its tab. It reads **This output was not written.** followed by the reason, which names the gate
+and the exit it took.
+
+> **Not yet confirmed:** gates have been tested against the fake gateway only.
+
 A run started with **Test this step** has a single output, named after the tested step followed by **output**.
 See [Test a single step](test-runs.md#test-a-single-step).
 

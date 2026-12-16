@@ -290,10 +290,13 @@ values: <name> = <value>, ...          (only when the flow has value inputs)
 jobs: <N> interactive + <K> bulk
 per job: <calls> calls, about <tokens> output tokens, about $<cost>
 total:   <calls> calls, about <tokens> output tokens, about $<cost>
+gate <name>: one exit runs. Counted: <If or Otherwise> (If about $<cost>, Otherwise about $<cost>).
 ```
 
 The estimate is the builder's [estimate](../how-it-works/estimates.md): it uses the share each filter kept in
-the flow's most recent run, and each file's own tokens per page.
+the flow's most recent run, and each file's own tokens per page. The `gate` line is printed once for each
+[gate](../guide/gates.md) of the flow. One branch of a gate runs, and the figures above it count the dearer one,
+so they are the most a job should cost.
 
 Then, unless it is a dry run, `submitted N job(s)` and a progress line every five seconds with the jobs done,
 the calls that succeeded, the rejections and the calls in flight. When every job has finished it prints
@@ -460,7 +463,8 @@ python tests/e2e.py [--rounds N] [--speed X] [--quota-scale X] [--keep]
 ```
 
 Runs the whole application against the [fake gateway](fake-gateway.md) and checks that it still does what it
-did: the commands, the screens' API, the public endpoint, ten jobs at once, a cancelled job, a killed worker,
+did: the commands, the screens' API, the public endpoint, ten jobs at once, a cancelled job, a flow with a
+[gate](../guide/gates.md) down each of its exits and down neither, a killed worker,
 a gateway that rejects calls, and streamed replies that fail part-way. It is not a command of `python -m doc_engine` and is not collected by
 `pytest`; run it directly.
 

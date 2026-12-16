@@ -10,6 +10,7 @@ This page follows one job from the moment it is submitted to the moment its resu
 - [Submission](#submission)
 - [Steps become tasks](#steps-become-tasks)
 - [Why tasks are planned one step at a time](#why-tasks-are-planned-one-step-at-a-time)
+- [Gates and steps that do not run](#gates-and-steps-that-do-not-run)
 - [Windows](#windows)
 - [References](#references)
 - [Warm-up tasks](#warm-up-tasks)
@@ -70,6 +71,27 @@ Planning happens in the same database transaction that records the last call of 
 
 For the queue this means that a job's later steps join the queue while the job is running, not at the start. [Under heavy load](heavy-load.md) shows what that looks like with ten jobs.
 
+## Gates and steps that do not run
+
+A [gate](../guide/gates.md) is decided at the same moment a step would be planned: when the step before it is done. It creates no task and makes no call.
+
+1. The engine reads the structured results of the step before the gate, one per call of that step.
+2. It tests the gate's rule on each. With **Any result**, the rule is met when at least one matches. With **Every result**, when all match.
+3. It records the exit taken, **If** or **Otherwise**, and the reason in words. The gate is then `done`. The items it hands on are the items of the step before it, unchanged.
+4. Each step on that exit is planned as an ordinary step, from those items, with the instruction and settings of its own line.
+5. Each step on the other exit is marked `skipped`, with a reason that names the gate and the exit it took. No task is created for it.
+
+A skipped step is settled, like a done one, so what comes after it is not left waiting:
+
+- A step or an output that **works through** a skipped step is skipped too, with a reason that leads back to the gate.
+- A step that only **references** a skipped step is planned as usual. That reference is sent empty. This is how two branches join again.
+
+When the step before a gate has no result to test, because it made no calls or did not run, the gate itself is `skipped` and takes neither exit. Every step on both exits is then skipped. When that step fails, the job fails as for any failed step.
+
+A job whose remaining steps are all `done` or `skipped` is `done`.
+
+> **Not yet confirmed:** gates have been tested against the fake gateway only.
+
 ## Windows
 
 A Map step groups consecutive items into windows of a given size, with a given overlap between neighbours. Each window is one call.
@@ -117,10 +139,11 @@ A warm-up is a task like any other: it waits in the same queue, is admitted by t
 | `waiting` | None of its tasks has been admitted yet. Its tasks may not exist yet. |
 | `running` | At least one of its tasks, or its warm-up, has been admitted. |
 | `done` | All its tasks are done. Its output items are fixed. |
+| `skipped` | It did not run: it is behind the exit a gate did not take, or what it works through did not run. It has no tasks, and a reason in words. |
 | `failed` | The job failed before this step was done. |
 | `cancelled` | The job was cancelled before this step was done. |
 
-Sources and outputs have rows too. A source is done from the start. An output is done as soon as the step it shows is done.
+Sources, outputs and gates have rows too. A source is done from the start. An output is done as soon as the step it shows is done, and skipped when that step is skipped. A gate is done when it has taken an exit, and skipped when it took neither. See [Gates and steps that do not run](#gates-and-steps-that-do-not-run).
 
 ### Task
 

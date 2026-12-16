@@ -4,8 +4,8 @@ import {
   Position, ReactFlow, ReactFlowProvider,
 } from "@xyflow/react";
 import {
-  api, AppConfig, EngineEvent, fmtClock, fmtCost, fmtInt, fmtK, fmtSecs, fmtWhen, INSTRUCTION_COLOR, ruleText, Job, modelLabel, navigate, pageRanges, Quota,
-  QuotaModel, useConfig,
+  api, AppConfig, EngineEvent, EXIT_LABEL, EXIT_TOP, feederId, fmtClock, fmtCost, fmtInt, fmtK, fmtSecs, fmtWhen, GATE_EXITS, ruleText, Job, modelLabel,
+  navigate, pageRanges, Quota, QuotaModel, useConfig,
 } from "./lib";
 import { Icon, Link, Modal, toast, TopBar } from "./ui";
 
@@ -13,8 +13,11 @@ import { Icon, Link, Modal, toast, TopBar } from "./ui";
 
 interface NState {
   state: "idle" | "run" | "done" | "failed" | "skipped";
-  /** Why it did not run, when its condition did not hold or what it works through did not run. */
+  /** Why it did not run: it is behind the exit a gate did not take, or what it works through did not run. */
   reason?: string;
+  /** For a gate: the exit it took, and why. */
+  exit?: string;
+  why?: string;
   total: number;
   done: number;
   inflight: number;
@@ -132,11 +135,20 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
       if (n) n.inflight = Math.max(0, n.inflight - 1);
       say(`${title} · a lost call was returned to the queue`, C.orange);
       break;
+    case "gate_decided":
+      if (n) {
+        n.state = "done"; n.exit = d.exit; n.why = d.why;
+        say(`${title} · took ${EXIT_LABEL[d.exit] || d.exit}: ${d.why}`, GATE);
+      }
+      break;
     case "step_skipped":
       if (n) {
         n.state = "skipped"; n.reason = d.reason;
-        // The condition is said once, by the step it belongs to; what follows it is only marked.
-        if (!d.output && !/ did not run/.test(String(d.reason || "").split(", because ")[0])) say(`${title} · not run: ${d.reason}`, C.orange);
+        const first = !/ did not run/.test(String(d.reason || "").split(", because ")[0]);
+        // A gate that could not test its rule says so. The gate's choice is said once, by each step on the exit
+        // it did not take; what follows those steps is only marked.
+        if (d.gate && first) say(`${title} · took neither exit: ${d.reason}`, C.orange);
+        else if (!d.output && first) say(`${title} · not run: ${d.reason}`, C.orange);
       }
       break;
     case "step_done":
@@ -174,11 +186,16 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
   return out;
 }
 const INS = (i: string | null) => (i === "reduce" ? C.teal : i === "filter" ? C.orange : C.blue);
+const GATE = "var(--ins-gate)";
 const modelName = (m: string | null) => (m ? m[0].toUpperCase() + m.slice(1) : "model");
 
 // ---------------------------------------------------------------- canvas
 
-interface RunCtxT { st: RState; cfg: AppConfig | null; docName: string; pages: number; docs: NonNullable<Job["documents"]>; multi: boolean }
+interface RunCtxT {
+  st: RState; cfg: AppConfig | null; docName: string; pages: number; docs: NonNullable<Job["documents"]>; multi: boolean;
+  /** For each gate, the step before it: the step whose data the lines leaving the gate carry. */
+  tested: Record<string, string>;
+}
 const RunCtx = createContext<RunCtxT | null>(null);
 
 function RunNode({ id, type, data }: NodeProps<Node<any>>) {
@@ -219,26 +236,50 @@ function RunNode({ id, type, data }: NodeProps<Node<any>>) {
     </div>
   );
 }
-const nodeTypes = { source: RunNode, step: RunNode, output: RunNode };
+/** A gate on the Run screen: which exit it took, and why. It makes no call, so it has no progress bar. */
+function RunGate({ id, data }: NodeProps<Node<any>>) {
+  const ctx = useContext(RunCtx)!;
+  const n: Partial<NState> = ctx.st.nodes[id] || { state: "idle" };
+  const took = n.state === "done" ? n.exit : undefined;
+  const status = n.state === "idle" ? "Waiting" : n.state === "skipped" ? "Neither exit" : n.state === "failed" ? "Failed" : `Took ${EXIT_LABEL[took || ""] || "an exit"}`;
+  const why = n.state === "skipped" ? n.reason : n.state === "done" ? n.why : `${data.over === "all" ? "every result: " : ""}${ruleText(data.rule)}`;
+  return (
+    <div className={`rnode t-gate ${n.state}`} title={n.state === "skipped" ? `Took neither exit: ${n.reason || ""}` : n.state === "done" ? `Took ${EXIT_LABEL[took || ""] || ""}: ${n.why || ""}` : undefined}
+      style={{ ["--c" as any]: GATE, ["--g" as any]: mix(GATE, 40) }}>
+      <Handle type="target" position={Position.Left} className="rport" isConnectable={false} />
+      <div className="top"><span className="lab" style={{ color: GATE }}>GATE</span></div>
+      <span className="name">{data.title}</span>
+      <div className="row"><span style={{ color: n.state === "idle" ? "var(--faint)" : n.state === "skipped" ? C.orange : n.state === "failed" ? C.red : C.green }}>{status}</span></div>
+      <span className="why">{why}</span>
+      {GATE_EXITS.map((x) => (
+        <span key={x}>
+          <span className={"gate-exit" + (n.state === "done" ? (took === x ? " taken" : " not-taken") : n.state === "skipped" ? " not-taken" : "")} style={{ top: EXIT_TOP[x] }}>{EXIT_LABEL[x].toUpperCase()}</span>
+          <Handle id={x} type="source" position={Position.Right} className="rport" isConnectable={false} style={{ top: EXIT_TOP[x] }} />
+        </span>
+      ))}
+    </div>
+  );
+}
+const nodeTypes = { source: RunNode, step: RunNode, output: RunNode, gate: RunGate };
 
 function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, target, source }: EdgeProps<Edge<any>>) {
   const ctx = useContext(RunCtx)!;
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   const tn = ctx.st.nodes[target];
-  const sn = ctx.st.nodes[source];
-  const cond = data?.role === "condition";     // decides whether the target step runs
-  const ref = data?.role === "reference" || cond;      // neither carries items; both are drawn as a side line
+  // A line that leaves a gate carries the data of the step before the gate: its counts are that step's.
+  const gate = ctx.tested[source] ? ctx.st.nodes[source] : undefined;
+  const sn = ctx.st.nodes[ctx.tested[source] || source];
+  const ref = data?.role === "reference";
   const ins: string | undefined = ref ? undefined : data?.instruction;
-  const color = cond ? "var(--ins-cond)" : ref ? "var(--muted)" : ins ? INS(ins) : C.green;
-  const bright = cond ? "var(--ins-cond)" : ref ? "var(--ins-ref)" : ins === "reduce" ? "var(--ins-reduce)" : ins === "filter" ? "var(--ins-filter)" : "var(--ins-map)";
+  const color = ref ? "var(--muted)" : ins ? INS(ins) : C.green;
+  const bright = ref ? "var(--ins-ref)" : ins === "reduce" ? "var(--ins-reduce)" : ins === "filter" ? "var(--ins-filter)" : "var(--ins-map)";
   const st = !tn ? "idle" : tn.state === "run" ? "run" : tn.state === "done" ? "done" : "idle";
   const active = st === "run";
+  const exit = gate && data?.exit ? `${EXIT_LABEL[data.exit] || data.exit} · ` : "";
+  // The gate has chosen, and not this exit; or it could not test its rule and took neither.
+  const notTaken = !!gate && (gate.state === "skipped" || (gate.state === "done" && gate.exit !== data?.exit));
   let title = "", line = "";
-  if (cond) {
-    title = "Run only if";
-    const rule = `${data?.over === "all" ? "every " : ""}${ruleText(data?.rule)}`;
-    line = sn?.state === "skipped" ? "not decided" : sn?.state !== "done" ? rule : tn?.state === "skipped" ? `${rule}: no` : `${rule}: yes`;
-  } else if (ref) {
+  if (ref) {
     title = "Reference";
     line = sn?.state === "skipped" ? "did not run" : sn?.state !== "done" ? "waiting for it" : st === "idle" ? "ready" : st === "run" ? "on every call" : "used";
   } else if (ins === "map") {
@@ -252,6 +293,7 @@ function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
     title = "Filter";
     line = tn?.kept != null ? `${fmtInt(tn.kept)} of ${fmtInt(sn?.total ?? 0)} kept` : "waiting";
   }
+  if (notTaken) line = "exit not taken";
   return (
     <>
       <BaseEdge id={id} path={path} style={{ stroke: st === "idle" ? "var(--line-2)" : color, strokeWidth: ref ? 1.75 : 2, strokeDasharray: ref ? "2 6" : undefined, opacity: st === "done" ? 0.7 : 1, filter: active && !ref ? `drop-shadow(0 0 4px ${color})` : "none" }} />
@@ -272,7 +314,7 @@ function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
             borderColor: st === "run" ? color : st === "done" ? mix(color, 60) : "var(--line-2)",
             boxShadow: st === "run" ? `0 0 14px ${mix(color, 33)}` : "none",
           }}>
-            <span className="t" style={{ color: bright }}>{title}</span>
+            <span className="t" style={{ color: bright }}>{exit ? <span style={{ color: GATE }}>{exit}</span> : null}{title}</span>
             <span className="s">{line}</span>
           </div>
         </EdgeLabelRenderer>
@@ -662,7 +704,12 @@ function RunInner({ jobId }: { jobId: string }) {
   }, [quota]); // eslint-disable-line
 
   const rfNodes = useMemo(() => (job?.graph?.nodes || []).map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data || {}, draggable: false, selectable: false })), [job]);
-  const rfEdges = useMemo(() => (job?.graph?.edges || []).map((e) => ({ id: e.id, source: e.source, target: e.target, type: "run", data: e.data || {} })), [job]);
+  const rfEdges = useMemo(() => (job?.graph?.edges || []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.data?.exit || null, type: "run", data: e.data || {} })), [job]);
+  const tested = useMemo(() => {
+    const gates = new Set((job?.graph?.nodes || []).filter((n) => n.type === "gate").map((n) => n.id));
+    const edges = job?.graph?.edges || [];
+    return Object.fromEntries([...gates].map((g) => [g, feederId(edges, gates, { source: g })]));
+  }, [job]);
 
   if (!job || !shown || !st) {
     return (
@@ -708,7 +755,7 @@ function RunInner({ jobId }: { jobId: string }) {
   const notWritten = outputNodes.filter((n) => shown.nodes[n.id]?.state === "skipped").length;    // their step did not run
   const outputs = outputNodes.length - notWritten;
   const multi = Object.keys(job.documents || {}).length > 1;
-  const ctx: RunCtxT = { st: shown, cfg, docName: job.document_name, pages: job.pages, docs: job.documents || {}, multi };
+  const ctx: RunCtxT = { st: shown, cfg, docName: job.document_name, pages: job.pages, docs: job.documents || {}, multi, tested };
 
   const cancel = async () => {
     if (!window.confirm("Cancel this run? Calls already sent will finish and be paid for; their replies are not used.")) return;

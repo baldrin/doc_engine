@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { api, fmtSecs, fmtWhen, Job, navigate, pageRanges } from "./lib";
+import { api, EXIT_LABEL, fmtSecs, fmtWhen, Job, navigate, pageRanges } from "./lib";
 import { Icon, Link, toast, TopBar } from "./ui";
 
 interface OutItem { pages: number[]; text: string | null; data: any; truncated: boolean; input: string | null }
@@ -24,7 +24,9 @@ function PageView({ doc, page }: { doc: Input; page: number }) {
 /** A page of one of the job's documents: which input, and the page number. */
 interface Ref { input: string; page: number }
 interface Output { node_id: string; title: string; state: string; format: string; items: OutItem[]; table: { columns: string[]; rows: Record<string, any>[] } | null }
-interface Outputs { document_id: string; document_name: string; state: string; multi: boolean; inputs: Input[]; outputs: Output[]; values?: { name: string; text: string }[] }
+/** A gate of the flow: the exit it took ("if", "otherwise", or none) and why. */
+interface GateResult { node_id: string; title: string; state: string; exit: string | null; reason: string | null }
+interface Outputs { document_id: string; document_name: string; state: string; multi: boolean; inputs: Input[]; outputs: Output[]; values?: { name: string; text: string }[]; gates?: GateResult[] }
 
 // [p. 12], [pp. 12-14], with several files [Invoice p. 2], and more than one in a bracket: [p. 8; p. 22],
 // [Invoice p. 2, Order p. 5].
@@ -257,6 +259,13 @@ export default function Results({ jobId }: { jobId: string }) {
           ) : null}
           {data?.values?.length ? (
             <div className="vals"><span>Ran with</span>{data.values.map((v) => <span className="pill gray" key={v.name} title={`${v.name}: ${v.text}`}>{v.name}: {v.text}</span>)}</div>
+          ) : null}
+          {data?.gates?.some((g) => g.state === "done" || g.state === "skipped") ? (
+            <div className="gates-took">
+              {data.gates.filter((g) => g.state === "done" || g.state === "skipped").map((g) => (
+                <span key={g.node_id}>Gate <b>{g.title}</b> {g.exit ? <>took <b>{EXIT_LABEL[g.exit] || g.exit}</b></> : <>took <b>neither exit</b></>}{g.reason ? `: ${g.reason}.` : "."}</span>
+              ))}
+            </div>
           ) : null}
           {data && data.outputs.length > 1 ? (
             <div className="out-tabs" role="tablist">

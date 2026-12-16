@@ -103,6 +103,13 @@ times. See [Build a flow](guide/build-a-flow.md).
 
 An instruction shown in the library as coming later. It is not built.
 
+## Gate
+
+A block that sends a flow one of two ways. It tests one rule on the result of the [step](#step) before it and
+takes its **If** exit when the rule is met, its **Otherwise** exit when it is not. It makes no [call](#call)
+and hands on that step's data unchanged. The steps behind the exit not taken do not run. See
+[Gates](guide/gates.md).
+
 ## Gateway
 
 The model endpoint the engine calls: the Databricks AI Gateway, which serves the Claude models and enforces

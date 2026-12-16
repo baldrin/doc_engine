@@ -172,6 +172,7 @@ The dialog is the same, with these differences:
 | **Values** | Only the value inputs that this part of the flow uses. |
 | Estimate | For this part of the flow only. |
 | The job's label | **Step test: step name** |
+| A step behind a [gate](gates.md) | The line under the title adds that a gate comes before the step. The gate is tested as in a full run, so the step runs only if the gate takes the exit that leads to it. Otherwise the run finishes, the step is marked **Not run**, and the output says that it was not written and why. |
 
 Because the steps after the tested step do not run, the flow's own outputs are not produced. Instead the run
 ends in one output named after the step, **step name output**, which holds what the step returned: as a table

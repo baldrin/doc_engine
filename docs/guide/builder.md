@@ -89,6 +89,8 @@ The figures for each step are in the panel on the right when no block is selecte
 
 The estimate is worked out from each step's settings, and from real calls once a step has run: after a step has made three real calls, its measured output size replaces the **Expected output tokens per call** setting. A Filter is assumed to keep a quarter of its items until the flow has run once. The **calls** figure counts the calls that do the flow's work. Small warm-up calls, which store a long prompt for reuse, are not in that figure; their cost is in the cost figure, and the flow panel shows their number. [Estimates](../how-it-works/estimates.md) explains the calculation.
 
+When the flow has a [gate](gates.md), only one of the gate's two branches runs, and which one is not known before the run. The estimate then counts everything before the gate and the dearer branch. The line reads `at most about $0.30 · 1 gate, dearer branch counted · …`, and the flow panel says what each exit would cost.
+
 The estimate is recalculated a moment after anything that changes the flow's meaning. Moving blocks does not change it.
 
 ### Validate
@@ -144,29 +146,36 @@ The instructions are not blocks. An instruction belongs to the connection into a
 
 Applying an instruction from the library resets **What each call receives** to the default for that instruction. [Instructions](instructions.md) explains each one.
 
+### Branching
+
+| Item | What it adds |
+|---|---|
+| **Gate: If / Otherwise** | A gate block named **Gate**, with an empty rule and **Any result**. A gate tests one rule on the result of the step before it and sends the flow out by its **If** exit or its **Otherwise** exit. See [Gates](gates.md). |
+
 ### Output
 
 | Item | What it adds |
 |---|---|
 | **Output** | An output block named **Output**, shown as text. |
 
-> **Screenshot to add:** `images/builder-library.png`. The library panel alone: the Search blocks field, the groups Sources, Steps, Instructions (Map, Fold with the "Soon" chip, Reduce, Filter) and Output, and the hint at the bottom about dragging and the "/" key.
+> **Screenshot to add:** `images/builder-library.png`. The library panel alone: the Search blocks field, the groups Sources, Steps, Instructions (Map, Fold with the "Soon" chip, Reduce, Filter), Branching and Output, and the hint at the bottom about dragging and the "/" key.
 
 ## The canvas
 
 ### Blocks
 
-Each block shows its kind in small capitals (**SOURCE**, **STEP**, **OUTPUT**; a selected step reads **STEP · SELECTED**), its name, and a row of chips:
+Each block shows its kind in small capitals (**SOURCE**, **STEP**, **OUTPUT**, **GATE**; a selected step reads **STEP · SELECTED**), its name, and a row of chips:
 
 | Block | Chips |
 |---|---|
 | Source | The number of pages, or **No file**; then **PDF**, **Image** or **Text**. When the flow has one source, the block is headed by the file's name. When it has several, it is headed by the source's own name, and the file's name is the first chip. |
 | Step | The model; **Text out** or **Schema:** followed by the first field's name; and **Thinking low**, **medium** or **high** when thinking is on. |
 | Output | **Text** or **Table**. |
+| Gate | No chips. Under the name it shows its rule in words, for example `urgency is URGENT`, with `every result:` before it when the gate is set to **Every result**. |
 
-A block with a problem carries a warning sign. A step with a problem shows the problem in place of its chips, for example **Needs a prompt**.
+A block with a problem carries a warning sign. A step or a gate with a problem shows the problem in place of its chips or its rule, for example **Needs a prompt**.
 
-Blocks have connection dots: a source has one on its right, a step has one on each side, an output has one on its left.
+Blocks have connection dots: a source has one on its right, a step has one on each side, an output has one on its left. A gate has one on its left and two on its right, labelled **IF** and **OTHERWISE**.
 
 ### Moving around
 
@@ -187,6 +196,8 @@ What the new connection becomes depends on the two blocks:
 | Step | Step with no input yet | **Reduce**. |
 | Source or step | Step that already has an input | A [reference](several-files.md#references). The builder confirms: *name* **added as a reference for** *step*. |
 | Step | Output | A plain connection. An output has no instruction. |
+| Step | Gate with no line in yet | A plain connection. The gate tests that step's result. If the step has a text output, the builder says that it needs a schema output for the gate's rule to read. |
+| A gate's **IF** or **OTHERWISE** dot | Step with no input yet | **Reduce**, leaving the gate by that exit. The line is an ordinary one: change its instruction on the step's **Input** tab. |
 
 Connections that are not allowed are refused with a short message:
 
@@ -197,6 +208,10 @@ Connections that are not allowed are refused with a short message:
 | **An output takes one input. Remove it first.** | An output collects from exactly one step. |
 | **An output is fed by a step.** | A source cannot be connected straight to an output. |
 | **An output is the end of a flow.** | Nothing can be connected from an output. |
+| **A gate takes one line in. Remove it first.** | A gate tests the result of exactly one step. |
+| **A gate comes after a step with a schema output: its rule tests a field of that step's result.** | A source or another gate cannot be connected to a gate. |
+| **A gate's exit leads to a step. Put a step on the exit, then connect that step onward.** | An exit cannot be connected straight to an output or to another gate. |
+| *Step* **already has an input. A step on a gate's exit works through the gate, so remove its input first.** | A gate cannot be a reference: it has no output of its own. |
 
 ### How connections look
 
@@ -209,6 +224,8 @@ Every connection into a step has a label, and the label is a button: click it to
 | Filter | Dashed, orange | **Filter** | The value the rule compares with, then items in and items kept, for example `report · 24 → ~6`. The `~` means the share kept is still an assumption. |
 | Reference | Dotted, grey | **Reference** | `whole, on every call` |
 | Into an output | Solid, grey | None | A small note with the number of items, for example `1 item` |
+| Into a gate | Solid, grey | None | A small note with the number of items |
+| Out of a gate | As its instruction | The exit, then the instruction, for example **If · Reduce** or **Otherwise · Map 4 / 1** | As its instruction |
 
 ### Selecting
 
@@ -237,8 +254,11 @@ Right-clicking a connection opens a menu headed **Connection**.
 | Item | Shown when | What it does |
 |---|---|---|
 | **Use as the step's input** | The connection is a reference into a step | Makes this connection the one the step works through. The step's previous input becomes a reference. |
-| **Use as a reference** | The connection is the input of a step | Turns the connection into a reference. The step then has nothing to work through until another connection is made its input. |
+| **Use as a reference** | The connection is the input of a step, and does not come from a gate | Turns the connection into a reference. The step then has nothing to work through until another connection is made its input. |
+| **Move to the Otherwise exit**, or **Move to the If exit** | The connection leaves a gate | Moves the line to the gate's other exit. Its instruction and settings stay. |
 | **Delete connection** (Del) | Always | Removes the connection. |
+
+A line that leaves a gate cannot become a reference. When another connection is made the input of a step that was on a gate's exit, the line from the gate is removed.
 
 A connection that becomes a reference keeps its instruction, window, overlap and rule aside, and gets them back when it is made the input again. A reference that has never been the input starts as Map with window 1 and overlap 0 when it comes from a source, and as Reduce when it comes from a step. [Several files in one flow](several-files.md) explains inputs and references.
 
@@ -257,7 +277,7 @@ The shortcuts work when the cursor is not in a text field and no dialog is open.
 
 ### Quick add
 
-Pressing `/` opens the dialog **Add a block**, with the five blocks of the library: **Blank step**, **Classify page type**, **Summarize window**, **Output** and **File: PDF, image or text**. Click one to add it, placed as a clicked library item would be.
+Pressing `/` opens the dialog **Add a block**, with the six blocks of the library: **Blank step**, **Classify page type**, **Summarize window**, **Gate: If / Otherwise**, **Output** and **File: PDF, image or text**. Click one to add it, placed as a clicked library item would be.
 
 ### The empty canvas
 
@@ -267,7 +287,7 @@ A flow with no blocks shows **This flow is empty**, with a reminder of the order
 
 ## The right-hand panel
 
-The right-hand panel shows the settings of what is selected. It has five states.
+The right-hand panel shows the settings of what is selected. It has six states.
 
 ### Nothing selected: the flow panel
 
@@ -276,6 +296,7 @@ The panel is headed **Flow**, with the flow's name and the line **Select a block
 - **Description**, then **Export** and, when the draft differs from the latest version, **Discard changes**. See [the next section](#the-flows-description-export-and-discard-changes).
 - **Inputs**: the editor for the flow's [value inputs](value-inputs.md), under the line **Sent with each run. Use as `{{Name}}` in a prompt or a filter rule.** Each input has a name, a **Type** (**Text**, **Number**, **Choice**, **Yes / no**, **JSON**), a **Default** and a description. A choice input also has its list of choices. **Add an input** adds one; the cross beside a name removes it. The note under each input says whether a run must supply it (**No default: every run must supply it.**) or not (**Used when a run does not supply it.**), and warns when it is **Not used by any step yet.**
 - **Estimate by step**: one row per step, with its number of calls and its estimated cost for the chosen files. The heading shows the number of pages the estimate is for, and the number of files when the flow has several sources. Click a row to select that step. The table appears once every source has a file.
+- When the flow has a [gate](gates.md), one line per gate, for example: **Gate Any page urgent?: one exit runs. If would cost about $0.01, Otherwise about $0.16. The estimate counts Otherwise, the dearer one.** In the table, a step on the branch that is not counted is shown faded and marked **(not counted)**.
 - When the flow has a Filter that has not run yet: **Filters are estimated at 25% until the flow has run.**
 - When a run would send warm-up calls, a line under the table, for example: **Plus 2 cache warm-up calls.** A warm-up call is a small call that stores a long prompt for reuse. Warm-up calls are not in the calls figure; their cost is included. See [Estimates](../how-it-works/estimates.md#cost).
 - The line **Right-click a block for actions.** Its tooltip names three shortcuts: `Del` removes the selection, `F2` renames, and `⌘ D` on a Mac or `Ctrl D` elsewhere duplicates.
@@ -324,7 +345,8 @@ When the step has no input, the tab says how to connect one. Otherwise it shows:
 
 | Control | What it does |
 |---|---|
-| First row | The name of the block the step works through, with the note **Works through this**. |
+| First row | The name of the block the step works through, with the note **Works through this**. For a step on a gate's exit it is the step before the gate, with the note **Works through this, by way of the gate**. |
+| **Leaves** *gate* **by** | Shown for a step on a gate's exit. **If** or **Otherwise**: the exit the line leaves by. The step runs only when the gate takes that exit. |
 | **Instruction** | **Map**, **Reduce** or **Filter**. **Filter** is unavailable when the input comes straight from a source; its tooltip then reads **A filter reads a field from an earlier step**. A line under the control says what the chosen instruction does: **One call per window of consecutive items.**, **One call that receives every item at once.**, or **Keeps the items whose earlier output matches the rule, then makes one call per kept item.** |
 | **Window size**, **Overlap** | Map only. How many consecutive items each call receives, and how many of them are shared with the next call. **Overlap** stays below **Window size**: it cannot be typed higher, and lowering **Window size** lowers it too when needed. When the chosen file fits in one window, a line reads **This file fits in one call. These settings apply to longer files.** See [Map](instructions.md#map). |
 | **Keep items where** | Filter only. The rule: a field of the earlier step's schema output, a comparison, and a value. Under it, **Or compare with a flow input:** offers a button for each value input. When the earlier step has no schema output, a warning says that it needs one for a filter to read. See [Filter](instructions.md#filter). |
@@ -341,11 +363,26 @@ The panel is headed **Output**. Under the name, one line reads **Collects what**
 | Name | The name of this output. Results are listed under it. |
 | **Show as** | **Text** shows each item as text. **Table** shows the items as rows. The note under it reads **A table needs the step before it to have a schema output.** |
 
+### A gate selected
+
+The panel is headed **Gate**. Under the name, one line reads **Tests the result of** *step***, then hands its data on by one exit**, or **Not connected yet**. [Gates](gates.md) explains each setting.
+
+| Control | What it does |
+|---|---|
+| Name | The name of this gate. Reasons on the Run and Results screens use it. |
+| **Take the If exit when** | The rule: a field of the schema of the step before the gate, a comparison, and a value. It is the same editor as a Filter's **Keep items where**, with **Or compare with a flow input:** under it. Table fields are not offered. When the step before the gate has no schema output, a warning says so. |
+| **When** *step* **gave several results** | **Any result**: **If** is taken when at least one result matches. **Every result**: only when all of them match. |
+| **Exits** | One row for **If** and one for **Otherwise**, each naming the steps on it, or **No step: nothing runs on this side**. |
+| The estimate line | For the chosen file: what each exit would cost, and which one the flow's estimate counts. |
+
+A gate has no **Test this step**. At the bottom is **Done**.
+
 ### A connection selected
 
 Selecting a connection shows the block the connection goes into:
 
 - a connection into a step shows that step's panel on the **Input** tab, where the instruction and its settings are;
+- a connection into a gate shows the gate's panel;
 - a connection into an output shows the output's panel.
 
 While a connection into a step is selected, the instructions in the library apply to that step's input.

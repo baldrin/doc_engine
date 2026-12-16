@@ -42,6 +42,9 @@ given use.
 | Blocks in one flow | 500 | Fixed in the code | The flow is not saved, estimated or run: `The flow has N blocks and M connections. The most a flow can have is 500 blocks and 2000 connections.` |
 | Connections in one flow | 2,000 | Fixed in the code | The same message. |
 | **Max output tokens** of a step | 128,000 | Fixed in the code | The flow cannot be saved as a version, published or run: `<step> has Max output tokens above 128,000, the most a step can ask for.` |
+| Lines into a [gate](../guide/gates.md) | One, from a step with a schema output | Fixed in the code | The flow cannot be saved as a version, published or run: `<gate> has 2 lines in. A gate takes one, from the step whose result it tests.` |
+| Exits of a gate | Two: **If** and **Otherwise** | Fixed in the code | A line that names any other exit is reported: `The line from <gate> to <step> does not say which exit it leaves by.` |
+| Rules in a gate | One | Fixed in the code | See [What is not built](#what-is-not-built). |
 
 ### Runs
 
@@ -90,6 +93,10 @@ still make a request larger than 16 MB if its pages are heavy, and the job then 
 - **Fold**. The instructions are Map, Reduce and Filter. A flow that uses Fold is refused:
   `Fold is not available yet. Use Map or Reduce.`
 - Adaptive reduce.
+- More in a [gate](../guide/gates.md) than one rule and two exits: rules joined by "and" or "or", a third exit, a
+  rule that tests a value input by itself, a gate on a reference line, and several lines into one gate.
+- The **Run only if** connection. The gate block replaced it. A flow that still holds one is refused:
+  `This flow has a "Run only if" connection, which the gate block has replaced.`
 - Batches of files as one source: the same flow on each of N files in one submission.
 - Comments.
 - A shared block library.
@@ -218,6 +225,7 @@ against the [fake gateway](fake-gateway.md), which shows that the code runs and 
 | Lakebase waking after it has scaled to zero | The staging database scales to zero after 30 minutes idle. The time it takes to wake has not been measured. |
 | Image files as input | Not run through a flow on the real gateway. |
 | Text files as sources | Pass against the fake gateway. No result on the real gateway is recorded. |
+| [Gates](../guide/gates.md): the exit taken, steps that do not run, outputs not written, and the estimate with a gate | Pass against the fake gateway. Not run on the real gateway. |
 | `LISTEN/NOTIFY` on Lakebase | No result is recorded. The engine works without it, on timed checks. |
 | Uploads of large files through Databricks Apps | No result is recorded. The [check application](databricks.md#the-check-application) tests 10, 50 and 200 MB. |
 | The status codes the gateway returns for a wrong token, address or model name | Not observed. |

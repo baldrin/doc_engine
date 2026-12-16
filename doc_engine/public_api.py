@@ -336,13 +336,16 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         job = await db.fetchone(
             """SELECT j.job_id, j.flow_name, j.flow_version, j.state, j.priority, j.label, j.error, j.graph, j.documents,
                       j.document_id, j.document_name, j.pages, j.input_values, j.submitted_at, j.started_at, j.finished_at,
-                      coalesce(s.planned, 0) AS planned, coalesce(s.done, 0) AS done, s.steps
+                      coalesce(s.planned, 0) AS planned, coalesce(s.done, 0) AS done, s.steps, s.gates
                FROM jobs j LEFT JOIN LATERAL (
                    SELECT sum(tasks_total) AS planned, sum(tasks_done) AS done,
                           jsonb_agg(jsonb_build_object('node_id', node_id, 'step', title, 'instruction', instruction,
                                                        'status', state, 'calls_done', tasks_done, 'calls_planned', tasks_total,
                                                        'reason', skip_reason))
-                              FILTER (WHERE node_type = 'step') AS steps
+                              FILTER (WHERE node_type = 'step') AS steps,
+                          jsonb_agg(jsonb_build_object('node_id', node_id, 'gate', title, 'status', state,
+                                                       'exit', gate_exit, 'reason', coalesce(gate_why, skip_reason)))
+                              FILTER (WHERE node_type = 'gate') AS gates
                    FROM job_steps WHERE job_id = j.job_id) s ON true
                WHERE j.job_id = %s""", (job_id,))
         if job is None:
@@ -354,7 +357,12 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         docs = planner.job_documents(job)
         # The steps in the order they run. Their number is known from the start, unlike the number of calls.
         by_id = {s["node_id"]: s for s in (job.get("steps") or [])}
-        steps = [{k: v for k, v in by_id[n].items() if k != "node_id"} for n in flows.topo_order(job["graph"]) if n in by_id]
+        order = flows.topo_order(job["graph"])
+        steps = [{k: v for k, v in by_id[n].items() if k != "node_id"} for n in order if n in by_id]
+        # Each gate of the flow: the exit it took ("if" or "otherwise") and why. A gate that has not been reached
+        # is "waiting" with no exit; one that took neither exit is "skipped", with the reason.
+        gate_by = {g["node_id"]: g for g in (job.get("gates") or [])}
+        gates = [{k: v for k, v in gate_by[n].items() if k != "node_id"} for n in order if n in gate_by]
         return {
             "job_id": job["job_id"], "status": job["state"], "flow": job["flow_name"], "flow_version": job["flow_version"],
             "priority": job["priority"], "label": job["label"],
@@ -362,7 +370,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             # Calls are planned as earlier steps finish, so "planned" grows while a job runs.
             "progress": {"calls_done": int(job["done"]), "calls_planned": int(job["planned"]),
                          "steps_done": sum(1 for s in steps if s["status"] in ("done", "skipped")), "steps_total": len(steps),
-                         "steps": steps},
+                         "steps": steps, "gates": gates},
             "error": job["error"],
             "files": [{"input": flows.node_title(n), "file_id": docs[n["id"]]["document_id"], "name": docs[n["id"]]["name"],
                        "kind": docs[n["id"]].get("kind") or "pdf", "pages": docs[n["id"]]["pages"]}
@@ -400,7 +408,9 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             outs.append(entry)
         st = status_of(job, base_url(request))
         return J({"job_id": job_id, "status": "done", "flow": st["flow"], "flow_version": st["flow_version"],
-                  "finished_at": st["finished_at"], "files": st["files"], "values": st["values"], "outputs": outs})
+                  "finished_at": st["finished_at"], "files": st["files"], "values": st["values"],
+                  # The exit each gate took and why, as in the job's status: it explains a skipped output.
+                  "gates": st["progress"]["gates"], "outputs": outs})
 
     @app.post("/api/v1/jobs/{job_id}/cancel")
     async def v1_cancel(job_id: str, request: Request) -> Response:

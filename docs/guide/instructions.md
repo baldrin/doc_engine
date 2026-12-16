@@ -121,6 +121,8 @@ Three things to know:
 
 Filter keeps the items whose earlier output matches a rule, then makes one call per kept item. Use it to spend calls only where they are needed: classify every page with a small, cheap step, then run the careful step only on the pages of one type.
 
+A Filter decides item by item. To decide once for a whole part of the flow, so that some steps run and others do not, use a [gate](gates.md): it holds the same kind of rule.
+
 A Filter reads a field from the output of the step before it. So:
 
 - a Filter is only possible on a connection that comes from a step, not from a source;
