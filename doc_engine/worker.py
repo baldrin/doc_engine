@@ -413,7 +413,9 @@ class Worker:
             refs: list[dict] = []
             for r in payload.get("refs") or []:
                 if r["kind"] == "source":
-                    whole = await self.docs.material(r["document_id"], list(range(1, int(r["pages"]) + 1)), as_pdf, stamp)
+                    # Every page, or the pages its source selects.
+                    ref_pages = list(r.get("page_list") or range(1, int(r["pages"]) + 1))
+                    whole = await self.docs.material(r["document_id"], ref_pages, as_pdf, stamp)
                     refs.append({**r, "material": whole})
                 else:
                     rows = await self.db.fetch(
@@ -424,7 +426,8 @@ class Worker:
             params = prompts.build_request(self.cfg, step=step, model=model, doc_name=doc["name"],
                                            pages=pages, pdf=None, material=material, sources=sources, refs=refs,
                                            input_name=title(src_id) if multi else None,
-                                           instruction=payload.get("instruction"), max_tokens=task["max_tokens"])
+                                           instruction=payload.get("instruction"), max_tokens=task["max_tokens"],
+                                           selected=bool(doc.get("selection")))
             thinking = flows.thinking_label(step["thinking"])
 
         size = prompts.request_bytes(params)

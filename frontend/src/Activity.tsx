@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, Doc, docSize, Flow, fmtClock, fmtInt, fmtWhen, inputsFor, Job, navigate, Quota, useConfig, useInterval, ValueInput } from "./lib";
 import { loadValues, missingValues, saveValues, Values, ValuesForm, valuesToSend } from "./Values";
+import { pagesBlocked, PagesForm, pagesToSend } from "./Pages";
 import { ModelGauges } from "./Run";
 import { Icon, Modal, toast, TopBar } from "./ui";
 
@@ -11,7 +12,8 @@ export default function Activity() {
   const [flows, setFlows] = useState<Flow[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [flowId, setFlowId] = useState("");
-  const [sources, setSources] = useState<{ id: string; title: string; hint?: string }[]>([]);
+  const [sources, setSources] = useState<{ id: string; title: string; hint?: string; data: any }[]>([]);
+  const [typedPages, setTypedPages] = useState<Record<string, string>>({});     // source id -> the pages this run supplies
   const [docBy, setDocBy] = useState<Record<string, string>>({});
   const [needed, setNeeded] = useState<ValueInput[]>([]);       // the chosen flow's value inputs
   const [runs, setRuns] = useState<{ version: number | null; published: boolean } | null>(null);   // which version will run
@@ -47,7 +49,8 @@ export default function Activity() {
       if (stale) return;
       setRuns({ version: f.version, published: f.published });
       setSources(f.graph.nodes.filter((n) => n.type === "source").sort((a, b) => a.position.y - b.position.y)
-        .map((n) => ({ id: n.id, title: n.data?.title || "File", hint: n.data?.default_document })));
+        .map((n) => ({ id: n.id, title: n.data?.title || "File", hint: n.data?.default_document, data: n.data })));
+      setTypedPages({});
       setNeeded(inputsFor(f.graph));
       setValues(loadValues(flowId));
     }).catch(() => { setSources([]); setNeeded([]); });
@@ -63,7 +66,7 @@ export default function Activity() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sources, docs]);
   const missing = missingValues(needed, values);
-  const chosen = sources.length > 0 && sources.every((s) => docBy[s.id]) && missing.length === 0;
+  const chosen = sources.length > 0 && sources.every((s) => docBy[s.id]) && missing.length === 0 && !pagesBlocked(sources, typedPages);
   const active = jobs.some((j) => j.state === "queued" || j.state === "running");
   useInterval(load, active ? 1000 : 4000);
 
@@ -84,7 +87,7 @@ export default function Activity() {
   const submit = async (confirmed = false) => {
     setBusy(true);
     try {
-      await api("/api/jobs", { json: { flow_id: flowId, documents: docBy, values: valuesToSend(needed, values), count: nInt, bulk_count: nBulk, confirm_saturation: confirmed } });
+      await api("/api/jobs", { json: { flow_id: flowId, documents: docBy, pages: pagesToSend(sources, typedPages), values: valuesToSend(needed, values), count: nInt, bulk_count: nBulk, confirm_saturation: confirmed } });
       setConfirm(null);
       saveValues(flowId, values);
       toast(`${nInt + nBulk} job${nInt + nBulk === 1 ? "" : "s"} submitted`);
@@ -185,6 +188,7 @@ export default function Activity() {
                   {docs.map((d) => <option key={d.document_id} value={d.document_id}>{d.name} · {docSize(d)}</option>)}
                 </select></div>
             ))}
+            <PagesForm sources={sources} typed={typedPages} onChange={setTypedPages} />
             <ValuesForm inputs={needed} values={values} onChange={setValues} />
             <div className="grid2">
               <div className="field"><label htmlFor="a-int">Interactive jobs</label>

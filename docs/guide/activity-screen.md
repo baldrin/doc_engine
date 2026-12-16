@@ -139,6 +139,7 @@ a flow outside the builder, or to see how Document Engine shares the quota among
 |---|---|
 | **Flow** | The flow to run. The list holds every flow on the [Flows screen](flows-screen.md), samples included. |
 | **File** | The file the flow reads. A flow with [several sources](several-files.md) shows one field for each source instead, labelled with the source's name. Each entry in the list gives the file's name and its size, such as **12 pages**. |
+| **Pages** | One box for each source set to **Run chooses**: the pages to send, such as `1-5, 9` or `10-`. Left empty, the source's own pages are sent, or every page when it has none. For a source with **Fixed pages** a line shows the pages. Not shown when no source selects pages. See [Page selection](page-selection.md). |
 | **Values** | One field for each [value input](value-inputs.md) the flow declares. Not shown when the flow declares none. |
 | **Interactive jobs** | How many interactive jobs to start. Starts at 1. |
 | **Bulk jobs** | How many bulk jobs to start. Starts at 0. |

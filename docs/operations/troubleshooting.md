@@ -297,6 +297,9 @@ These are answers to a submission, not failures of a job. No job is created.
 | `The flow has N blocks and M connections. The most a flow can have is 500 blocks and 2000 connections.` | The flow is larger than the limit. It cannot be saved, estimated or run. |
 | `<step>: one call would send about N input tokens, and <model> accepts N per minute. ...` | A call of a first step would send more input than the model's `itpm`. |
 | `<file> has N pages and is attached whole to every call of <step>; the limit is 100 pages. Summarize it in a step first and use that step as the reference.` | A [reference](../glossary.md#reference) to a whole file longer than `worker.max_reference_pages`. |
+| `<N> pages of <file> are selected, and they are attached to every call of <step>; the limit is 100 pages. ...` | The same limit, for a source that [selects pages](../guide/page-selection.md): more than `worker.max_reference_pages` pages are selected. Select fewer pages. |
+| `Pages for "<source>": ...`, `Page N was asked for, and <file> has M pages.`, `The pages asked for (...) select no page: ...` | The pages of a source cannot be used on this file: they cannot be read, they name a single page the file does not have, or they leave no page. Correct the pages. See [Page selection](../guide/page-selection.md#what-is-refused). |
+| `The file input "<source>" does not take pages from a run: ...` | Pages were sent for a source that is set to **Every page** or **Fixed pages**. Send none, or set the source to **Run chooses** in the builder. |
 | `Input "<name>" ...` | A [value input](../guide/value-inputs.md) is missing, of the wrong type, not on its list of choices, or `longer than 20,000 characters` (`worker.max_value_chars`). |
 
 ## An upload is refused

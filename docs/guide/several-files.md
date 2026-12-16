@@ -66,6 +66,7 @@ Three properties follow from "whole, on every call":
 - **The step waits.** A step starts only when the block it works through and every block it references have finished.
 - **The cost repeats.** A reference is sent again with every call of the step, and it is not part of the cached opening of the prompt. A large reference on a step with many calls is paid for on every one of them. The step's **Input** tab shows the approximate input tokens per call that its references add, and the estimate includes them.
 - **Size is limited.** A source used as a reference may have at most 100 pages (the setting `worker.max_reference_pages`). See [Limits](#limits).
+- **Selected pages only.** A source that [selects pages](page-selection.md) is attached as those pages only, and the limit counts those pages. The call names the pages that are attached.
 
 A referenced step may not have run, because it is behind the exit a [gate](gates.md) did not take. The step that references it still runs. That reference is then sent empty, with the text `(this step produced no output)`. This is how the two branches of a gate join again: a later step references both, and its prompt says what to do with the empty one. A gate itself cannot be a reference.
 

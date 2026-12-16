@@ -191,7 +191,9 @@ export interface Job {
   document_id: string;
   document_name: string;
   pages: number;
-  documents?: Record<string, { document_id: string; name: string; pages: number }>;
+  /** `pages` is the file's page count. A source that selects pages also has `selection` (the pages sent, as
+   *  ranges), `selected` (how many) and `notes` (a range that was trimmed, or a setting that was not applied). */
+  documents?: Record<string, { document_id: string; name: string; pages: number; kind?: string; selection?: string; selected?: number; pages_asked?: string; notes?: string[] }>;
   input_values?: Record<string, unknown>;
   priority: "interactive" | "bulk";
   state: string;

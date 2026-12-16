@@ -250,12 +250,31 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
         if cannot:
             print("this flow cannot run:\n  " + "\n  ".join(cannot))
             return 1
+        # --pages "1-5, 9" (a flow with one source), or --pages "Source name=1-5, 9" once per source. Only for a
+        # source whose author lets a run choose its pages. Checked here against each file's length.
+        try:
+            bare = [x for x in args.pages if "=" not in x]
+            named = _pairs(args.pages, "--pages", bare_ok=True)
+            if len(bare) > 1 or (bare and named):
+                raise ValueError("--pages: give the pages once, or \"Source name=pages\" for each source, not both.")
+            asked = bare[0] if bare else named
+            chosen = planner.select_documents(flow["graph"], documents, flows.resolve_pages(flow["graph"], asked))
+        except ValueError as e:
+            print(e)
+            return 1
         rows = await db.fetch("SELECT * FROM profiles")
-        est = flows.estimate(flow["graph"], {k: d["pages"] for k, d in documents.items()}, cfg, flow["flow_id"],
+        est = flows.estimate(flow["graph"], {k: planner.sent_count(d) for k, d in chosen.items()}, cfg, flow["flow_id"],
                              {r["profile_key"]: r for r in rows},
                              keep_ratios=await planner.keep_ratios(db, flow["flow_id"]),
-                             page_tokens={k: float(d["page_tokens"]) for k, d in documents.items() if d.get("page_tokens")})
-        print(f"flow: {flow['name']} ({which})   " + "   ".join(f"document: {d['name']} ({d['pages']} pages)" for d in documents.values()))
+                             page_tokens={k: float(d["page_tokens"]) for k, d in documents.items() if d.get("page_tokens")},
+                             # the pages are counted above, against the file itself: nothing is selected again here
+                             selections={k: "" for k in chosen})
+        print(f"flow: {flow['name']} ({which})   " + "   ".join(
+            f"document: {d['name']} ({d['pages']} pages" + (f", sending pages {d['selection']}" if d.get("selection") else "") + ")"
+            for d in chosen.values()))
+        for d in chosen.values():
+            for note in d.get("notes") or []:
+                print(f"note: {note}")
         if values:
             print("values: " + ", ".join(f"{k} = {flows.render_value(v)}" for k, v in values.items()))
         print(f"jobs: {args.jobs} interactive + {args.bulk} bulk")
@@ -299,7 +318,7 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
             job_ids.append(await planner.submit_job(
                 db, cfg, graph=flow["graph"], flow_id=flow["flow_id"], flow_name=flow["name"],
                 flow_version=flow["version"], documents=documents, priority=pr, label=f"{args.label} {pr} {i + 1}".strip(),
-                values=values, values_resolved=True))
+                values=values, values_resolved=True, pages=asked))
         if worker:
             worker.nudge()
         print(f"submitted {len(job_ids)} job(s)")
@@ -415,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="document id; for a flow with several sources repeat as \"Source name=ID\"")
     p.add_argument("--value", action="append", default=[],
                    help="a value input as \"Name=value\"; repeat for each. Inputs left out take their default")
+    p.add_argument("--pages", action="append", default=[],
+                   help="the pages to send, such as \"1-5, 9\" or \"10-\", for a source that lets a run choose; "
+                        "for a flow with several sources repeat as \"Source name=pages\"")
     p.add_argument("--jobs", type=int, default=1, help="interactive jobs")
     p.add_argument("--bulk", type=int, default=0, help="bulk jobs")
     p.add_argument("--label", default="load")

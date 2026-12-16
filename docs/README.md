@@ -31,7 +31,8 @@ For people who build and run flows in the browser.
   [Files](guide/files-screen.md) · [Run](guide/run-screen.md) · [Activity](guide/activity-screen.md) ·
   [Results](guide/results-screen.md)
 - **Building blocks:** [Instructions: Map, Reduce, Filter](guide/instructions.md) · [Steps](guide/steps.md) ·
-  [Several files in one flow](guide/several-files.md) · [Gates](guide/gates.md) ·
+  [Several files in one flow](guide/several-files.md) · [Page selection](guide/page-selection.md) ·
+  [Gates](guide/gates.md) ·
   [Value inputs](guide/value-inputs.md) ·
   [File types](guide/file-types.md)
 - **Running and sharing:** [Test runs](guide/test-runs.md) · [Publishing a flow](guide/publishing.md)

@@ -12,6 +12,7 @@ import {
 import ApiPanel from "./ApiPanel";
 import { Icon, Link, Modal, toast, TopBar } from "./ui";
 import { InputsEditor, loadValues, missingValues, saveValues, Values, ValuesForm, valuesToSend } from "./Values";
+import { PageMode, pagesBlocked, PagesForm, pagesOf, pagesProblem, pagesToSend } from "./Pages";
 
 // ---------------------------------------------------------------- context shared with nodes and edges
 
@@ -75,6 +76,9 @@ function FlowNode({ id, type, data, selected }: NodeProps<FNode>) {
           {multi && doc ? <span className="chip clip" title={doc.name}>{doc.name}</span> : null}
           <span className="chip">{doc ? `${doc.pages} page${doc.pages === 1 ? "" : "s"}` : "No file"}</span>
           {doc ? <span className="chip">{doc.kind === "image" ? "Image" : doc.kind === "text" ? "Text" : "PDF"}</span> : null}
+          {/* Only the pages the source selects leave it. Nothing set: no chip, every page is sent. */}
+          {pagesOf(d).mode === "fixed" ? <span className="chip clip" title={`Only pages ${pagesOf(d).pages} are sent`}>Pages {pagesOf(d).pages}</span> : null}
+          {pagesOf(d).mode === "caller" ? <span className="chip clip" title="The run may choose the pages">{pagesOf(d).pages ? `Pages ${pagesOf(d).pages}, or the run's` : "Pages: the run's choice"}</span> : null}
         </div>
       ) : null}
       {isStep && mine.length ? <span className="needs">{short ? short[0].toUpperCase() + short.slice(1) : mine[0].message}</span> : null}
@@ -1257,7 +1261,8 @@ function BuilderInner({ flowId }: { flowId: string }) {
                     {estimate.gates?.length ? <><span>{estimate.gates.length === 1 ? "1 gate" : `${estimate.gates.length} gates`}, dearer branch counted</span><span className="dot">·</span></> : null}
                     <strong>{fmtInt(estimate.calls)} calls</strong><span className="dot">·</span>
                     <strong>~{fmtK(estimate.output_tokens)} output tokens</strong><span className="dot">·</span>
-                    <span>{multi ? `${sourceNodes.length} files, ${fmtInt(estimate.pages ?? 0)} pages` : `${docs.find((d) => d.document_id === docBy[sourceNodes[0].id])?.name || "the chosen file"}, ${fmtInt(estimate.pages ?? 0)} pages`}</span>
+                    {/* A source that selects pages counts only those: the figure then says "selected". */}
+                    <span>{multi ? `${sourceNodes.length} files, ${fmtInt(estimate.pages ?? 0)}` : `${docs.find((d) => d.document_id === docBy[sourceNodes[0].id])?.name || "the chosen file"}, ${fmtInt(estimate.pages ?? 0)}`}{Object.values(estimate.per_node || {}).some((p: any) => p?.selection) ? " selected pages" : " pages"}</span>
                   </> : <span>…</span>}
                 </span>
               )}
@@ -1289,6 +1294,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 <DocPicker label="File" docs={docs} value={docBy[focusNode.id] || ""} onChange={(id) => setDoc(focusNode.id, id)} onUploaded={(d) => { addDoc(d); setDoc(focusNode.id, d.document_id); }} />
                 <p className="hint">PDF, image or text file.</p>
                 <p className="hint">Used for the estimate and for test runs.</p>
+                <SourcePages key={focusNode.id} data={focusNode.data} doc={docFor(focusNode.id)} update={(p) => updateNode(focusNode.id, p)} />
                 <p className="hint"><Link to="/files">Manage files</Link></p>
               </>
             ) : focusNode?.type === "output" ? (
@@ -1404,6 +1410,43 @@ function BuilderInner({ flowId }: { flowId: string }) {
   );
 }
 
+/** A source's Pages setting: every page, fixed pages, or pages the run may choose. Every line that leaves the
+ *  source carries only the selected pages, under their own page numbers. */
+function SourcePages({ data, doc, update }: { data: any; doc: Doc | null; update: (patch: any) => void }) {
+  const set = pagesOf(data);
+  // "Fixed pages" with nothing written yet is still every page in the flow, so the choice is kept here.
+  const [mode, setMode] = useState<PageMode>(set.mode);
+  const choose = (m: PageMode) => {
+    setMode(m);
+    update(m === "all" ? { pages: "", pages_caller: false } : { pages: set.pages, pages_caller: m === "caller" });
+  };
+  const wrong = pagesProblem(set.pages);
+  const notPdf = doc && doc.kind && doc.kind !== "pdf";
+  return (
+    <div className="field"><span className="label">Pages</span>
+      <div className="seg" role="group" aria-label="Pages">
+        <button aria-pressed={mode === "all"} onClick={() => choose("all")}>Every page</button>
+        <button aria-pressed={mode === "fixed"} onClick={() => choose("fixed")}>Fixed pages</button>
+        <button aria-pressed={mode === "caller"} onClick={() => choose("caller")} title="The run supplies the pages">Run chooses</button>
+      </div>
+      {mode === "all" ? <p className="hint">Every page of the file is sent.</p> : (
+        <>
+          <input className="input" style={{ marginTop: 8 }} aria-label={mode === "caller" ? "Pages when the run gives none" : "Pages"}
+            placeholder={mode === "caller" ? "Every page" : "1-5, 9, 56-60"} value={set.pages}
+            onChange={(e) => update({ pages: e.target.value, pages_caller: mode === "caller" })} />
+          {wrong ? <p className="hint" style={{ color: "var(--warn-text)" }}>{wrong}</p> : null}
+          <p className="hint">{mode === "fixed"
+            ? (set.pages ? "Only these pages are sent, and a run cannot change them." : "Write the pages. Until you do, every page is sent.")
+            : `A run may send its own pages. These are sent when it sends none${set.pages ? "" : ": left empty, that is every page"}.`}</p>
+          <p className="hint">Pages and ranges with commas between them: 1-5, 9, 56-60. Write 10- for page 10 to the end. Pages are sent in the file's order and keep their own page numbers.</p>
+          <p className="hint">PDF files only. An image or a text file is sent whole, and the run says so.</p>
+          {notPdf && set.pages ? <p className="hint" style={{ color: "var(--warn-text)" }}>{doc!.name} is not a PDF, so these pages are not applied to it.</p> : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, onlyTitle, cfg, onClose }: {
   flow: Flow; graph: Graph; saveDraft: () => Promise<void>; docs: Doc[]; docBy: Record<string, string>; setDoc: (sourceId: string, documentId: string) => void;
   addDoc: (d: Doc) => void; only?: string; onlyTitle?: string; cfg: AppConfig | null; onClose: () => void;
@@ -1435,12 +1478,22 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
   const ready = sources.length > 0 && chosen.every(Boolean);
   const documents = Object.fromEntries(sources.map((n) => [n.id, docBy[n.id]]));
   const docKey = JSON.stringify(documents);
+  // The pages this run supplies, for the sources that let a run choose.
+  const [typedPages, setTypedPages] = useState<Record<string, string>>({});
+  const pageSources = sources.map((n) => ({ id: n.id, title: n.data?.title || "File", data: n.data }));
+  const runPages = pagesToSend(pageSources, typedPages);
+  const pagesStop = pagesBlocked(pageSources, typedPages);
+  const pagesKey = JSON.stringify(runPages || {});
   useEffect(() => {
     if (!ready) { setEst(null); return; }
     const pages = Object.fromEntries(sources.map((n, i) => [n.id, chosen[i]!.pages]));
-    api<Estimate>("/api/estimate", { json: { graph, flow_id: flow.flow_id, pages, documents, only_node: only } }).then(setEst).catch(() => setEst(null));
+    // The estimate counts the pages this run will send. It waits a moment while pages are being typed.
+    const t = setTimeout(() => {
+      api<Estimate>("/api/estimate", { json: { graph, flow_id: flow.flow_id, pages, documents, only_node: only, selections: pagesStop ? undefined : runPages } }).then(setEst).catch(() => setEst(null));
+    }, 250);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docKey, only, ready]);
+  }, [docKey, only, ready, pagesKey, pagesStop]);
   const start = async () => {
     setBusy(true);
     try {
@@ -1448,7 +1501,7 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
       saveValues(flow.flow_id, values);
       const r = await api<{ job_ids: string[] }>("/api/jobs", {
         // One test run is never a saturating submission, whatever server.saturating_jobs says.
-        json: { flow_id: flow.flow_id, graph, documents, values: valuesToSend(needed, values), priority, count: 1, only_node: only, label: only ? `Step test: ${onlyTitle}` : "Test run", confirm_saturation: true },
+        json: { flow_id: flow.flow_id, graph, documents, pages: runPages, values: valuesToSend(needed, values), priority, count: 1, only_node: only, label: only ? `Step test: ${onlyTitle}` : "Test run", confirm_saturation: true },
       });
       navigate(`/runs/${r.job_ids[0]}`);
     } catch (e: any) { toast(e.message, true); setBusy(false); }
@@ -1460,6 +1513,7 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
         <DocPicker key={n.id} label={sources.length > 1 ? n.data.title : "File"} docs={docs} value={docBy[n.id] || ""} onChange={(id) => setDoc(n.id, id)}
           onUploaded={(d) => { addDoc(d); setDoc(n.id, d.document_id); }} />
       ))}
+      <PagesForm sources={pageSources} typed={typedPages} onChange={setTypedPages} />
       <ValuesForm inputs={needed} values={values} onChange={setValues} />
       <div className="field"><span className="label">Priority</span>
         <div className="seg">
@@ -1473,12 +1527,13 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
         <strong>{est ? `${fmtInt(est.calls)} calls` : "…"}</strong><span className="dot">·</span>
         <strong>{est ? `~${fmtK(est.output_tokens)} output tokens` : "…"}</strong><span className="dot">·</span>
         <strong>{est ? `${est.gates?.length ? "at most about" : "about"} ${fmtCost(est.cost)}` : "…"}</strong>
+        {est && Object.values(est.per_node || {}).some((p: any) => p?.selection) ? <><span className="dot">·</span><span>{fmtInt(est.pages)} selected pages</span></> : null}
       </div>
       {est?.gates?.length ? <p className="hint">This flow has {est.gates.length === 1 ? "a gate" : `${est.gates.length} gates`}. One branch of a gate runs, and the figures count the dearer one.</p> : null}
       <p className="hint">Calls to {cfg?.gateway || "the gateway"} are billed.</p>
       <div className="foot">
         <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy || !ready || missing.length > 0} title={missing.length ? `Give a value for ${missing.join(", ")}` : ""} onClick={start}><Icon name="play" color="#fff" />{busy ? "Starting…" : "Start"}</button>
+        <button className="btn primary" disabled={busy || !ready || missing.length > 0 || pagesStop} title={missing.length ? `Give a value for ${missing.join(", ")}` : pagesStop ? "Correct the pages first" : ""} onClick={start}><Icon name="play" color="#fff" />{busy ? "Starting…" : "Start"}</button>
       </div>
     </Modal>
   );

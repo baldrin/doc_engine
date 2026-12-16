@@ -90,6 +90,8 @@ For tables of data, such as CSV, remember that a page break can fall between any
 
 Page references are followed on the [Results screen](results-screen.md).
 
+A source can send only some pages of a PDF, such as pages `1-5, 9`. This works for PDF files only: an image or a text file given to such a source is sent whole, and the run says so. See [Page selection](page-selection.md).
+
 ## Limits
 
 | Limit | Value | Notes |

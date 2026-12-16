@@ -63,7 +63,7 @@ async def request_of(cfg: Section, db: Db, docs: DocumentCache, job_id: str, tas
         refs: list[dict] = []
         for r in payload.get("refs") or []:
             if r["kind"] == "source":
-                all_pages = list(range(1, int(r["pages"]) + 1))
+                all_pages = list(r.get("page_list") or range(1, int(r["pages"]) + 1))
                 whole = await docs.material(r["document_id"], all_pages, as_pdf, stamp)
                 refs.append({**r, "material": whole})
                 if whole["kind"] != "text":
@@ -81,7 +81,8 @@ async def request_of(cfg: Section, db: Db, docs: DocumentCache, job_id: str, tas
         params = prompts.build_request(cfg, step=step, model=model, doc_name=doc["name"],
                                        pages=pages, pdf=None, material=material, sources=sources, refs=refs,
                                        input_name=title(src_id) if multi else None,
-                                       instruction=payload.get("instruction"), max_tokens=task["max_tokens"])
+                                       instruction=payload.get("instruction"), max_tokens=task["max_tokens"],
+                                       selected=bool(doc.get("selection")))
 
     rebuilt = prompts.request_bytes(params)
     # A request above this size is refused by the worker before it is sent (worker.Worker._call), though its size

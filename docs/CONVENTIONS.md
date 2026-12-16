@@ -9,8 +9,8 @@ docs/README.md                       home: the map of everything
 docs/glossary.md
 docs/start/        overview.md  concepts.md  quick-start.md
 docs/guide/        README.md  build-a-flow.md  flows-screen.md  builder.md  instructions.md  steps.md
-                   several-files.md  gates.md  value-inputs.md  file-types.md  files-screen.md  test-runs.md
-                   run-screen.md  activity-screen.md  results-screen.md  publishing.md
+                   several-files.md  page-selection.md  gates.md  value-inputs.md  file-types.md  files-screen.md
+                   test-runs.md  run-screen.md  activity-screen.md  results-screen.md  publishing.md
 docs/api/          README.md  reference.md  examples.md
 docs/how-it-works/ README.md  jobs-and-tasks.md  queue-and-priority.md  quota-ledger.md  heavy-load.md
                    prompt-caching.md  failures-and-recovery.md  estimates.md

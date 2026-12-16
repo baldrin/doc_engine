@@ -11,8 +11,9 @@ from typing import Any
 
 import psycopg
 
-from . import flows, prompts
+from . import flows, page_selection, prompts
 from .config import Section, model_cfg
+from .page_selection import PagesError
 from .db import Db, Jsonb
 
 log = logging.getLogger("doc_engine.planner")
@@ -56,6 +57,58 @@ async def resolve_documents(db: Db, graph: dict, by_source: dict[str, str] | Non
     return out
 
 
+DOC_KEYS = ("document_id", "name", "pages", "kind", "page_tokens")
+KIND_WORDS = {"image": "an image", "text": "a text file"}
+
+
+def select_documents(graph: dict, documents: dict[str, dict], specs: dict[str, str] | None) -> dict[str, dict]:
+    """The files of a run as the job keeps them, with each source's page selection worked out against its file.
+
+    `specs` is {source node id: selection as text} (see flows.resolve_pages). A source with nothing set is kept
+    exactly as before. One with a selection gains:
+      "selection"    the pages that are sent, as ranges in the file's order ("1-5, 9")
+      "selected"     how many pages that is
+      "pages_asked"  the selection as it was written
+      "notes"        what the run must say: a range trimmed to the file's length, or a setting not applied
+    "pages" stays the number of pages in the file. A file that is not a PDF is sent whole and gains only the
+    note that says so. PagesError when a selection names a single page the file does not have, or no page."""
+    out: dict[str, dict] = {}
+    for n in flows.sources(graph):
+        d = {k: documents[n["id"]].get(k) for k in DOC_KEYS}
+        spec = str((specs or {}).get(n["id"]) or "").strip()
+        if spec:
+            kind = d.get("kind") or "pdf"
+            if kind != "pdf":
+                d["pages_asked"] = spec
+                d["notes"] = [f"{d['name']} is {KIND_WORDS.get(kind, 'not a PDF')}, so the pages set for it ({spec}) were "
+                              f"not applied and all of it was sent. Pages are selected from PDF files only."]
+            else:
+                try:
+                    sel = page_selection.select(spec, int(d["pages"]), d["name"])
+                except PagesError as e:
+                    raise PagesError(f'Pages for "{flows.node_title(n)}": {e}') from None
+                d.update(selection=page_selection.page_ranges(sel["pages"]), selected=len(sel["pages"]),
+                         pages_asked=spec, notes=sel["notes"])
+        out[n["id"]] = d
+    return out
+
+
+def sent_pages(doc: dict) -> list[int]:
+    """The page numbers of a job's file that leave its source: the selected pages, or every page."""
+    if doc.get("selection"):
+        return page_selection.select(doc["selection"], int(doc["pages"]))["pages"]
+    return list(range(1, int(doc["pages"]) + 1))
+
+
+def sent_count(doc: dict) -> int:
+    return int(doc["selected"]) if doc.get("selection") else int(doc["pages"])
+
+
+def source_items(doc: dict, source_id: str) -> list[dict]:
+    """What a source hands on: one item per page that is sent, each with its own page number in the file."""
+    return [{"pages": [p], "task_id": None, "src": source_id} for p in sent_pages(doc)]
+
+
 class CallTooLarge(ValueError):
     """A planned call would send more input than its model accepts in a minute, so it could never be admitted."""
 
@@ -79,9 +132,12 @@ async def runnable(db: Db, flow_id: str) -> dict | None:
 
 async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, flow_name: str,
                      flow_version: int | None, documents: dict[str, dict], priority: str = "interactive",
-                     label: str = "", values: dict | None = None, values_resolved: bool = False) -> str:
+                     label: str = "", values: dict | None = None, values_resolved: bool = False,
+                     pages: Any = None) -> str:
     """`documents` maps every source node id of the flow to {document_id, name, pages}.
-    `values` holds the flow's value inputs by name; an input left out takes its default."""
+    `values` holds the flow's value inputs by name; an input left out takes its default.
+    `pages` is the page selection the run supplies, for the sources whose author lets a run choose:
+    {source node id or input name: "1-5, 9"}, or the selection alone for a flow with one source."""
     problems = [p for p in flows.validate(graph, list(cfg.models), int(cfg.worker.get("max_value_chars", 20000))) if p["level"] == "error"]
     if problems:
         raise ValueError("this flow cannot run yet: " + "; ".join(p["message"] for p in problems))
@@ -98,13 +154,19 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
     for n in srcs:
         if n["id"] not in documents:
             raise ValueError(f"choose a file for {flows.node_title(n)}")
-    documents = {n["id"]: {k: documents[n["id"]].get(k) for k in ("document_id", "name", "pages", "kind", "page_tokens")}
-                 for n in srcs}
+    # Which pages leave each source: the flow's own entry, or the run's where the flow lets a run choose. Only
+    # these pages are planned, sent and counted. A source with nothing set sends every page, as it always did.
+    documents = select_documents(graph, documents, flows.resolve_pages(graph, pages))
     # A source used as a reference is attached whole to every call of the step that uses it.
     limit = int(cfg.worker.get("max_reference_pages", 100))
     for e in graph.get("edges", []):
-        if flows.is_reference(e) and nodes[e["source"]]["type"] == "source" and documents[e["source"]]["pages"] > limit:
+        if flows.is_reference(e) and nodes[e["source"]]["type"] == "source" and sent_count(documents[e["source"]]) > limit:
             d = documents[e["source"]]
+            if d.get("selection"):
+                raise ValueError(
+                    f"{sent_count(d)} pages of {d['name']} are selected, and they are attached to every call of "
+                    f"{flows.node_title(nodes[e['target']])}; the limit is {limit} pages. "
+                    f"Select fewer pages, or summarize them in a step first and use that step as the reference.")
             raise ValueError(
                 f"{d['name']} has {d['pages']} pages and is attached whole to every call of "
                 f"{flows.node_title(nodes[e['target']])}; the limit is {limit} pages. "
@@ -112,7 +174,8 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
     job_id = flows.new_id("job")
     first = documents[srcs[0]["id"]]
     names = ", ".join(d["name"] for d in documents.values())
-    total_pages = sum(d["pages"] for d in documents.values())
+    total_pages = sum(sent_count(d) for d in documents.values())      # the pages that are sent
+    notes = [note for d in documents.values() for note in d.get("notes") or []]
 
     async def go(conn: psycopg.AsyncConnection) -> None:
         # The files are held until the job is in: a file being removed at this moment is either still there for
@@ -140,13 +203,16 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
                 "INSERT INTO job_steps (job_id, node_id, node_type, title, instruction, model, state, items_in, planned) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 (job_id, n["id"], n["type"], d.get("title") or n["type"].title(), ins, model,
-                 "done" if is_src else "waiting", documents[n["id"]]["pages"] if is_src else None, is_src))
+                 "done" if is_src else "waiting", sent_count(documents[n["id"]]) if is_src else None, is_src))
         await emit(conn, "job_submitted", job_id=job_id,
                    data={"flow": flow_name, "document": names, "pages": total_pages,
                          "priority": priority, "label": label,
-                         "documents": {k: {"name": v["name"], "pages": v["pages"]} for k, v in documents.items()}})
+                         "documents": {k: {"name": v["name"], "pages": v["pages"],
+                                           **({"selection": v["selection"]} if v.get("selection") else {})}
+                                       for k, v in documents.items()},
+                         **({"notes": notes} if notes else {})})
         for n in srcs:                       # every source is ready before anything is planned
-            items = [{"pages": [p], "task_id": None, "src": n["id"]} for p in range(1, documents[n["id"]]["pages"] + 1)]
+            items = source_items(documents[n["id"]], n["id"])
             await conn.execute(
                 "UPDATE job_steps SET items = %s, finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s",
                 (Jsonb(items), job_id, n["id"]))
@@ -397,8 +463,10 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
         if rn["type"] == "source":
             d = documents[rn["id"]]
             refs.append({"kind": "source", "node_id": rn["id"], "label": flows.node_title(rn),
-                         "document_id": d["document_id"], "name": d["name"], "pages": d["pages"]})
-            ref_tokens += d["pages"] * float(d.get("page_tokens") or per_page)
+                         "document_id": d["document_id"], "name": d["name"], "pages": d["pages"],
+                         # A source that selects pages is attached as those pages only, under their own numbers.
+                         **({"page_list": sent_pages(d)} if d.get("selection") else {})})
+            ref_tokens += sent_count(d) * float(d.get("page_tokens") or per_page)
         else:
             ids = [it["task_id"] for it in ref_items.get(rn["id"], []) if it.get("task_id")]
             refs.append({"kind": "step", "node_id": rn["id"], "label": flows.node_title(rn), "task_ids": ids})

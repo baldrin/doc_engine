@@ -77,7 +77,11 @@ Each block is marked **SOURCE**, **STEP**, **OUTPUT** or **GATE**, and shows its
 source block shows the file's name. On a run with several sources, each source block shows the source's name,
 and the file's name appears when you hover over it.
 
-Under the name, a source shows its number of pages and a step shows its model. To the right is the block's
+Under the name, a source shows its number of pages and a step shows its model. A source that
+[selects pages](page-selection.md) shows how many pages are sent and which, for example
+`7 of 24 pages · 1-4, 9-10, 20`. When the run has something to say about its pages, a strip under the top bar
+says it: a range that was trimmed to the file's length, or pages that were not applied because the file is not
+a PDF. The same words appear as a line in [Live events](#live-events). To the right is the block's
 status, and at the bottom a progress bar.
 
 | Block | Status | Meaning |
@@ -331,7 +335,7 @@ In these lines, *Name* stands for the name of the block.
 
 | Line | When it appears |
 |---|---|
-| *Name* **loaded · 150 pages** | A source's file is ready. This comes straight after the job is submitted. |
+| *Name* **loaded · 150 pages** | A source's file is ready. This comes straight after the job is submitted. For a source that [selects pages](page-selection.md), the number is the pages that are sent. |
 | *Name* **· 50 tasks scheduled** | A step has been planned: the block it works through and all its references are done, and its calls have been put in the queue. |
 | **Filter · 9 kept (**rule**)** | A step fed by a Filter was planned. The line gives how many items matched the rule, and the rule. |
 | *Name* **· warming the prompt cache** | Before a step with several calls, one small call stores the step's fixed prompt in the model's cache, so the calls that follow can reuse it. The step's own calls wait for it. See [Prompt caching](../how-it-works/prompt-caching.md). |

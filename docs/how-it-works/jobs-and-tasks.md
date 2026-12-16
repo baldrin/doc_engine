@@ -33,11 +33,12 @@ Submitting a job does all of the following in one database transaction, so a job
 
 1. **The flow is checked.** A flow with errors cannot run, and the message lists them.
 2. **Value inputs are filled in.** Each `{{Name}}` in a prompt or a filter rule is replaced by its value. A missing or wrong value refuses the run before any job is created. See [Value inputs](../guide/value-inputs.md).
-3. **References are checked for size.** A source that is attached whole to a step as a reference may have at most `worker.max_reference_pages` pages (configured default 100).
-4. **The job is stored with its own copy of the flow.** Later edits to the flow do not change a job that is already running, and the copy already holds the values, so nothing later sees a placeholder.
-5. **One row is created for each source, step and output.** Sources are done at once: a source offers one [unit](../glossary.md#unit) per page of its file.
-6. **The first steps are planned**: their tasks are created. If one of those calls would send more input than its model accepts in a minute, the run is refused here and no job is created. See [Failures and recovery](failures-and-recovery.md#a-call-above-the-models-input-limit).
-7. **The workers are woken**, in this process and in every other one.
+3. **Pages are selected.** For each source that [selects pages](../guide/page-selection.md), the pages are worked out against the file: the flow's own pages, or the run's where the flow lets a run choose. A range past the end of the file is trimmed and a note is kept with the job. A single page the file does not have, a selection that leaves no page, or pages sent for a source that does not take them, refuse the run. Only the selected pages become items; the others are never planned, sent or counted.
+4. **References are checked for size.** For a source that selects pages, the pages that count are the selected ones. A source that is attached whole to a step as a reference may have at most `worker.max_reference_pages` pages (configured default 100).
+5. **The job is stored with its own copy of the flow.** Later edits to the flow do not change a job that is already running, and the copy already holds the values, so nothing later sees a placeholder.
+6. **One row is created for each source, step and output.** Sources are done at once: a source offers one [unit](../glossary.md#unit) per page of its file, or per selected page.
+7. **The first steps are planned**: their tasks are created. If one of those calls would send more input than its model accepts in a minute, the run is refused here and no job is created. See [Failures and recovery](failures-and-recovery.md#a-call-above-the-models-input-limit).
+8. **The workers are woken**, in this process and in every other one.
 
 The job also records its priority, **Interactive** or **Bulk**, and the time it was submitted. Every task of the job carries both. They are what the [ordering rule](queue-and-priority.md#the-ordering-rule) uses.
 

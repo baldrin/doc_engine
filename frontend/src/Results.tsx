@@ -3,7 +3,8 @@ import { api, EXIT_LABEL, fmtSecs, fmtWhen, Job, navigate, pageRanges } from "./
 import { Icon, Link, toast, TopBar } from "./ui";
 
 interface OutItem { pages: number[]; text: string | null; data: any; truncated: boolean; input: string | null }
-interface Input { node_id: string; input: string; document_id: string; name: string; pages: number; kind?: "pdf" | "image" | "text" | null }
+/** `pages` is the file's page count. `selection` names the pages that were sent when the source selected some. */
+interface Input { node_id: string; input: string; document_id: string; name: string; pages: number; kind?: "pdf" | "image" | "text" | null; selection?: string; selected?: number; notes?: string[] }
 
 /** One page of a source file: the PDF page, the image, or that page of a text file. */
 function PageView({ doc, page }: { doc: Input; page: number }) {
@@ -257,6 +258,12 @@ export default function Results({ jobId }: { jobId: string }) {
               {job.finished_at ? <><span>·</span><span>Took <b className="mono">{fmtSecs(job.wall_s)}</b></span></> : null}
             </div>
           ) : null}
+          {/* The pages each source sent, when it selected some, and what the run said about them. */}
+          {inputs.some((i) => i.selection) ? (
+            <div className="vals"><span>Pages sent</span>{inputs.filter((i) => i.selection).map((i) => (
+              <span className="pill gray" key={i.node_id} title={`${i.name}: ${i.selected} of ${i.pages} pages`}>{multi ? `${i.input}: ` : ""}{i.selection} ({i.selected} of {i.pages})</span>))}</div>
+          ) : null}
+          {inputs.some((i) => i.notes?.length) ? <div className="notice">{inputs.flatMap((i) => i.notes || []).map((note, k) => <div key={k}>{note}</div>)}</div> : null}
           {data?.values?.length ? (
             <div className="vals"><span>Ran with</span>{data.values.map((v) => <span className="pill gray" key={v.name} title={`${v.name}: ${v.text}`}>{v.name}: {v.text}</span>)}</div>
           ) : null}

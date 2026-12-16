@@ -46,6 +46,7 @@ From top to bottom:
 |---|---|
 | One file field per source | The file each source reads in this run. |
 | **Upload file** | Beside each file field: adds a file of your own and chooses it. |
+| **Pages** | One box for each source set to **Run chooses**: the pages this run sends, such as `1-5, 9` or `10-`. Left empty, the source's own pages are sent, or every page when it has none. For a source with **Fixed pages** a line shows the pages, and they cannot be changed. Not shown when no source selects pages. The estimate follows what you type, and **Start** waits until pages that cannot be read are corrected. See [Page selection](page-selection.md). |
 | **Values** | One field per value input the flow declares. Not shown when the flow declares none. |
 | **Priority** | **Interactive** or **Bulk**. |
 | **This run:** | The estimate: calls, output tokens and cost. |

@@ -22,6 +22,7 @@ from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, Fl
 
 from .db import Db
 from .flows import new_id
+from .page_selection import page_ranges      # noqa: F401  (kept here for the modules that import it from here)
 
 KINDS = ("pdf", "image", "text")
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
@@ -444,20 +445,3 @@ class DocumentCache:
                 raise IndexError(page)
             return d["pages"][page - 1].encode("utf-8"), "text/plain; charset=utf-8"
         return await self.window(document_id, [page]), "application/pdf"
-
-
-def page_ranges(pages: list[int]) -> str:
-    """[1,2,3,7] -> '1-3, 7'"""
-    if not pages:
-        return ""
-    ps = sorted(set(pages))
-    out = []
-    start = prev = ps[0]
-    for p in ps[1:]:
-        if p == prev + 1:
-            prev = p
-            continue
-        out.append(f"{start}-{prev}" if prev > start else f"{start}")
-        start = prev = p
-    out.append(f"{start}-{prev}" if prev > start else f"{start}")
-    return ", ".join(out)

@@ -253,14 +253,17 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                                                          for x in r.get("task_ids") or []]:
             for sid, pp in reached.get(tid, {}).items():
                 reach.setdefault(sid, set()).update(pp)
-        whole: dict[str, tuple[Any, int]] = {}           # files handed over whole, by input name and by file name
+        # Files handed over as a reference, by input name and by file name: the source and the pages attached
+        # (every page, or the pages the source selects).
+        whole: dict[str, tuple[Any, set[int]]] = {}
         for r in payload.get("refs") or []:
             if r.get("kind") == "source":
                 sid, n_pages = r.get("node_id") or r.get("source_id"), int(r.get("pages") or 0)
-                reach.setdefault(sid, set()).update(range(1, n_pages + 1))
+                attached = set(r.get("page_list") or range(1, n_pages + 1))
+                reach.setdefault(sid, set()).update(attached)
                 for nm in (r.get("label"), r.get("name")):
                     if nm:
-                        whole[str(nm).lower()] = (sid, n_pages)
+                        whole[str(nm).lower()] = (sid, attached)
         reached[t["task_id"]] = reach
         seen = reach.get(own_src) or set()
         shown_to = flows_ranges(seen)
@@ -268,7 +271,10 @@ async def check_job(db: Db, job_id: str) -> dict | None:
         def judge(name: str, page: int) -> tuple[bool, str, Any]:
             """(sound, why not, the source the page belongs to) for one cited page."""
             if name and name in whole:
-                return 1 <= page <= whole[name][1], "the file has no such page", whole[name][0]
+                last = int((documents.get(whole[name][0]) or {}).get("pages") or 0)
+                return (page in whole[name][1],
+                        "this call was not shown that page" if last and 1 <= page <= last else "the file has no such page",
+                        whole[name][0])
             if name and len(sources) > 1:
                 sid = by_name.get(name)
                 if sid is None:
@@ -338,9 +344,12 @@ async def check_job(db: Db, job_id: str) -> dict | None:
     for sid, pages in cited.items():
         doc = documents.get(sid) or {}
         total = int(doc.get("pages") or 0)
-        missing = [p for p in range(1, total + 1) if p not in pages]
+        # Only the pages that were sent can be referred to: a page its source did not select is not "missing".
+        sent = planner.sent_pages(doc) if doc.get("selection") else list(range(1, total + 1))
+        missing = [p for p in sent if p not in pages]
         never.append({"input": flows.node_title(sources[sid]), "file": doc.get("name"), "file_id": doc.get("document_id"),
-                      "pages": total, "never_cited": missing, "never_cited_ranges": flows_ranges(missing)})
+                      "pages": total, "never_cited": missing, "never_cited_ranges": flows_ranges(missing),
+                      **({"selection": doc["selection"], "selected": len(sent)} if doc.get("selection") else {})})
 
     # ---------------------------------------------------------------- how the run went
     by_node: dict[str, dict] = {}
@@ -436,7 +445,11 @@ async def compare_jobs(db: Db, a_id: str, b_id: str) -> dict | None:
     for f in common:
         xa, xb = files_a[f], files_b[f]
         every = set(range(1, int(xa["pages"]) + 1))
-        ca, cb = every - set(xa["never_cited"]), every - set(xb["never_cited"])
+
+        def sent_in(x: dict) -> set[int]:
+            """The pages a run sent: a run whose source selected pages could refer to those only."""
+            return set(planner.sent_pages({"selection": x["selection"], "pages": x["pages"]})) if x.get("selection") else every
+        ca, cb = sent_in(xa) - set(xa["never_cited"]), sent_in(xb) - set(xb["never_cited"])
         neither = sorted(every - ca - cb)
         files.append({"file": xa.get("file") or xa.get("input"), "file_id": f, "pages": xa["pages"],
                       "both": len(ca & cb), "only_a": only(ca, cb), "only_b": only(cb, ca),

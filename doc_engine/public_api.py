@@ -32,6 +32,7 @@ from .config import Section
 from .db import Db
 from .documents import MAX_FILE_BYTES, FileTooLarge, read_body, read_part
 from .documents import store_document
+from .page_selection import PagesError
 
 ACTIVE = ("queued", "running")
 MAX_JSON_BYTES = 2 * 1024 * 1024
@@ -56,7 +57,11 @@ def contract(flow: dict, graph: dict, base: str = "") -> dict:
     return {
         "name": flow["name"], "flow_id": flow["flow_id"], "version": flow["published_version"],
         "description": flow.get("description") or "",
-        "files": [{"name": flows.node_title(n)} for n in flows.sources(graph)],
+        # "page_selection" says what a file input does with pages: "all" (every page is sent), "fixed" (the flow
+        # sends the pages in "selected_pages" and a caller cannot change them) or "caller" (a caller may send
+        # "pages" with the job; "selected_pages" is what is sent when it does not, and "" there means every page).
+        "files": [{"name": flows.node_title(n), "page_selection": flows.source_pages(n)["mode"],
+                   "selected_pages": flows.source_pages(n)["pages"]} for n in flows.sources(graph)],
         "values": [{"name": i["name"], "type": i["type"], "required": i["default"] is None, "default": i["default"],
                     **({"choices": i["choices"]} if i["type"] == "choice" else {}),
                     "description": i.get("description") or ""} for i in flows.value_inputs(graph)],
@@ -230,6 +235,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         file_ids: dict[str, str] = {}                   # source node id -> file id
         values: dict[str, Any] = {}
         opts: dict[str, Any] = {}
+        asked: dict[str, Any] = {}                      # the pages the caller sent: file input name -> selection
 
         def source_for(field: str) -> dict | None:
             if flow_key(field) in by_key:
@@ -249,6 +255,23 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                 raise bad('"values" must be an object of input name to value.')
             values.update(raw)
 
+        def take_pages(raw: Any) -> None:
+            """ "pages": {"Record": "1-5, 9"}, or the selection alone ("1-5, 9") when the flow takes one file."""
+            if isinstance(raw, str) and raw.strip().startswith("{"):
+                try:
+                    raw = json.loads(raw)
+                except (ValueError, RecursionError):
+                    raise bad('"pages" must be a JSON object, such as {"Record": "1-5, 9"}, or the pages alone.') from None
+            if isinstance(raw, dict):
+                asked.update(raw)
+            elif isinstance(raw, (str, int)) and not isinstance(raw, bool):
+                if len(srcs) != 1:
+                    raise ApiError(400, "invalid_pages", 'This flow takes several files. Send "pages" as an object of file '
+                                   "input name to pages: " + ", ".join(f'"{flows.node_title(n)}"' for n in srcs) + ".")
+                asked[srcs[0]["id"]] = raw
+            else:
+                raise bad('"pages" must be an object of file input name to pages, such as {"Record": "1-5, 9"}.')
+
         if ctype.startswith("multipart/form-data"):
             _form_size(request, len(srcs))
             form = await request.form()
@@ -264,6 +287,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                     file_ids[src["id"]] = str(v).strip()
                 elif field == "values":
                     take_values(v)
+                elif field == "pages" and "pages" not in declared:     # a value input of that name keeps the field
+                    take_pages(v)
                 elif field in ("priority", "label"):
                     opts[field] = str(v)
                 elif flows.value_key(field) in declared:
@@ -290,6 +315,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                         file_ids[src["id"]] = str(fid)
                 elif k == "values":
                     take_values(v)
+                elif k == "pages":
+                    take_pages(v)
                 elif k in ("priority", "label"):
                     opts[k] = str(v)
                 else:
@@ -306,6 +333,12 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             resolved = flows.resolve_values(graph, values, int(cfg.worker.get("max_value_chars", 20000)))
         except ValueError as e:
             raise ApiError(400, "invalid_values", str(e)) from None
+        # Pages next, for the same reason: a selection that cannot be read, or pages for a file input that does
+        # not take them, is refused before any file is stored. The file's length is checked once it is known.
+        try:
+            flows.resolve_pages(graph, asked)
+        except PagesError as e:
+            raise ApiError(400, "invalid_pages", str(e)) from None
         for nid, fid in file_ids.items():
             if nid not in uploads and not await db.fetchone("SELECT 1 AS x FROM documents WHERE document_id = %s", (fid,)):
                 raise ApiError(400, "file_not_found", f'No file has the id "{fid}".')
@@ -320,16 +353,23 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             job_id = await planner.submit_job(
                 db, cfg, graph=graph, flow_id=f["flow_id"], flow_name=f["name"], flow_version=f["published_version"],
                 documents=documents, priority=priority, label=(opts.get("label") or "API")[:200], values=resolved,
-                values_resolved=True)
+                values_resolved=True, pages=asked)
         except Exception as e:
             for fid in stored:      # nothing ran on them: do not keep what the refused request brought
                 await db.execute("DELETE FROM documents WHERE document_id = %s AND NOT is_sample", (fid,))
+            if isinstance(e, PagesError):       # a page the file does not have, or a selection that leaves no page
+                raise ApiError(400, "invalid_pages", str(e)) from None
             if isinstance(e, ValueError):
                 raise ApiError(400, "invalid_request", str(e)) from None
             raise
         nudge()
         base = base_url(request)
+        # What the run has to say about its pages (a range trimmed to the file's length, a setting not applied to
+        # a file that is not a PDF) is in the reply, and stays in the job's status.
+        said = (await job_row(job_id))["documents"] or {}
+        notes = [note for d in said.values() for note in d.get("notes") or []]
         return J({"job_id": job_id, "status": "queued", "flow": f["name"], "flow_version": f["published_version"],
+                  **({"notes": notes} if notes else {}),
                   "status_url": f"{base}/api/v1/jobs/{job_id}", "results_url": f"{base}/api/v1/jobs/{job_id}/results"}, 202)
 
     async def job_row(job_id: str) -> dict:
@@ -372,9 +412,17 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                          "steps_done": sum(1 for s in steps if s["status"] in ("done", "skipped")), "steps_total": len(steps),
                          "steps": steps, "gates": gates},
             "error": job["error"],
+            # "pages" is the number of pages in the file. "pages_sent" is how many of them the run sends, and
+            # "selected_pages" names them ("1-5, 9"), or is null when every page is sent.
             "files": [{"input": flows.node_title(n), "file_id": docs[n["id"]]["document_id"], "name": docs[n["id"]]["name"],
-                       "kind": docs[n["id"]].get("kind") or "pdf", "pages": docs[n["id"]]["pages"]}
+                       "kind": docs[n["id"]].get("kind") or "pdf", "pages": docs[n["id"]]["pages"],
+                       "pages_sent": planner.sent_count(docs[n["id"]]), "selected_pages": docs[n["id"]].get("selection"),
+                       "notes": list(docs[n["id"]].get("notes") or [])}
                       for n in flows.sources(job["graph"]) if n["id"] in docs and n["id"] in nodes],
+            # Every note of the files above, in one list: a range trimmed to a file's length, or a page setting
+            # that was not applied because the file is not a PDF.
+            "notes": [note for n in flows.sources(job["graph"]) if n["id"] in docs
+                      for note in docs[n["id"]].get("notes") or []],
             "values": job["input_values"] or {},
             "status_url": f"{base}/api/v1/jobs/{job['job_id']}",
             "results_url": f"{base}/api/v1/jobs/{job['job_id']}/results",

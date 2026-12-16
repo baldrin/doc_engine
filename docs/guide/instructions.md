@@ -50,6 +50,8 @@ The label on the connection shows both, as **Map 4 / 1**: window size 4, overlap
 
 The first window starts at the first item. Each following window starts *window size minus overlap* items after the one before. The last window ends at the last item and may be shorter than the others.
 
+When the source [selects pages](page-selection.md), the items are the selected pages, in the file's order. A window can then hold pages that are not neighbours, and the call tells the model so. See [Windows with a gap](page-selection.md#windows-with-a-gap).
+
 **Example 1: 24 pages, window 4, overlap 1.** Each window starts 3 pages after the one before.
 
 | Call | Pages |

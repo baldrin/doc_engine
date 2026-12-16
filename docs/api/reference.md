@@ -57,10 +57,22 @@ Describes one published flow: what to send and what comes back.
 | `flow_id` | string | The flow's id. It does not change when the flow is renamed. |
 | `version` | number | The published version. This is the version a job will run. |
 | `description` | string | The flow's description as stored with the published version, or `""` |
-| `files` | array | One entry per source of the flow: `{ "name": "Invoice" }`. Each needs a file on every run. |
+| `files` | array | One entry per source of the flow. Each needs a file on every run. See the next table. |
 | `values` | array | The flow's value inputs. See the next table. |
 | `outputs` | array | One entry per Output block: `{ "name": "Invoice verdict", "format": "text" }`. `format` is `text` or `table`. |
 | `submit_url` | string | The address that starts a job on this flow, by flow id |
+
+Each entry of `files`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The file input's name |
+| `page_selection` | string | What the input does with pages. `all`: every page is sent. `fixed`: the flow sends the pages in `selected_pages`, and a caller cannot change them. `caller`: a caller may send `pages` with a job. See [Page selection](../guide/page-selection.md). |
+| `selected_pages` | string | The flow's own pages, such as `1-5, 9`. For `caller`, the pages sent when the caller sends none. `""` means every page. |
+
+```json
+"files": [ { "name": "Record", "page_selection": "caller", "selected_pages": "1-5" } ]
+```
 
 Each entry of `values`:
 
@@ -88,6 +100,7 @@ naming files that are already stored.
 | `file` | The file, for a flow with exactly one source. A shorthand, so the caller need not know the input's name. |
 | `values` | Optional. A JSON object of value input name to value: `{"Price tolerance": 10}` |
 | *the name of a value input* | Optional. One value as plain text, for example `Price tolerance=10`. An alternative to `values`. |
+| `pages` | Optional. The pages to send, for a file input whose `page_selection` is `caller`. A JSON object of file input name to pages, `{"Record": "1-5, 9"}`, or the pages alone, `1-5, 9`, for a flow with exactly one source. See [Pages](#pages). When the flow has a value input named `pages`, this field is read as that value. |
 | `priority` | Optional. `interactive` (the default) or `bulk` |
 | `label` | Optional. A short text shown beside the job on the Activity screen. The default is `API`. A label longer than 200 characters is cut. |
 
@@ -101,6 +114,7 @@ whose declared length is more than 200 MB for each file input of the flow, plus 
 {
   "files": { "Purchase order": "doc_c406131a29", "Delivery note": "doc_6d1bb50555", "Invoice": "doc_04decf63b9" },
   "values": { "Price tolerance": 10, "Accept delivery charges": true },
+  "pages": { "Invoice": "1-3" },
   "priority": "bulk",
   "label": "March invoices"
 }
@@ -110,6 +124,7 @@ whose declared length is more than 200 MB for each file input of the flow, plus 
 |---|---|---|
 | `files` | object | File input name to file id. For a flow with one source, the key `file` is accepted. |
 | `values` | object | Optional. Value input name to value. |
+| `pages` | object or string | Optional. File input name to pages, for the file inputs whose `page_selection` is `caller`. For a flow with one source, the pages alone are accepted: `"pages": "1-5, 9"`. See [Pages](#pages). |
 | `priority` | string | Optional. `interactive` or `bulk`. |
 | `label` | string | Optional. As in a form. |
 
@@ -129,12 +144,35 @@ answers `413 request_too_large`.
 An input that is not sent, or is sent empty, takes its default. An input with no default must be sent. Text
 and JSON values are limited to 20,000 characters (`worker.max_value_chars`); longer content belongs in a file.
 
+### Pages
+
+A file input whose `page_selection` is `caller` takes the pages to send with each job. Pages are written as
+pages and ranges with commas between them: `1-3`, `1,5,7`, `1-5, 9, 56-60`, and `10-` for page 10 to the end
+of the file. Page numbers start at 1. The pages are sent in the file's own order, once each, and keep their own
+page numbers in the results. [Page selection](../guide/page-selection.md) has the full rules.
+
+- A file input that is not named in `pages`, or is named with empty pages, uses the flow's own pages
+  (`selected_pages` in the flow's description). When the flow has none, every page is sent.
+- Pages for a file input whose `page_selection` is `all` or `fixed` are refused.
+- Pages that cannot be read are refused: a range written backwards such as `60-56`, page 0, a negative number,
+  or anything that is not a page or a range.
+- A single page the file does not have is refused. So is a selection that leaves no page of the file.
+- A range that runs past the end of the file is trimmed to the file. The job is accepted, and the reply and the
+  job's status carry a note that says so.
+- Pages are selected from PDF files only. For an image or a text file the pages are not applied, all of the
+  file is sent, and a note says so.
+
+Every one of these refusals answers `400 invalid_pages`, with the reason in `error`.
+
+> **Not yet confirmed:** page selection has been tested against the fake gateway only.
+
 ### What is checked
 
 Everything is checked before the job is created. The request is refused, and nothing is kept, when:
 
 - a file input has no file;
-- a field is not a file input, a value input, `values`, `priority` or `label`;
+- a field is not a file input, a value input, `values`, `pages`, `priority` or `label`;
+- pages are sent that cannot be used: see [Pages](#pages);
 - a value is missing, has the wrong type, or is not one of the choices;
 - a file id does not exist;
 - a file is empty, larger than 200 MB, or not a PDF, an image or a text file;
@@ -150,10 +188,11 @@ When several things are wrong with the values, the message lists all of them. Fi
 | `status` | string | Always `queued` |
 | `flow` | string | The flow's name |
 | `flow_version` | number | The version the job runs |
+| `notes` | array of strings | Present only when the job has something to say about its pages: a range that was trimmed to the file's length, or pages that were not applied because the file is not a PDF |
 | `status_url` | string | Where to poll |
 | `results_url` | string | Where the results will be |
 
-**Errors:** `400 invalid_request`, `400 invalid_values`, `400 invalid_file`, `400 file_not_found`,
+**Errors:** `400 invalid_request`, `400 invalid_values`, `400 invalid_pages`, `400 invalid_file`, `400 file_not_found`,
 `411 length_required`, `413 file_too_large`, `413 request_too_large`, `404 flow_not_found`,
 `404 flow_not_published`, `409 flow_name_ambiguous`.
 
@@ -176,9 +215,34 @@ Reports where a job stands. This is the address to poll.
 | `finished_at` | time or null | When it reached `done`, `failed` or `cancelled` |
 | `progress` | object | How far the job is. See the next table. |
 | `error` | string or null | Why the job failed or was cancelled |
-| `files` | array | The files the job ran on: `input`, `file_id`, `name`, `kind` (`pdf`, `image`, `text`), `pages` |
+| `files` | array | The files the job ran on. See the next table. |
+| `notes` | array of strings | Every note of the files, in one list. Empty when there is none. |
 | `values` | object | The values the job ran with, defaults included |
 | `status_url`, `results_url` | string | The job's two addresses |
+
+Each entry of `files`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `input` | string | The file input's name |
+| `file_id` | string | The file's id |
+| `name` | string | The file's name |
+| `kind` | string | `pdf`, `image` or `text` |
+| `pages` | number | How many pages the file has |
+| `pages_sent` | number | How many of them the job sends. Equal to `pages` when every page is sent. |
+| `selected_pages` | string or null | The pages the job sends, as ranges in the file's order, such as `1-5, 9`. `null` when every page is sent. |
+| `notes` | array of strings | What the job says about this file's pages: a range trimmed to the file's length, or pages not applied because the file is not a PDF. Empty when there is nothing to say. |
+
+```json
+"files": [
+  { "input": "Record", "file_id": "doc_c406131a29", "name": "record.pdf", "kind": "pdf", "pages": 58,
+    "pages_sent": 9, "selected_pages": "1-5, 9, 56-58",
+    "notes": ["Pages 56-60 were trimmed to 56-58: record.pdf has 58 pages."] }
+]
+```
+
+> **Not yet confirmed:** [page selection](../guide/page-selection.md), and so `pages_sent`, `selected_pages` and
+> `notes`, have been tested against the fake gateway only.
 
 The fields of `progress`:
 
@@ -390,6 +454,7 @@ one more field, named in the table.
 |---|---|---|---|
 | 400 | `invalid_request` | A field is missing, unknown or malformed; a form cannot be read; or a part of the address has the wrong type, such as a page number that is not a number | Read the message; compare with the flow's description |
 | 400 | `invalid_values` | A value is missing, of the wrong type, or not declared by the flow | Fix the values named in the message |
+| 400 | `invalid_pages` | The pages sent with a job cannot be used: they cannot be read, they name a page the file does not have, they leave no page, or the file input does not take pages from a caller | Read the message; see [Pages](#pages) |
 | 400 | `invalid_file` | A file is empty or of a type that cannot be read | Send a PDF, an image or a text file |
 | 400 | `file_not_found` | No file has the id that was sent | Store the file again, or send it with the job |
 | 404 | `flow_not_found` | No published flow has that name or id | Check the name with `GET /api/v1/flows` |

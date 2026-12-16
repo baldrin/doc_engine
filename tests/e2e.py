@@ -541,6 +541,150 @@ def main() -> int:
                   "the results hold every output: the branch not taken as not written, and the slip that joins both",
                   str({k: (v.get("skipped"), v.get("reason")) for k, v in by_out.items()}))
 
+        # ---------------------------------------------------------------- page selection on a source
+        print("page selection")
+
+        def pages_graph(pages: str | None = None, caller: bool = False, window: int = 1, overlap: int = 0) -> dict:
+            """File -> Read (a Map in windows) -> Notes, on the 60-page sample contract."""
+            src = {"title": "Record", "default_document": "doc_sample_contract_60"}
+            if pages is not None:
+                src["pages"] = pages
+            if caller:
+                src["pages_caller"] = True
+            return {"inputs": [], "nodes": [
+                {"id": "src", "type": "source", "position": {"x": 0, "y": 0}, "data": src},
+                {"id": "read", "type": "step", "position": {"x": 300, "y": 0}, "data": {
+                    "title": "Read", "model": "haiku", "max_tokens": 200, "expected_output": 40, "thinking": "off",
+                    "system": "Answer briefly.", "instructions": "Say what the pages hold.", "stamp_pages": True,
+                    "output": {"type": "text", "fields": []}}},
+                {"id": "out", "type": "output", "position": {"x": 600, "y": 0}, "data": {"title": "Notes", "format": "text"}},
+            ], "edges": [
+                {"id": "e1", "source": "src", "target": "read", "data": {"instruction": "map", "window": window, "overlap": overlap}},
+                {"id": "e2", "source": "read", "target": "out", "data": {}},
+            ]}
+
+        def pages_run(graph: dict, doc: str = "doc_sample_contract_60", **extra) -> tuple[Reply, dict, list]:
+            """Starts a graph once. Returns the reply, and (when it started) the finished job and its calls' pages."""
+            r = a.http.post("/api/jobs", json={"graph": graph, "flow_name": "e2e pages", "document_id": doc, **extra})
+            if r.status_code != 200:
+                return r, {}, []
+            jid = r.json()["job_ids"][0]
+            a.wait_jobs([jid])
+            job = a.http.get(f"/api/jobs/{jid}").json()
+            return r, job, [list(t[0]) for t in a.sql("SELECT pages FROM tasks WHERE job_id = %s AND kind = 'call' ORDER BY seq", jid)]
+
+        def sent_calls(job: dict) -> int:
+            return a.sql("SELECT count(*) FROM calls WHERE job_id = %s AND outcome = 'ok'", job["job_id"])[0][0]
+
+        probs = a.http.post("/api/validate", json={"graph": pages_graph("60-56")}).json()["problems"]
+        check(any("runs backwards" in p["message"] and p["node_id"] == "src" and p["level"] == "error" for p in probs),
+              "fixed pages written backwards are reported at the source when the flow is checked", str(probs)[:300])
+        est = a.http.post("/api/estimate", json={"graph": pages_graph("2-3, 58-70"), "documents": {"src": "doc_sample_contract_60"}}).json()
+        check(est.get("pages") == 5 and est.get("calls") == 5 and est["per_node"]["src"].get("file_pages") == 60,
+              "the estimate counts only the selected pages of the chosen file", str(est)[:300])
+
+        r, job, called = pages_run(pages_graph("58-70, 3, 2, 3"))
+        doc = (job.get("documents") or {}).get("src") or {}
+        check(job.get("state") == "done" and called == [[2], [3], [58], [59], [60]] and sent_calls(job) == 5 and job.get("pages") == 5,
+              "fixed pages: only the selected pages are sent, in the file's order, once each", f"{job.get('state')} {job.get('error')} {called}")
+        check(doc.get("selection") == "2-3, 58-60" and doc.get("pages") == 60
+              and doc.get("notes") == ["Pages 58-70 were trimmed to 58-60: Vendor contract file.pdf has 60 pages."]
+              and any(e["kind"] == "job_submitted" and e["data"].get("notes") == doc.get("notes") for e in job.get("events", [])),
+              "a range past the end is trimmed, and the run says so", str(doc))
+        outs = a.http.get(f"/api/jobs/{job['job_id']}/outputs").json() if job else {}
+        check([it["pages"] for it in (outs.get("outputs") or [{}])[0].get("items", [])] == called
+              and outs.get("inputs", [{}])[0].get("selection") == "2-3, 58-60",
+              "the results carry the file's own page numbers", str(outs)[:300])
+        chk = a.http.get(f"/api/jobs/{job['job_id']}/checks").json() if job else {}
+        cov = (chk.get("coverage") or [{}])[0]
+        check(cov.get("selected") == 5 and set(cov.get("never_cited") or []) <= {2, 3, 58, 59, 60},
+              "the checks look for references among the pages that were sent only", str(cov))
+
+        r, job, called = pages_run(pages_graph("1-4, 9-10, 20", window=3, overlap=1))
+        check(job.get("state") == "done" and called == [[1, 2, 3], [3, 4, 9], [9, 10, 20]],
+              "windows and overlap are built over the selected pages", f"{job.get('state')} {called}")
+        if job:
+            gap = a.sql("SELECT task_id FROM tasks WHERE job_id = %s AND kind = 'call' ORDER BY seq", job["job_id"])[1][0]
+            req = a.http.get(f"/api/jobs/{job['job_id']}/tasks/{gap}/request").json()
+            said = json.dumps(req)
+            check(req.get("matches") is True and "PDF page 3 = document page 9" in said
+                  and "These pages are not consecutive: pages 5-8 of the file are not in this request" in said,
+                  "a window with a gap names each page by its real number and says the pages are not consecutive", said[-600:])
+
+        before = a.sql("SELECT count(*) FROM jobs")[0][0]
+        refused = [("a single page the file does not have", pages_graph("61"), {}, "Page 61 was asked for"),
+                   ("a selection that leaves no page", pages_graph("70-"), {}, "select no page"),
+                   ("pages sent for a source with fixed pages", pages_graph("1-2"), {"pages": {"Record": "5"}}, "does not take pages from a run"),
+                   ("pages sent for a source with nothing set", pages_graph(), {"pages": {"src": "5"}}, "the flow sends every page"),
+                   ("a caller's pages written backwards", pages_graph(caller=True), {"pages": {"Record": "9-4"}}, "runs backwards")]
+        for what, graph, extra, said in refused:
+            r, _, _ = pages_run(graph, **extra)
+            check(r.status_code == 400 and said in r.text, f"refused with the reason: {what}", f"{r.status_code} {r.text[:200]}")
+        check(a.sql("SELECT count(*) FROM jobs")[0][0] == before, "a refused selection creates no job")
+
+        r, job, called = pages_run(pages_graph("1-2", caller=True))
+        check(job.get("state") == "done" and called == [[1], [2]], "the run may choose: with no pages sent, the author's pages are used", str(called))
+        r, job, called = pages_run(pages_graph("1-2", caller=True), pages={"Record": "40, 7"})
+        check(job.get("state") == "done" and called == [[7], [40]], "the run may choose: the pages the run sends are used", str(called))
+
+        r, job, called = pages_run(pages_graph("2-3"), doc="doc_sample_trade_delivery_image")
+        doc = (job.get("documents") or {}).get("src") or {}
+        check(job.get("state") == "done" and called == [[1]] and not doc.get("selection")
+              and "is an image, so the pages set for it (2-3) were not applied" in " ".join(doc.get("notes") or []),
+              "an image is sent whole, and the run says the pages were not applied", f"{job.get('state')} {job.get('error')} {doc}")
+
+        # A caller, through the public endpoint: by file id, and with an uploaded file.
+        fid = a.http.post("/api/flows", json={"name": "E2E page selection", "graph": pages_graph("1-2", caller=True)}).json()["flow_id"]
+        r = a.http.post(f"/api/flows/{fid}/publish")
+        check(r.status_code == 200, "a flow whose source lets the run choose its pages can be published", f"{r.status_code} {r.text[:200]}")
+        d = a.http.get("/api/v1/flows/e2e-page-selection").json()
+        check(d.get("files") == [{"name": "Record", "page_selection": "caller", "selected_pages": "1-2"}],
+              "the published flow says its file input takes pages from the caller", str(d.get("files")))
+        r = a.http.post("/api/v1/flows/e2e-page-selection/jobs", json={"files": {"Record": "doc_sample_contract_60"}, "pages": {"Record": "59-65, 5"}})
+        if check(r.status_code == 202 and r.json().get("notes") == ["Pages 59-65 were trimmed to 59-60: Vendor contract file.pdf has 60 pages."],
+                 "a caller sends pages with a job, and the reply says what was trimmed", f"{r.status_code} {r.text[:300]}"):
+            jid = r.json()["job_id"]
+            a.wait_jobs([jid])
+            st = a.http.get(f"/api/v1/jobs/{jid}").json()
+            f0 = (st.get("files") or [{}])[0]
+            check(st["status"] == "done" and (f0.get("pages"), f0.get("pages_sent"), f0.get("selected_pages")) == (60, 3, "5, 59-60")
+                  and st.get("notes") == r.json()["notes"] and f0.get("notes") == st.get("notes") and st["progress"]["calls_planned"] == 3,
+                  "the job's status says which pages were sent and what was trimmed", str(st)[:400])
+            res = a.http.get(f"/api/v1/jobs/{jid}/results").json()
+            check([it["pages"] for it in res["outputs"][0]["items"]] == [[5], [59], [60]], "the caller's results carry the file's own page numbers")
+        before = a.sql("SELECT count(*) FROM jobs")[0][0]
+        for what, pages, said in (("backwards", "9-4", "runs backwards"), ("a page the file does not have", "61", "Page 61 was asked for"),
+                                  ("an unknown file input", {"Nope": "1"}, "no file input named")):
+            r = a.http.post("/api/v1/flows/e2e-page-selection/jobs", json={"files": {"Record": "doc_sample_contract_60"}, "pages": pages})
+            check(r.status_code == 400 and r.json().get("code") == "invalid_pages" and said in r.json().get("error", ""),
+                  f"a caller's pages are refused with a reason: {what}", f"{r.status_code} {r.text[:200]}")
+        check(a.sql("SELECT count(*) FROM jobs")[0][0] == before, "a caller's refused pages create no job")
+        sys.path.insert(0, str(ROOT / "client"))
+        from docengine_client import Engine, Refused  # noqa: E402
+        from doc_engine.samples import build_document  # noqa: E402
+        upload = tmp / "eight pages.pdf"
+        upload.write_bytes(build_document("contract", 8, seed=7)[1])
+        eng = Engine(a.base)
+        sent_job = eng.submit("e2e-page-selection", {"Record": str(upload)}, pages="7-, 2")
+        a.wait_jobs([sent_job["job_id"]])
+        f0 = eng.status(sent_job["job_id"])["files"][0]
+        check((f0["pages"], f0["pages_sent"], f0["selected_pages"]) == (8, 3, "2, 7-8"),
+              "the client library sends pages with an uploaded file", str(f0))
+        files_before = a.sql("SELECT count(*) FROM documents")[0][0]
+        other = tmp / "five pages.pdf"
+        other.write_bytes(build_document("contract", 5, seed=8)[1])
+        try:
+            eng.submit("e2e-page-selection", {"Record": str(other)}, pages="6")
+            check(False, "an uploaded file with a page it does not have is refused")
+        except Refused as e:
+            check(e.code == "invalid_pages" and a.sql("SELECT count(*) FROM documents")[0][0] == files_before,
+                  "an uploaded file with a page it does not have is refused, and the file is not kept", f"{e.code} {e}")
+        r = cli("load", "--flow", fid, "--document", "doc_sample_contract_60", "--pages", "10-12, 50-", "--dry-run")
+        check(r.returncode == 0 and "sending pages 10-12, 50-60" in r.stdout and "per job: 14 calls" in r.stdout,
+              "`load --pages --dry-run` counts the selected pages", r.stdout + r.stderr[-300:])
+        r = cli("load", "--flow", fid, "--document", "doc_sample_contract_60", "--pages", "61", "--dry-run")
+        check(r.returncode == 1 and "Page 61 was asked for" in r.stdout, "`load` refuses a page the file does not have", r.stdout)
+
         # ---------------------------------------------------------------- a worker that dies mid-run
         print("a worker killed mid-run")
         main_workers = [w[0] for w in a.sql("SELECT worker_id FROM workers")]

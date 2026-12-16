@@ -70,6 +70,8 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
   switch (ev.kind) {
     case "job_submitted":
       say(`Job submitted · ${d.pages} pages · ${d.priority}`, C.blue);
+      // What the run says about its pages: a range trimmed to the file's length, or a setting not applied.
+      for (const note of (d.notes as string[] | undefined) || []) out.feed = [{ id: `${ev.event_id}n${out.feed.length}`, t, text: note, color: C.orange }, ...out.feed].slice(0, 40);
       break;
     case "job_started":
       out.job = "running";
@@ -228,7 +230,10 @@ function RunNode({ id, type, data }: NodeProps<Node<any>>) {
       </div>
       <span className="name" title={type === "source" ? ctx.docs[id]?.name : undefined}>{type === "source" && !ctx.multi ? ctx.docName : data.title}</span>
       <div className="row">
-        <span>{type === "source" ? `${ctx.docs[id]?.pages ?? ctx.pages} page${(ctx.docs[id]?.pages ?? ctx.pages) === 1 ? "" : "s"}` : type === "step" ? modelLabel(ctx.cfg, data.model) : ""}</span>
+        <span title={type === "source" && ctx.docs[id]?.selection ? `Pages ${ctx.docs[id]!.selection} of ${ctx.docs[id]!.pages} are sent` : undefined}>{type === "source"
+          ? (ctx.docs[id]?.selection ? `${ctx.docs[id]!.selected} of ${ctx.docs[id]!.pages} pages · ${ctx.docs[id]!.selection}`
+            : `${ctx.docs[id]?.pages ?? ctx.pages} page${(ctx.docs[id]?.pages ?? ctx.pages) === 1 ? "" : "s"}`)
+          : type === "step" ? modelLabel(ctx.cfg, data.model) : ""}</span>
         <span style={{ color: sColor }}>{status}</span>
       </div>
       <div className="bar"><div className={n.state === "run" ? "shimmer" : ""} style={{ width: `${pct}%`, backgroundColor: n.state === "done" ? "#2F8F63" : n.state === "failed" ? C.red : color }} /></div>
@@ -435,7 +440,7 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
 
             <div className="sent-h">Pages nothing refers to</div>
             {(c.coverage || []).map((x: any, i: number) => (
-              <p key={i} style={{ margin: "2px 0" }}>{x.file || x.input}: {x.never_cited.length ? <>pages <b>{x.never_cited_ranges}</b> ({x.never_cited.length} of {x.pages})</> : `every one of its ${x.pages} pages is referred to`}</p>
+              <p key={i} style={{ margin: "2px 0" }}>{x.file || x.input}: {x.never_cited.length ? <>pages <b>{x.never_cited_ranges}</b> ({x.never_cited.length} of {x.selected ?? x.pages}{x.selection ? " pages sent" : ""})</> : x.selection ? `every one of the ${x.selected} pages sent (${x.selection}) is referred to` : `every one of its ${x.pages} pages is referred to`}</p>
             ))}
             {r.broad_count ? (
               <>
@@ -794,6 +799,14 @@ function RunInner({ jobId }: { jobId: string }) {
         </TopBar>
 
         <div className="overall"><div className={complete || bad ? "" : "shimmer"} style={{ width: `${pct}%`, backgroundColor: complete ? C.green : bad ? C.red : C.blue, boxShadow: `0 0 12px ${complete ? C.green : C.blue}` }} /></div>
+
+        {/* What the run says about its pages stays in view: a range trimmed to the file's length, or a page
+            setting that was not applied because the file is not a PDF. */}
+        {Object.values(job.documents || {}).some((d) => d.notes?.length) ? (
+          <div className="notice" style={{ margin: "10px 16px 0" }} role="status">
+            {Object.values(job.documents || {}).flatMap((d) => d.notes || []).map((note, i) => <div key={i}>{note}</div>)}
+          </div>
+        ) : null}
 
         <div className="run-body">
           <main className="run-canvas" aria-label="Flow running">

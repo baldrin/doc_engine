@@ -575,16 +575,22 @@ def create_app(cfg: Section) -> FastAPI:
         # "documents": {source node id: document id}. Images and text files carry their own tokens per page.
         chosen = {k: v for k, v in (body.get("documents") or {}).items() if v}
         page_tokens: dict[str, float] = {}
+        kinds: dict[str, str] = {}             # a file that is not a PDF has no pages selected from it
         if chosen:
             rows = {r["document_id"]: r for r in await db.fetch(
-                "SELECT document_id, pages, page_tokens FROM documents WHERE document_id = ANY(%s)", (list(chosen.values()),))}
+                "SELECT document_id, pages, page_tokens, kind FROM documents WHERE document_id = ANY(%s)", (list(chosen.values()),))}
             if not isinstance(pages, dict):
                 pages = {}
             for node_id, doc_id in chosen.items():
                 if doc_id in rows:
                     pages[node_id] = rows[doc_id]["pages"]
+                    kinds[node_id] = rows[doc_id]["kind"] or "pdf"
                     if rows[doc_id]["page_tokens"]:
                         page_tokens[node_id] = float(rows[doc_id]["page_tokens"])
+        # "selections": {source node id: pages} for the sources whose pages the run is about to supply. A source
+        # not named counts the pages of its own entry.
+        selections = {str(k): str(v) for k, v in (body.get("selections") or {}).items() if isinstance(v, (str, int))} \
+            if isinstance(body.get("selections"), dict) else {}
         if body.get("only_node"):
             try:
                 graph = flows.prune_to(graph, body["only_node"])
@@ -594,7 +600,7 @@ def create_app(cfg: Section) -> FastAPI:
             "SELECT * FROM profiles WHERE profile_key LIKE %s", (f"{flow_id or 'adhoc'}:%",))}
         ratios = await planner.keep_ratios(db, flow_id)
         try:
-            return J(flows.estimate(graph, pages, cfg, flow_id, profs, ratios, page_tokens))
+            return J(flows.estimate(graph, pages, cfg, flow_id, profs, ratios, page_tokens, kinds, selections))
         except Exception as e:   # an estimate must never break editing
             return J({"calls": 0, "output_tokens": 0, "cost": 0, "per_node": {},
                       "pages": sum(int(v or 0) for v in pages.values()) if isinstance(pages, dict) else pages, "error": str(e)})
@@ -697,6 +703,9 @@ def create_app(cfg: Section) -> FastAPI:
         documents = await planner.resolve_documents(db, graph, body.get("documents"), body.get("document_id"))
         # Value inputs: {"values": {input name: value}}. Checked here so a bad value creates no job at all.
         values = flows.resolve_values(graph, body.get("values"), int(cfg.worker.get("max_value_chars", 20000)))
+        # Pages: {"pages": {source id or name: "1-5, 9"}} for the sources whose author lets a run choose. Checked
+        # here, against the flow and against each file's length, so a refused selection creates no job at all.
+        planner.select_documents(graph, documents, flows.resolve_pages(graph, body.get("pages")))
         n_int = int(body.get("count", 1))
         n_bulk = int(body.get("bulk_count", 0))
         if body.get("priority") == "bulk":
@@ -716,7 +725,7 @@ def create_app(cfg: Section) -> FastAPI:
             ids.append(await planner.submit_job(
                 db, cfg, graph=graph, flow_id=flow["flow_id"] if flow else None,
                 flow_name=flow_name, flow_version=flow_version, documents=documents, priority=pr, label=label,
-                values=values, values_resolved=True))
+                values=values, values_resolved=True, pages=body.get("pages")))
         nudge()
         return J({"job_ids": ids})
 

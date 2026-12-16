@@ -25,6 +25,16 @@ It walks through the flow in order, from the sources to the outputs. For each st
 
 The estimate is for one job on the files chosen for the sources. See [Flow builder](../guide/builder.md).
 
+A source that [selects pages](../guide/page-selection.md) counts only the pages it selects, because only those
+are sent. The pages are taken from the source's own entry and counted against the chosen file: a range that
+runs past the end of the file is trimmed, as a run trims it. For a source set to **Run chooses**, the entry is
+what a run gets when it sends no pages; in the test run dialog the estimate follows the pages typed there. A
+file that is not a PDF is counted whole, because pages are selected from PDF files only. The estimate never
+refuses: pages that cannot be read, or that name no page of the file, are counted as every page, and the
+builder reports the problem separately.
+
+> **Not yet confirmed:** page selection has been tested against the fake gateway only.
+
 ## Calls
 
 | Instruction | Calls |

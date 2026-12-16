@@ -45,6 +45,10 @@ python docengine_client.py run "Medical record summary" --file "Patient record=r
   of a path it takes the id of a file the engine already holds.
 - `--value "Name=value"` gives a value input. Repeat it for several. A value that reads as JSON (a number,
   `true`, `false`, a list or an object) is sent as that; anything else is sent as text.
+- `--pages "1-5, 9"` sends only those pages of the file, for a file input that lets a caller choose its pages
+  (`page_selection` is `caller` in `describe`). Write `10-` for page 10 to the end. For a flow with several
+  file inputs, repeat it as `--pages "Input=1-5, 9"`. When a range runs past the end of the file, the engine
+  trims it and the client prints a `note` line.
 - `--priority bulk` puts the job behind interactive work. `--label` names it on the Activity screen.
 - `--out FOLDER` writes the results under `FOLDER/<job id>/`. Without it the outputs are printed, each cut at
   3,000 characters (`--show`). Characters in the job id that cannot be part of a folder name are replaced, so

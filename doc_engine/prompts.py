@@ -26,8 +26,8 @@ import re
 from typing import Any
 
 from .config import Section, model_cfg
-from .documents import page_ranges
 from .flows import json_schema, text_tokens
+from .page_selection import consecutive, page_ranges
 
 CITE_RULE = (
     "Source pages: every statement you make must be traceable. After each finding, cite the page or pages "
@@ -130,13 +130,30 @@ STAMP_RULE = ("Each page has a strip along its top edge that reads [ORIGINAL DOC
               "printed page number, a fax line, a page count) belong to the original paperwork: never cite by them.")
 
 
+def gap_note(pages: list[int]) -> str:
+    """What a call is told when its pages are not neighbours in the file, or "" when they are.
+    [3, 4, 9] -> "... pages 5-8 of the file are not in this request ..." """
+    ps = sorted(set(pages))
+    if len(ps) < 2 or consecutive(ps):
+        return ""
+    have = set(ps)
+    missing = [p for p in range(ps[0], ps[-1]) if p not in have]
+    return (f"These pages are not consecutive: page{'s' if len(missing) > 1 else ''} {page_ranges(missing)} of the file "
+            f"{'are' if len(missing) > 1 else 'is'} not in this request. Do not read a page as the continuation of the "
+            f"page before it unless its content shows that it is.")
+
+
 def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: int, instruction: str | None,
-                 input_name: str | None = None, n_refs: int = 0, stamped: bool = False, cite_pages: bool = True) -> str:
+                 input_name: str | None = None, n_refs: int = 0, stamped: bool = False, cite_pages: bool = True,
+                 selected: bool = False) -> str:
     """`has_pdf` is the form the window was sent in: "pdf" (or True), "image", "text", or False for none.
     `input_name` is set when the flow has several sources: pages are then cited with that name.
     `cite_pages` is the step's "Cite pages in the text": off, the request says which pages it holds and does
-    not ask for them to be cited."""
+    not ask for them to be cited.
+    `selected` is set when the source sends a selection of its pages: a window may then hold pages that are not
+    neighbours, and the request says so. Without it the text is what it always was."""
     lines = []
+    gaps = gap_note(pages) if selected and has_pdf else ""
     what = f"the input named \"{input_name}\" (file \"{doc_name}\")" if input_name else f"\"{doc_name}\""
     form = "pdf" if has_pdf is True else has_pdf
     cite = (f"Cite its pages as [{input_name} p. N], using the document page numbers." if input_name
@@ -150,6 +167,8 @@ def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: 
     elif form == "text" and pages:
         lines.append(f"The text {'just ' if n_refs else ''}above holds page{'s' if len(pages) > 1 else ''} "
                      f"{page_ranges(pages)} of {what}. Each page is marked with its number.")
+        if gaps:
+            lines.append(gaps)
         if cite_pages:
             lines.append(cite)
     elif form and pages:
@@ -158,6 +177,8 @@ def closing_text(doc_name: str, pages: list[int], has_pdf: bool | str, n_items: 
         else:
             mapping = ", ".join(f"PDF page {i + 1} = document page {p}" for i, p in enumerate(pages))
             lines.append(f"The {'last ' if n_refs else ''}document above holds pages {page_ranges(pages)} of {what} ({mapping}).")
+        if gaps:
+            lines.append(gaps)
         if stamped:
             lines.append(STAMP_RULE)
         if cite_pages:
@@ -187,14 +208,25 @@ def items_text(sources: list[dict]) -> str:
 
 def reference_blocks(refs: list[dict], cite_pages: bool = True) -> list[dict]:
     """References, whole. Each is {"kind": "step", "label", "items": [...]} or
-    {"kind": "source", "label", "name", "pages", "material"} (or "pdf" in place of "material")."""
+    {"kind": "source", "label", "name", "pages", "material"} (or "pdf" in place of "material").
+    A source that selects pages also carries "page_list", the pages attached: the text then names them, and
+    says which page of the attached PDF is which page of the file."""
     out: list[dict] = []
     for r in refs:
         if r["kind"] == "source":
             material = r.get("material") or {"kind": "pdf", "pdf": r["pdf"]}
             noun = {"image": "image", "text": "text file"}.get(material["kind"], "document")
-            out.append({"type": "text", "text": f"Reference {noun}. Input name: \"{r['label']}\". File: \"{r['name']}\", "
-                                                f"{r['pages']} page{'s' if r['pages'] != 1 else ''}, attached in full."
+            sent = list(r.get("page_list") or [])
+            if sent:
+                one = len(sent) == 1
+                mapping = ", ".join(f"PDF page {i + 1} = document page {p}" for i, p in enumerate(sent))
+                attached = (f"File: \"{r['name']}\", {r['pages']} page{'s' if r['pages'] != 1 else ''}. Only "
+                            f"page{'' if one else 's'} {page_ranges(sent)} {'is' if one else 'are'} attached"
+                            + (f" ({mapping})." if material["kind"] == "pdf" and not one else ".")
+                            + (f" {gap_note(sent)}" if gap_note(sent) else ""))
+            else:
+                attached = f"File: \"{r['name']}\", {r['pages']} page{'s' if r['pages'] != 1 else ''}, attached in full."
+            out.append({"type": "text", "text": f"Reference {noun}. Input name: \"{r['label']}\". {attached}"
                                                 + (f" Cite its pages as [{r['label']} p. N]." if cite_pages else "")
                                                 # The strip is on a reference's pages too, and its rule goes with it.
                                                 + (f" {STAMP_RULE}" if material.get("stamped") else "")})
@@ -208,9 +240,10 @@ def reference_blocks(refs: list[dict], cite_pages: bool = True) -> list[dict]:
 def build_request(cfg: Section, *, step: dict, model: str, doc_name: str, pages: list[int], pdf: bytes | None,
                   sources: list[dict], instruction: str | None, max_tokens: int,
                   refs: list[dict] | None = None, input_name: str | None = None,
-                  material: dict | None = None) -> dict:
+                  material: dict | None = None, selected: bool = False) -> dict:
     """`input_name` (the source block's title) is given when the flow has several sources.
-    The window is `material` (see DocumentCache.material), or `pdf` for a plain PDF window."""
+    The window is `material` (see DocumentCache.material), or `pdf` for a plain PDF window.
+    `selected` is set when the window's source sends a selection of its pages (see closing_text)."""
     multi = input_name is not None
     refs = refs or []
     if material is None and pdf is not None:
@@ -222,7 +255,8 @@ def build_request(cfg: Section, *, step: dict, model: str, doc_name: str, pages:
         content.append({"type": "text", "text": items_text(sources)})
     content.append({"type": "text", "text": closing_text(doc_name, pages, material["kind"] if material else False,
                                                          len(sources), instruction, input_name, len(refs),
-                                                         bool(material and material.get("stamped")), cite_pages)})
+                                                         bool(material and material.get("stamped")), cite_pages,
+                                                         selected)})
     params: dict[str, Any] = {
         "model": model_cfg(cfg, model).gateway_name,
         "max_tokens": int(max_tokens),

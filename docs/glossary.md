@@ -177,6 +177,13 @@ between windows. See [Instructions](guide/instructions.md).
 The unit a file is made of. A PDF page, a whole image, or one page-sized piece of a text file.
 See [File types](guide/file-types.md).
 
+## Page selection
+
+A setting of a [source](#source) that names the pages of its file to send, such as `1-5, 9, 56-60` or `10-`.
+Only those pages leave the source, under their own page numbers. The flow's author fixes the pages, or lets
+each run choose them. Nothing set means every page. PDF files only. See
+[Page selection](guide/page-selection.md).
+
 ## Page reference
 
 A marker in an answer that says where a statement came from: `[p. 12]`, `[pp. 12-14]`, or `[Invoice p. 2]` in

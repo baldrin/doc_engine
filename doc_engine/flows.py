@@ -17,6 +17,9 @@ Vocabulary (kept from the brief):
   task        one model call within a job; what the scheduler schedules
 
 A flow may have several sources. Each is a named input (its title) that takes one document.
+A source may select pages: its "pages" setting ("1-5, 9, 56-60", "10-"; see page_selection.py) names the
+pages that leave it, and every line from it carries only those. With "pages_caller" the run may supply the
+pages and the source's own entry is the default. Nothing set means every page. Only PDF files are selected from.
 A step has exactly one *material* connection, which it works through by its instruction, and any
 number of *reference* connections. A reference hands the step something whole on every call: the
 finished outputs of another step, or a complete source document. A step waits for its references.
@@ -29,6 +32,7 @@ behind the other one are skipped.
 
 Graph shape (the same JSON the canvas edits):
   {"nodes": [{"id", "type": "source"|"step"|"output"|"gate", "position": {"x","y"}, "data": {...}}],
+             (a source's data: {"title", "pages": "1-5, 9", "pages_caller": true|false})
    "edges": [{"id", "source", "target", "data": {"role": "material"|"reference",
                                                   "instruction", "window", "overlap", "consume", "rule",
                                                   "exit": "if"|"otherwise" (a line leaving a gate)}}],
@@ -50,7 +54,9 @@ import unicodedata
 import uuid
 from typing import Any
 
+from . import page_selection
 from .config import THINKING_LEVELS, Section
+from .page_selection import PagesError
 
 INSTRUCTIONS = ("map", "reduce", "filter")
 BUILT = ("map", "reduce", "filter")
@@ -190,6 +196,69 @@ def sources(graph: dict) -> list[dict]:
 
 def multi_source(graph: dict) -> bool:
     return len(sources(graph)) > 1
+
+
+# ---------------------------------------------------------------- page selection on a source
+
+PAGE_MODES = ("all", "fixed", "caller")
+
+
+def source_pages(node: dict) -> dict:
+    """A source's page selection as its author set it: {"mode": "all" | "fixed" | "caller", "pages": text}.
+
+      all     nothing is set: every page leaves the source
+      fixed   the author wrote the pages; a run cannot change them
+      caller  the run may supply the pages; the author's entry, which may be empty, is used when it does not"""
+    d = node.get("data") or {}
+    raw = d.get("pages")
+    spec = str(raw).strip() if isinstance(raw, (str, int)) and not isinstance(raw, bool) else ""
+    return {"mode": "caller" if d.get("pages_caller") is True else "fixed" if spec else "all", "pages": spec}
+
+
+def resolve_pages(graph: dict, given: Any = None) -> dict[str, str]:
+    """The pages every source sends in one run: {source node id: selection as text}, "" for every page.
+
+    `given` is what the run supplied: {source node id or input name: selection}, or, for a flow with one
+    source, the selection alone. A source the run says nothing about takes its author's entry.
+    PagesError names every input whose pages are refused: a selection that cannot be read, a name the flow
+    does not have, or pages for a source whose author did not let the run choose."""
+    srcs = sources(graph)
+    out = {n["id"]: source_pages(n)["pages"] for n in srcs}
+    if given is None or given == "" or given == {}:
+        return out
+    if isinstance(given, (str, int)) and not isinstance(given, bool):
+        if len(srcs) != 1:
+            raise PagesError("This flow has several file inputs. Give the pages for each by its name: "
+                             + ", ".join(f'"{node_title(n)}"' for n in srcs) + ".")
+        given = {srcs[0]["id"]: given}
+    if not isinstance(given, dict):
+        raise PagesError('"pages" must be an object of file input name to pages, such as {"Record": "1-5, 9"}.')
+    by_id = {n["id"]: n for n in srcs}
+    by_name = {name_key(node_title(n)): n for n in srcs}
+    errors: list[str] = []
+    for key, raw in given.items():
+        node = by_id.get(key) or by_name.get(name_key(key)) or (srcs[0] if key == "file" and len(srcs) == 1 else None)
+        if node is None:
+            errors.append(f'This flow has no file input named "{key}".')
+            continue
+        title = node_title(node)
+        try:
+            spec = page_selection.clean(raw)
+            if not spec:
+                continue                    # nothing supplied for this source: its author's entry stands
+            mine = source_pages(node)
+            if mine["mode"] != "caller":
+                errors.append(f'The file input "{title}" does not take pages from a run: '
+                              + (f"the flow fixes them ({mine['pages']})." if mine["mode"] == "fixed"
+                                 else "the flow sends every page."))
+                continue
+            page_selection.parse(spec)
+            out[node["id"]] = spec
+        except PagesError as e:
+            errors.append(f'Pages for "{title}": {e}')
+    if errors:
+        raise PagesError(" ".join(errors))
+    return out
 
 
 def node_title(node: dict | None) -> str:
@@ -796,6 +865,9 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
                 out.append(problem(f"{title} is a source and cannot receive a connection.", n["id"]))
             if not outgoing(graph, n["id"]):
                 out.append(problem(f"{title} is not connected to a step.", n["id"]))
+            wrong = page_selection.problem((n.get("data") or {}).get("pages"))
+            if wrong:
+                out.append(problem(f"{title}: its pages cannot be used. {wrong}", n["id"]))
             continue
         if n["type"] == "gate":
             out += _validate_gate(graph, nodes, n, inc)
@@ -978,13 +1050,18 @@ def prune_to(graph: dict, node_id: str) -> dict:
 
 def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: str | None = None,
              profiles: dict[str, dict] | None = None, keep_ratios: dict[str, float] | None = None,
-             page_tokens: dict[str, float] | None = None) -> dict:
+             page_tokens: dict[str, float] | None = None, kinds: dict[str, str] | None = None,
+             selections: dict[str, str] | None = None) -> dict:
     """Calls, tokens and cost for one run. `pages` is the page count of the document, or a
     {source node id: pages} map when the flow has several sources.
 
     Learned profiles are used where a step has them; otherwise the step's own settings.
     A filter's keep ratio comes from the last run of this flow when there is one, else 25%.
     `page_tokens` gives the input tokens per page for sources that are not PDFs ({source node id: tokens}).
+
+    A source that selects pages counts only the pages it selects from the page count given: its own entry, or
+    the one in `selections` ({source node id: selection}) when a run is about to supply another. `kinds` says
+    which sources hold a file that is not a PDF ({source node id: "image" | "text"}); those are not selected from.
 
     A gate runs one of its two branches, and which one is not known before the run. The totals count
     everything before the gate and the dearer branch, so they are the most a run should cost. "gates" lists
@@ -1012,9 +1089,16 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
     for nid in topo_order(graph):
         n = nodes[nid]
         if n["type"] == "source":
-            items[nid] = src_pages[nid] = int(by_source.get(nid, default_pages))
+            in_file = int(by_source.get(nid, default_pages))
+            spec = (selections or {}).get(nid)
+            if spec is None:
+                spec = source_pages(n)["pages"]
+            selects = bool(str(spec).strip()) and (kinds or {}).get(nid) in (None, "pdf")
+            items[nid] = src_pages[nid] = page_selection.count(spec, in_file) if selects else in_file
             src_of[nid] = nid
             per_node[nid] = {"items_out": items[nid]}
+            if selects:                   # only the selected pages are sent, so only they are counted
+                per_node[nid].update(file_pages=in_file, selection=str(spec).strip())
             continue
         e = material_edge(graph, nid)
         if e is None or e["source"] not in items:

@@ -114,8 +114,11 @@ class Engine:
         return self._send("GET", "/api/v1/flows/" + urllib.parse.quote(flow, safe=""))
 
     def submit(self, flow: str, files: dict[str, str], values: dict[str, Any] | None = None,
-               priority: str = "interactive", label: str | None = None) -> dict:
-        """files: input name -> a path on this machine, or the id of a file the engine already holds."""
+               priority: str = "interactive", label: str | None = None,
+               pages: dict[str, str] | str | None = None) -> dict:
+        """files: input name -> a path on this machine, or the id of a file the engine already holds.
+        pages: the pages to send, for a file input that lets a caller choose: input name -> "1-5, 9", or the
+        pages alone when the flow takes one file."""
         path = "/api/v1/flows/" + urllib.parse.quote(flow, safe="") + "/jobs"
         uploads = [(k, Path(v)) for k, v in files.items() if Path(v).is_file()]
         ids = {k: v for k, v in files.items() if not Path(v).is_file()}
@@ -123,12 +126,16 @@ class Engine:
             body: dict[str, Any] = {"files": ids, "priority": priority}
             if values:
                 body["values"] = values
+            if pages:
+                body["pages"] = pages
             if label:
                 body["label"] = label
             return self._send("POST", path, json.dumps(body).encode(), "application/json")
         fields = [(k, v) for k, v in ids.items()] + [("priority", priority)]
         if values:
             fields.append(("values", json.dumps(values)))
+        if pages:
+            fields.append(("pages", pages if isinstance(pages, str) else json.dumps(pages)))
         if label:
             fields.append(("label", label))
         data, ctype = self._form(fields, uploads)
@@ -213,6 +220,21 @@ def parse_pairs(items: list[str], what: str) -> dict[str, str]:
     return out
 
 
+def parse_pages(items: list[str]) -> dict[str, str] | str | None:
+    """--pages "1-5, 9" (a flow with one file), or --pages "Input=1-5, 9" once per file input."""
+    items = items or []
+    bare = [it for it in items if "=" not in it]
+    if len(bare) > 1 or (bare and len(bare) < len(items)):
+        sys.exit('--pages: give the pages once ("1-5, 9"), or "Input=pages" for each file input, not both.')
+    return bare[0] if bare else (parse_pairs(items, "--pages") or None)
+
+
+def say_notes(job: dict) -> None:
+    """What the engine said about the pages of an accepted job: a range trimmed to the file, a setting not applied."""
+    for note in job.get("notes") or []:
+        print(f"{clock()}  note: {note}")
+
+
 def parse_values(items: list[str]) -> dict[str, Any]:
     # Sent as typed. The engine reads each by its input's type; guessing here turned the text "1.10" into 1.1.
     return dict(parse_pairs(items, "--value"))
@@ -291,9 +313,10 @@ def cmd_describe(eng: Engine, args: argparse.Namespace) -> int:
 def cmd_run(eng: Engine, args: argparse.Namespace) -> int:
     files = parse_pairs(args.file, "--file")
     t0 = time.monotonic()
-    job = eng.submit(args.flow, files, parse_values(args.value), args.priority, args.label)
+    job = eng.submit(args.flow, files, parse_values(args.value), args.priority, args.label, parse_pages(args.pages))
     jid = job["job_id"]
     print(f'{clock()}  accepted: {jid}  ({job["flow"]}, v{job["flow_version"]})')
+    say_notes(job)
     last = [""]
 
     def show(st: dict) -> None:
@@ -352,7 +375,7 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
             paths.append(p)
     if len(paths) < len(given):
         print(f"{clock()}  {len(given) - len(paths)} file(s) were given more than once and are submitted once")
-    fixed, values = parse_pairs(args.file, "--file"), parse_values(args.value)
+    fixed, values, pages = parse_pairs(args.file, "--file"), parse_values(args.value), parse_pages(args.pages)
     contract = eng.describe(args.flow)
     inputs = [f["name"] for f in contract.get("files", [])]
     vary = args.input or (inputs[0] if len(inputs) == 1 else None)
@@ -368,7 +391,7 @@ def cmd_batch(eng: Engine, args: argparse.Namespace) -> int:
     def submit(path: str) -> None:
         t0 = time.monotonic()
         try:
-            job = eng.submit(args.flow, {**fixed, vary: path}, values, args.priority, args.label or Path(path).name)
+            job = eng.submit(args.flow, {**fixed, vary: path}, values, args.priority, args.label or Path(path).name, pages)
             entry = {"id": job["job_id"], "status": "queued", "progress": {"calls_done": 0, "calls_planned": 0}, "t0": t0}
         except Refused as e:
             entry = {"id": None, "status": "refused", "error": str(e), "t0": t0, "t1": time.monotonic()}
@@ -494,6 +517,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--file", action="append", default=[], metavar='"Input=path or file id"',
                        help="a file for one of the flow's inputs; repeat for several")
         p.add_argument("--value", action="append", default=[], metavar='"Name=value"', help="a value input; repeat for several")
+        p.add_argument("--pages", action="append", default=[], metavar='"1-5, 9" or "Input=1-5, 9"',
+                       help="the pages to send, for a file input that lets a caller choose; with several file "
+                            "inputs repeat as \"Input=pages\"")
         p.add_argument("--priority", choices=["interactive", "bulk"], default="interactive")
         p.add_argument("--label", help="a name for the job, shown on the Activity screen")
         p.add_argument("--out", help="folder to write the results into")

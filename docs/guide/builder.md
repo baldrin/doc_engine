@@ -168,7 +168,7 @@ Each block shows its kind in small capitals (**SOURCE**, **STEP**, **OUTPUT**, *
 
 | Block | Chips |
 |---|---|
-| Source | The number of pages, or **No file**; then **PDF**, **Image** or **Text**. When the flow has one source, the block is headed by the file's name. When it has several, it is headed by the source's own name, and the file's name is the first chip. |
+| Source | The number of pages, or **No file**; then **PDF**, **Image** or **Text**; then, when the source [selects pages](page-selection.md), **Pages 1-5, 9** for fixed pages, and **Pages: the run's choice** or **Pages 1-5, or the run's** when the run may choose. When the flow has one source, the block is headed by the file's name. When it has several, it is headed by the source's own name, and the file's name is the first chip. |
 | Step | The model; **Text out** or **Schema:** followed by the first field's name; and **Thinking low**, **medium** or **high** when thinking is on. |
 | Output | **Text** or **Table**. |
 | Gate | No chips. Under the name it shows its rule in words, for example `urgency is URGENT`, with `every result:` before it when the gate is set to **Every result**. |
@@ -319,6 +319,7 @@ The panel is headed **Source**.
 | **File** | The file this source uses for the estimate and for test runs. Sample files are marked **sample**. Each entry shows the file's size: a number of pages, **image**, or pages **of text**. |
 | **Upload file** | Uploads a PDF, an image or a text file from your computer and chooses it for this source. |
 | **Manage files** | Opens the [Files screen](files-screen.md). |
+| **Pages** | Which pages of the file leave this source: **Every page** (the default), **Fixed pages**, or **Run chooses**. With either of the last two, a box takes the pages, such as `1-5, 9, 56-60` or `10-`. Every line from the source then carries only those pages, under their own page numbers. See [Page selection](page-selection.md). |
 
 Under the name, one line reads **Every page of the file becomes one item. An image is one page.** When the flow has several sources it reads **The name of this input. Page references use it.** Under the file list are the notes **PDF, image or text file.** and **Used for the estimate and for test runs.**
 
@@ -404,7 +405,7 @@ What the builder checks:
 | Area | What must be true |
 |---|---|
 | The flow | It has at least one source, one step and one output, and no connection loops back to an earlier block. Every block is of a kind the builder knows. A flow has at most 500 blocks and 2,000 connections; a larger one is reported as a single problem that gives both counts, and its draft is not saved. |
-| Sources | Each is connected to a step. When there are several, each has its own name, with at least one letter or digit. Names that differ only in upper and lower case, spacing or punctuation count as the same name. |
+| Sources | Each is connected to a step. Pages written on a source can be read: see [What is refused](page-selection.md#what-is-refused). When there are several, each has its own name, with at least one letter or digit. Names that differ only in upper and lower case, spacing or punctuation count as the same name. |
 | Steps | Each has an input, and exactly one connection it works through. It has a prompt (something in **System** or **Task**), a configured model, **Max output tokens** above zero and at most 128,000, and a known thinking setting. No two connections come from the same block. No step is fed by an output block, and no output block is used as a reference. |
 | Schema outputs | At least one named field, no two fields with the same name, allowed values for every `one of` field, and no two columns with the same name in a `table` field. |
 | Map | **Window size** is at least 1 and **Overlap** is smaller than the window. The **Input** tab keeps to this by itself; the check matters for a flow that was imported. |

@@ -11,6 +11,7 @@ how to check them against the files, and how to take them away. It is for anyone
 - [Open the results](#open-the-results)
 - [The top bar](#the-top-bar)
 - [When the run happened](#when-the-run-happened)
+- [Pages sent](#pages-sent)
 - [Ran with: the values of the run](#ran-with-the-values-of-the-run)
 - [Outputs](#outputs)
 - [Text outputs](#text-outputs)
@@ -56,6 +57,18 @@ A line under the top bar gives the times of the run, in your browser's time zone
 
 Each time is shown with its date, for example **3 Dec, 14:02:11**, written the way your browser writes dates,
 with the year when it is not this year.
+
+## Pages sent
+
+When a source [selects pages](page-selection.md), a line that starts **Pages sent** names the pages the job
+sent from its file, for example **1-5, 9, 56-58 (9 of 58)**. With several sources, each entry starts with the
+source's name. A note follows when a range was trimmed to the file's length, or when pages were not applied
+because the file is not a PDF. A job that sent every page has no such line.
+
+Page references and the **Page** column use the file's own page numbers, so `[p. 56]` is page 56 of the file
+whichever pages were sent.
+
+> **Not yet confirmed:** page selection has been tested against the fake gateway only.
 
 ## Ran with: the values of the run
 

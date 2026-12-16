@@ -4,7 +4,8 @@ import { Icon, Modal, toast } from "./ui";
 
 interface Contract {
   name: string; flow_id: string; version: number; description: string;
-  files: { name: string }[];
+  /** page_selection: "all", "fixed" (the flow's own pages, in selected_pages) or "caller" (a caller may send pages). */
+  files: { name: string; page_selection?: "all" | "fixed" | "caller"; selected_pages?: string }[];
   values: { name: string; type: string; required: boolean; default: unknown; choices?: string[]; description: string }[];
   outputs: { name: string; format: string }[];
 }
@@ -58,8 +59,13 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
   } else {
     const url = `${origin}/api/v1/flows/${encodeURI(flowSlug(c.name)) || c.flow_id}/jobs`;
     const vals = Object.fromEntries(c.values.map((v) => [v.name, example(v)]));
+    // Pages are sent only for the file inputs that let a caller choose them. One file: the pages alone.
+    const choosers = c.files.filter((f) => f.page_selection === "caller");
+    const pagesField = !choosers.length ? [] : c.files.length === 1 ? [`  --form-string ${sh(`pages=${choosers[0].selected_pages || "1-5"}`)}`]
+      : [`  --form-string ${sh(`pages=${JSON.stringify(Object.fromEntries(choosers.map((f) => [f.name, f.selected_pages || "1-5"])))}`)}`];
     const submit = [`curl -X POST ${sh(url)}`,
       ...c.files.map((f) => `  -F ${sh(`${c.files.length === 1 ? "file" : f.name}=@${fileName(f.name)}`)}`),
+      ...pagesField,
       ...(c.values.length ? [`  --form-string ${sh(`values=${JSON.stringify(vals)}`)}`] : [])].join(" \\\n");
     const stale = dirty || flow.version !== flow.published_version;
     body = (
@@ -68,7 +74,9 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
           {stale ? " Changes made since then are not live until you publish again." : " It matches what is on the canvas."}</p>
         <div className="api-needs">
           <div><span className="caps">Files</span>
-            {c.files.map((f) => <div key={f.name} className="api-row"><strong>{f.name}</strong><span>a PDF, an image or a text file</span></div>)}
+            {c.files.map((f) => <div key={f.name} className="api-row"><strong>{f.name}</strong><span>a PDF, an image or a text file{
+              f.page_selection === "fixed" ? ` · only pages ${f.selected_pages} are sent`
+              : f.page_selection === "caller" ? ` · the caller may send "pages"; without them ${f.selected_pages ? `pages ${f.selected_pages} are sent` : "every page is sent"}` : ""}</span></div>)}
           </div>
           <div><span className="caps">Values</span>
             {c.values.length === 0 ? <div className="api-row"><span>None</span></div> : null}

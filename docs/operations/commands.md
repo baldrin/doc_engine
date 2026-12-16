@@ -260,7 +260,7 @@ All workers share one quota through Postgres, so an extra worker adds room for c
 
 ```text
 python -m doc_engine load --flow ID --document ID [--document "Source name=ID" ...]
-                          [--value "Name=value" ...] [--jobs N] [--bulk K] [--label TEXT]
+                          [--value "Name=value" ...] [--pages PAGES ...] [--jobs N] [--bulk K] [--label TEXT]
                           [--dry-run] [--confirm-saturation] [--no-worker]
 ```
 
@@ -273,6 +273,7 @@ settings file and does not remove the row of a model that is missing from it.
 | `--flow ID` | required | The flow to run, by its id (for example `flow_sample_medical`). The published version is run; if the flow is not published, the latest saved version; if none has been saved, the draft. The first line of output says which. |
 | `--document ID` | required | The file to run it on, by its id (for example `doc_sample_medical_150`). For a flow with [several sources](../guide/several-files.md), repeat it as `--document "Source name=ID"`, once per source. A bare id is used for every source not named. A `"=ID"` with no name before the `=` sign is refused. |
 | `--value "Name=value"` | none | A [value input](../guide/value-inputs.md). Repeat for each. An input left out takes its default. A value that is not in the form `Name=value` is refused. |
+| `--pages PAGES` | none | The pages to send, such as `"1-5, 9"` or `"10-"`, for a source set to **Run chooses**. For a flow with several sources, repeat it as `--pages "Source name=1-5, 9"`. Left out, each source sends its own pages. Pages that cannot be used are refused before anything is submitted. See [Page selection](../guide/page-selection.md). |
 | `--jobs N` | `1` | The number of interactive jobs. `--jobs` plus `--bulk` must be between 1 and 50, as on the screens. |
 | `--bulk K` | `0` | The number of bulk jobs, submitted after the interactive ones. |
 | `--label TEXT` | `load` | The start of each job's label. Jobs are labelled like `load interactive 1`. |
@@ -286,6 +287,7 @@ First the plan:
 
 ```text
 flow: <name> (<which version runs>)   document: <file name> (<pages> pages)
+note: <what was trimmed or not applied>   (only when a source selects pages and has something to say)
 values: <name> = <value>, ...          (only when the flow has value inputs)
 jobs: <N> interactive + <K> bulk
 per job: <calls> calls, about <tokens> output tokens, about $<cost>
@@ -297,6 +299,11 @@ The estimate is the builder's [estimate](../how-it-works/estimates.md): it uses 
 the flow's most recent run, and each file's own tokens per page. The `gate` line is printed once for each
 [gate](../guide/gates.md) of the flow. One branch of a gate runs, and the figures above it count the dearer one,
 so they are the most a job should cost.
+
+When a source [selects pages](../guide/page-selection.md), its entry on the first line reads
+`document: <file name> (<pages> pages, sending pages <the pages sent>)`, and the estimate counts only those
+pages. A `note` line follows for a range that was trimmed to the file's length, and for pages that were not
+applied because the file is not a PDF.
 
 Then, unless it is a dry run, `submitted N job(s)` and a progress line every five seconds with the jobs done,
 the calls that succeeded, the rejections and the calls in flight. When every job has finished it prints
@@ -464,7 +471,8 @@ python tests/e2e.py [--rounds N] [--speed X] [--quota-scale X] [--keep]
 
 Runs the whole application against the [fake gateway](fake-gateway.md) and checks that it still does what it
 did: the commands, the screens' API, the public endpoint, ten jobs at once, a cancelled job, a flow with a
-[gate](../guide/gates.md) down each of its exits and down neither, a killed worker,
+[gate](../guide/gates.md) down each of its exits and down neither, [page selection](../guide/page-selection.md)
+from the screens' API, the public endpoint and `load`, a killed worker,
 a gateway that rejects calls, and streamed replies that fail part-way. It is not a command of `python -m doc_engine` and is not collected by
 `pytest`; run it directly.
 

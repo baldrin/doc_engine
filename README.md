@@ -25,7 +25,7 @@ hosted on Databricks Apps with Lakebase in a staging workspace. Measured on the 
 Not yet confirmed on the real system: `ledger.capacity_mode: duration`; `worker.warmup_settle_s` and
 `worker.first_wave_size`; recovery after a worker process is killed (tested against the fake gateway only);
 several hosted instances sharing one database under load; Opus under heavy load; Lakebase waking from
-scale-to-zero; image files as input; and gates (tested against the fake gateway only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
+scale-to-zero; image files as input; gates and page selection (both tested against the fake gateway only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
 
 The tests in this repository run against the fake gateway in `fake_gateway/`. Nothing the fake gateway shows
 is evidence about the real gateway. It only shows the code runs.
@@ -123,7 +123,8 @@ The modules of `doc_engine/`:
 | `api.py` | The web application and the addresses the screens use |
 | `public_api.py` | The public endpoint, `/api/v1` |
 | `flows.py` | What a flow is: validation, windows, filter rules, gates, value inputs, the estimate |
-| `planner.py` | Turns a job into tasks as its steps finish; decides gates and marks the steps that do not run; submits and cancels jobs |
+| `planner.py` | Turns a job into tasks as its steps finish; decides gates and marks the steps that do not run; works out which pages each source sends; submits and cancels jobs |
+| `page_selection.py` | Page selection on a source: reads pages written as `1-5, 9, 56-60` or `10-`, and works them out against a file's length |
 | `worker.py` | Sends admitted tasks to the model and records the results |
 | `gateway.py` | One call to the gateway, its result and its cost |
 | `prompts.py` | Builds the request for a call, the cached part and the warm-up request included |
@@ -139,8 +140,8 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 87 unit tests
-python tests/e2e.py        # the end-to-end check: 82 checks against the fake gateway
+python -m pytest -q        # 108 unit tests
+python tests/e2e.py        # the end-to-end check: 112 checks against the fake gateway
 ```
 
 The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and

@@ -41,7 +41,8 @@ More: [Flow builder](../guide/builder.md).
 
 A **source** is a block where a file enters the flow. A flow can have one source or several, and each has a
 name, such as *Invoice* or *Purchase order*. Each source takes exactly one file per run.
-More: [Several files in one flow](../guide/several-files.md).
+A source sends every page of its file unless it is set to send only some, such as pages `1-5, 9`.
+More: [Several files in one flow](../guide/several-files.md), [Page selection](../guide/page-selection.md).
 
 ## Step
 
