@@ -208,7 +208,7 @@ Four figures head the dialog:
 |---|---|
 | **page references sound** | The share of page references that are sound, with the counts, for example **212 of 214**. A reference is sound when the page exists and was among the pages the call that wrote it was given. For a file handed to the step whole as a [reference](several-files.md#references), any page of that file counts. References are counted in text replies, in the bracketed forms the [Results screen](results-screen.md#page-references) recognizes, and in schema replies, in fields named `page` or `pages`. |
 | **pages nothing refers to** | How many pages of the run's files no output refers to, out of all their pages. Only the steps connected to an output block count, because those are what a reader sees. |
-| **lines without a reference** | How many lines of the text outputs state something and carry no page reference. Headings, table rules and short lines are not counted, and only steps with **Cite pages in the text** on are looked at. |
+| **lines without a reference** | How many lines of the text outputs state something and carry no page reference. Headings, table rules and short lines are not counted, and only steps with **Cite pages in the text** on are looked at. Under the figure is a second count: how many more lines **say nothing was found**. Those are counted apart and are not part of the first figure. |
 | **calls sent again** | How many calls had to be sent more than once, with the number of replies that were cut off (at the output limit or at the model's context window) and the number of calls that failed. |
 
 A reference that names more than 10 pages in one range, such as `[pp. 1-138]`, points at no page in particular. It is counted as one reference, it is listed under **Pages nothing refers to**, and it does not count as a reference to each page in the range.
@@ -222,12 +222,38 @@ Below them are four lists:
 | **Page references that are not sound** | One row per reference: the step, the reference with the words that lead up to it, why it is not sound, and the pages the call was given. The reasons are **the file has no such page**, **this call was not shown that page** and, in a run on several files, **no file of this run has that name**. When there are none it reads **Every reference names a page its call was shown.** |
 | **Pages nothing refers to** | One line per file: the pages no output refers to, as ranges, with their number out of the file's pages; or that every one of its pages is referred to. |
 | **Lines without a page reference** | The lines, each with the step that wrote it, or **None.** |
+| **Lines that say nothing was found** | The lines that carry no page reference and only say that something is not there, each with the step that wrote it, or **None.** |
 | **How the run went** | One row per step: **Calls**, **Sent again**, **Replies not matching the schema**, **Cut off**, **Rejections** and **Failed**. |
 
 In the **Sent** view of a call, **Not sent: larger than the gateway accepts** means the request, put together again, is larger than `gateway.max_request_mb`. The worker refuses such a request before sending it, so nothing reached the gateway.
 
-The list of references and the list of lines show at most 60 entries each, and say so when there are more;
+The list of references and the lists of lines show at most 60 entries each, and say so when there are more;
 the counts are always complete.
+
+### Lines that say nothing was found
+
+A sentence such as **No pages from another patient were identified.** is correct and has no page to point to.
+Counted with the other lines, it made a good summary look as if it lacked references. Such lines are therefore
+counted apart. None is hidden: a claim such as **No fracture was found** should point to the page that shows
+it, so every one of these lines stays in view, in a list of its own.
+
+A line is counted here only when every sentence in it has one of these forms:
+
+| Form | Examples |
+|---|---|
+| **No** ... **was identified** | `No pages from another patient were identified.` `No fever, chills or night sweats were reported.` `No abnormality found on imaging.` The last word may be identified, found, documented, noted, reported, present, recorded, seen, mentioned, listed, observed, detected, included, provided, described, available, submitted, stated or indicated. |
+| **None identified** | `None identified in the records reviewed.` `None were found.` `Other patients: none identified.` |
+| **There is no** ... | `There is no biopsy report in the record.` |
+| **The record does not** ... | `The record does not mention a prior surgery.` Also the records, the document, the file, the chart, the submission, the pages. |
+
+After the last word, only a short phrase that says where or by whom may follow, such as `in the submitted
+records` or `by the patient`. A sentence that goes on to state something stays with the ordinary lines:
+`No fracture was found, but a sprain was treated.` So does a line whose second sentence states a finding. The
+rule is narrow on purpose. When it is unsure, the line is counted as a line without a reference.
+
+A line of either kind that carries a page reference is in neither list.
+
+The comparison **Beside another run of the same file** shows both counts for each run.
 
 Under the pages, the dialog notes: **A page nothing refers to is not an error. It is a page to glance at: it
 may be a cover sheet, or it may hold something the outputs left out.**

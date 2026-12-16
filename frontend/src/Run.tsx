@@ -368,7 +368,7 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
             <div className="checks-top">
               <div><b className={refs && sound === refs ? "ok" : refs ? "warn" : ""}>{pct(sound, refs)}</b><span>page references sound</span><small>{fmtInt(sound)} of {fmtInt(refs)}</small></div>
               <div><b className={never ? "warn" : "ok"}>{fmtInt(never)}</b><span>pages nothing refers to</span><small>of {fmtInt(pages)}</small></div>
-              <div><b className={c.lines_without_reference.count ? "warn" : "ok"}>{fmtInt(c.lines_without_reference.count)}</b><span>lines without a reference</span><small>in the outputs</small></div>
+              <div><b className={c.lines_without_reference.count ? "warn" : "ok"}>{fmtInt(c.lines_without_reference.count)}</b><span>lines without a reference</span><small>{fmtInt(c.lines_nothing_found?.count ?? 0)} more say nothing was found</small></div>
               <div><b className={t.failed || t.cut_off ? "warn" : "ok"}>{fmtInt(t.sent_again)}</b><span>calls sent again</span><small>{fmtInt(t.cut_off)} cut off · {fmtInt(t.failed)} failed</small></div>
             </div>
 
@@ -393,6 +393,7 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
                     <tr><td>Pages nothing refers to</td><td className="num">{fmtInt(cmp.a.pages_never_cited)}</td><td className="num">{fmtInt(cmp.b.pages_never_cited)}</td></tr>
                     <tr><td>References that name more than {r.broad_over} pages at once</td><td className="num">{fmtInt(cmp.a.broad_references)}</td><td className="num">{fmtInt(cmp.b.broad_references)}</td></tr>
                     <tr><td>Lines without a reference</td><td className="num">{fmtInt(cmp.a.lines_without_reference)}</td><td className="num">{fmtInt(cmp.b.lines_without_reference)}</td></tr>
+                    <tr><td>Lines that say nothing was found</td><td className="num">{fmtInt(cmp.a.lines_nothing_found ?? 0)}</td><td className="num">{fmtInt(cmp.b.lines_nothing_found ?? 0)}</td></tr>
                     <tr><td>Output tokens written</td><td className="num">{fmtInt(cmp.a.output_tokens)}</td><td className="num">{fmtInt(cmp.b.output_tokens)}</td></tr>
                     <tr><td>Calls sent again · cut off · failed</td><td className="num">{cmp.a.sent_again} · {cmp.a.cut_off} · {cmp.a.failed}</td><td className="num">{cmp.b.sent_again} · {cmp.b.cut_off} · {cmp.b.failed}</td></tr>
                   </tbody>
@@ -455,6 +456,14 @@ function ChecksWindow({ jobId, onClose }: { jobId: string; onClose: () => void }
               <ul className="checks-lines">{c.lines_without_reference.lines.map((l: any, i: number) => <li key={i}><span className="hint">{l.step}</span> {l.line}</li>)}</ul>
             )}
             {c.lines_without_reference.count > c.lines_without_reference.lines.length ? <p className="hint">The first {c.lines_without_reference.lines.length} are listed.</p> : null}
+
+            {/* Counted apart from the lines above, and listed all the same: "No fracture was found" should point to a page. */}
+            <div className="sent-h">Lines that say nothing was found ({fmtInt(c.lines_nothing_found?.count ?? 0)})</div>
+            {!c.lines_nothing_found?.count ? <p className="empty">None.</p> : (
+              <ul className="checks-lines">{c.lines_nothing_found.lines.map((l: any, i: number) => <li key={i}><span className="hint">{l.step}</span> {l.line}</li>)}</ul>
+            )}
+            {c.lines_nothing_found && c.lines_nothing_found.count > c.lines_nothing_found.lines.length ? <p className="hint">The first {c.lines_nothing_found.lines.length} are listed.</p> : null}
+            <p className="hint">These lines carry no page reference either. They are not counted with the lines above, because a sentence such as "No pages from another patient were identified" has no page to point to. A claim such as "No fracture was found" should point to the page that shows it.</p>
 
             <div className="sent-h">How the run went</div>
             <table className="table" style={{ fontSize: 12 }}>

@@ -62,9 +62,6 @@ finished callers, a command-line client and a small web application: see
 The application has no sign-in of its own. On Databricks Apps the platform sits in front of the application
 and decides who can reach it.
 
-> **Not yet confirmed:** how a program outside Databricks authenticates to the application when it is hosted
-> on Databricks Apps. See [Limits](../operations/limits.md).
-
 ## A complete run in three requests
 
 The sample flow **Check an invoice against its order** takes three files (`Purchase order`, `Delivery note`,

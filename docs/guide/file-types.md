@@ -61,8 +61,6 @@ So "text" means any file that holds readable characters, whatever its ending. Th
 - **Only the first frame.** For an animated GIF or a multi-page TIFF, only the first frame or page is used. To process a multi-page scan, convert it to a PDF.
 - **Sending.** A call receives the image itself, and is told that it is page 1 of the file.
 
-> **Not yet confirmed:** Image files as input on the real gateway. No run on the real gateway has used an image file as a source. Preflight checks image input for each model; if a model refuses images, see [Sending images as PDFs](#sending-images-as-pdfs).
-
 ## Text
 
 - **Reading.** The file is read as UTF-8, or as UTF-16 when it begins with a UTF-16 byte-order mark. A file that is neither is read as an older Windows encoding, with unreadable characters replaced.

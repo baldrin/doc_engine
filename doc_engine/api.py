@@ -879,6 +879,16 @@ def create_app(cfg: Section) -> FastAPI:
             raise HTTPException(404, "job not found")
         return J(out)
 
+    @app.get("/api/jobs/{job_id}/cache")
+    async def job_cache(job_id: str) -> Response:
+        """How well the job used prompt caching, step by step, with each step's warm-up apart from its ordinary
+        calls. Counted from the record of calls when asked for; nothing is stored. See cache_use.py."""
+        from . import cache_use
+        out = await cache_use.job_cache(db, cfg, job_id)
+        if out is None:
+            raise HTTPException(404, "job not found")
+        return J(out)
+
     @app.get("/api/jobs/{job_id}/checks/others")
     async def job_checks_others(job_id: str) -> Response:
         """Finished runs of a file this run read: what it can be compared with."""

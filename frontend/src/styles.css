@@ -537,6 +537,17 @@ pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono
 .rnode.t-gate .why { font-size: 10.5px; color: var(--muted); line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 .gates-took { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
 .gates-took b { color: var(--text); }
+/* The cache table under the results: closed until asked for. */
+.cache-use { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.cache-use summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.cache-use[open] summary { margin-bottom: 8px; }
+.cache-use .hint, .cache-use .tbl-wrap { margin-top: 8px; }
+.cache-use .table { font-size: 12.5px; }
+.cache-use .table th { white-space: normal; }
+.cache-use tr.sub td { color: var(--muted); }
+.cache-use tr.sub td:first-child { padding-left: 24px; }
+.cache-use tr.total td { font-weight: 600; }
+.cache-use td.warn { color: var(--red); }
 
 /* Checks on a run */
 .checks { display: flex; flex-direction: column; gap: 8px; }

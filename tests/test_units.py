@@ -778,6 +778,89 @@ def test_a_reference_to_a_long_range_of_pages_is_one_reference_and_cites_no_page
     assert uncited_lines(text) == ["Course in the record: two evaluations found delays and a later one made the diagnosis."]
 
 
+def test_lines_that_say_nothing_was_found_are_recognised_by_a_narrow_rule():
+    from doc_engine.checks import says_nothing_found as absent
+    for line in ("No pages from another patient were identified.",
+                 "No fracture was found.",
+                 "- No conflicting dates were documented in the submitted records.",
+                 "**No prior biologic therapy was reported by the patient.**",
+                 "No fever, chills or night sweats were reported.",
+                 "No abnormality found on imaging of the left wrist.",
+                 "No allergies have been recorded.",
+                 "None identified in the records reviewed for this request.",
+                 "None were found.",
+                 "Pages from another patient: none identified.",
+                 "There is no biopsy report in the record.",
+                 "There are no laboratory results among these pages.",
+                 "The record does not mention a prior surgery.",
+                 # every sentence of the line says nothing was found
+                 "No pages from another patient were identified. No conflicting dates were found."):
+        assert absent(line), line
+    for line in ("The patient was started on ustekinumab in the autumn after two earlier agents failed.",
+                 # the sentence goes on to say what was found
+                 "No fracture was found, but a sprain was treated with a splint.",
+                 "No fracture was seen and a sprain was noted.",
+                 "No fracture was found on imaging and the patient was discharged.",
+                 "There is no fracture and the wrist was splinted.",
+                 "The record does not mention surgery but does list two admissions.",
+                 "No change in dose was noted, which stayed at 90 mg.",
+                 # a second sentence states a finding
+                 "No fracture was found. The patient was sent home with a splint.",
+                 # "no" at the start of a sentence that is not about something missing
+                 "No patient reported fever during the stay.",
+                 "No improvement was noted after 12 weeks of ustekinumab.",
+                 "None of the earlier agents worked for more than a year.",
+                 "No records that predate 2020 were found.",
+                 "Nothing else of note.", "No.", ""):
+        assert not absent(line), line
+
+
+def test_lines_that_say_nothing_was_found_are_counted_apart_and_none_is_hidden():
+    import asyncio
+    from doc_engine import checks
+    text = ("### Findings\n"
+            "The patient was started on ustekinumab in the autumn after two earlier agents failed.\n"
+            "- Calprotectin rose to 890 after the second dose was given [p. 2].\n"
+            "- No pages from another patient were identified.\n"
+            "- No fracture was found on the radiograph of the left wrist.\n"
+            "- No fracture was found on the radiograph of the left wrist [p. 3].\n"
+            "- No fracture was found, but a sprain of the left wrist was treated.\n"
+            "- Previously Tried Medications: NOT DOCUMENTED\n"
+            "None found.\n")
+    plain, nothing = checks.unreferenced_lines(text)
+    assert plain == ["The patient was started on ustekinumab in the autumn after two earlier agents failed.",
+                     "- No fracture was found, but a sprain of the left wrist was treated."]
+    # with a page reference such a line is not listed at all; a short line and a NOT DOCUMENTED line are skipped as before
+    assert nothing == ["- No pages from another patient were identified.",
+                       "- No fracture was found on the radiograph of the left wrist."]
+    assert checks.uncited_lines(text) == plain and checks.nothing_found_lines(text) == nothing
+
+    graph = {"nodes": [{"id": "src", "type": "source", "data": {"title": "Record"}},
+                       {"id": "write", "type": "step", "data": {"title": "Write", "output": {"type": "text"}}},
+                       {"id": "out", "type": "output", "data": {"title": "Summary"}}],
+             "edges": [{"id": "e1", "source": "src", "target": "write", "data": {"instruction": "reduce"}},
+                       {"id": "e2", "source": "write", "target": "out", "data": {}}]}
+
+    class Db:
+        async def fetchone(self, sql, params=()):
+            return {"job_id": params[0], "state": "done", "graph": graph, "document_id": "doc_1", "document_name": "r.pdf",
+                    "pages": 4, "documents": {}, "flow_id": "flow_1", "flow_name": "F", "flow_version": 1, "label": "",
+                    "submitted_at": None}
+
+        async def fetch(self, sql, params=()):
+            return [{"task_id": 1, "node_id": "write", "state": "done", "pages": [1, 2, 3, 4], "payload": {"src": "src"},
+                     "output_text": text, "output_data": None, "output_tokens": 50, "attempts": 0, "rejections": 0,
+                     "stop_reason": "end_turn", "error": None}] if "FROM tasks" in sql else []
+
+    c = asyncio.run(checks.check_job(Db(), "job_1"))
+    assert c["lines_without_reference"]["count"] == 2 and [x["line"] for x in c["lines_without_reference"]["lines"]] == plain
+    assert c["lines_nothing_found"]["count"] == 2 and [x["line"] for x in c["lines_nothing_found"]["lines"]] == nothing
+    assert c["lines_nothing_found"]["lines"][0]["step"] == "Write"
+    # beside another run, the two counts stay apart
+    cmp = asyncio.run(checks.compare_jobs(Db(), "job_1", "job_2"))
+    assert (cmp["a"]["lines_without_reference"], cmp["a"]["lines_nothing_found"]) == (2, 2)
+
+
 # ------------------------------------------------------------ review of 2026-12-13
 
 def test_review5_patterns_take_time_in_step_with_length():
@@ -787,6 +870,8 @@ def test_review5_patterns_take_time_in_step_with_length():
     assert flows.placeholders("{{" + " " * 50_000) == [] and flows.placeholders("a {{ Name }} {{}} {{  }}") == ["Name"]
     flows.validate({"nodes": [{"id": "a", "type": "step", "data": {"system": "{{" + " " * 50_000}}], "edges": []}, ["sonnet"])
     checks.uncited_lines("| A statement long enough to be looked at by the check | 1" + " " * 50_000 + "x\n| h | x |\n|" + "-" * 50_000 + "x")
+    checks.unreferenced_lines("No " + "finding of any kind " * 5_000 + "was found\nThere is no " + "x " * 50_000 + "\nNo " + "was found " * 5_000)
+    assert not checks.says_nothing_found("No " + "was found in the record and " * 12 + "was found")
     assert time.time() - t < 2.0
     # a step's text, its fields and a table's columns have limits of their own
     assert "characters long" in flows.size_problem({"nodes": [{"id": "a", "type": "step", "data": {"system": "x" * (flows.MAX_STEP_TEXT + 1)}}]})

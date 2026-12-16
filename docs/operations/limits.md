@@ -131,9 +131,6 @@ Access therefore has to be controlled around the application, by whatever serves
 On one machine `serve` accepts connections from that machine only. On Databricks Apps and inside a container
 it listens on every network interface; see [Commands](commands.md#serve).
 
-> **Not yet confirmed:** what access control Databricks Apps puts in front of the hosted application, for the
-> screens and for the public endpoint.
-
 ## Files and results are kept until removed
 
 There is no retention period yet. Everything stays in Postgres until someone removes it.
@@ -228,14 +225,13 @@ against the [fake gateway](fake-gateway.md), which shows that the code runs and 
 | Several hosted instances sharing one database under load | Not run. |
 | Opus under heavy load | Its bucket was measured; no heavy run has used it. |
 | Lakebase waking after it has scaled to zero | The staging database scales to zero after 30 minutes idle. The time it takes to wake has not been measured. |
-| Image files as input | Not run through a flow on the real gateway. |
 | Text files as sources | Pass against the fake gateway. No result on the real gateway is recorded. |
 | [Gates](../guide/gates.md): the exit taken, steps that do not run, outputs not written, and the estimate with a gate | Pass against the fake gateway. Not run on the real gateway. |
 | [Page selection](../guide/page-selection.md): fixed pages and pages a run supplies, trimming, refusals, windows with a gap and the sentence that tells the model so, and the estimate | Pass against the fake gateway. Not run on the real gateway, so how a model reads a window with a gap has not been seen. |
+| **Cache use** on the [Results screen](../guide/results-screen.md#cache-use): the cache table and its notes | Pass as unit tests. Not looked at on a run on the real gateway. |
 | `LISTEN/NOTIFY` on Lakebase | No result is recorded. The engine works without it, on timed checks. |
 | Uploads of large files through Databricks Apps | No result is recorded. The [check application](databricks.md#the-check-application) tests 10, 50 and 200 MB. |
 | The status codes the gateway returns for a wrong token, address or model name | Not observed. |
-| Access control in front of a hosted app, for the screens and the public endpoint | Not looked at. See [No sign-in and no job owners](#no-sign-in-and-no-job-owners). |
 
 > **Not yet confirmed:** every row of this table.
 

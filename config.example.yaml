@@ -27,7 +27,7 @@ models:
     thinking_off: disabled       # how "thinking off" is sent: disabled | between_tools | effort_low
     cache_min_tokens: 4096       # shorter static prompts are not cached, so no warm-up is sent
     input_tokens_per_page: 1728
-    pricing: { input: 0.15, output: 0.75, cache_read: 0.015, cache_write: 0.1875 }   # short-context rate
+    pricing: { input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125 }   # short-context rate
   sonnet:
     label: "Claude Sonnet"
     gateway_name: "system.ai.claude-sonnet-5-5"
@@ -39,7 +39,7 @@ models:
     thinking_off: between_tools  # {"type": "disabled"} returns 400 on this model
     cache_min_tokens: 1024
     input_tokens_per_page: 1728  # probe 7: 1,832 for a 1-page window, 1,623 per page in 4-page windows
-    pricing: { input: 3.00, output: 15.00, cache_read: 0.30, cache_write: 3.75 }
+    pricing: { input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50 }
   opus:
     label: "Claude Opus"
     gateway_name: "system.ai.claude-opus-5-5"
@@ -51,7 +51,7 @@ models:
     thinking_off: effort_low     # thinking cannot be turned off on this model; "off" sends the lowest effort
     cache_min_tokens: 4096
     input_tokens_per_page: 1728
-    pricing: { input: 6.00, output: 30.00, cache_read: 0.30, cache_write: 7.50 }
+    pricing: { input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00 }
 
 ledger:
   safety_margin_fraction: 0.05   # fraction of each cap left unused

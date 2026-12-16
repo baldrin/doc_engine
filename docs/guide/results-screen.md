@@ -20,6 +20,7 @@ how to check them against the files, and how to take them away. It is for anyone
 - [The page viewer](#the-page-viewer)
 - [Truncated output](#truncated-output)
 - [Download an output](#download-an-output)
+- [Cache use](#cache-use)
 
 > **Screenshot to add:** `images/results-screen-overview.png`. Results of "Medical record summary": the output tabs, the "Summary with citations" output as text with several page references, one reference selected, and the page viewer open at the right showing that PDF page.
 
@@ -206,7 +207,9 @@ In a flow with one source, references show the page only.
 
 A page reference shows where the model says a statement came from. It is an aid to checking, not a proof: open
 the page and read it. **Checks** on the [Run screen](run-screen.md#checks-on-a-finished-run) lists the
-references that name a page the call that wrote them was never given, and the pages no output refers to.
+references that name a page the call that wrote them was never given, and the pages no output refers to. It
+also lists the lines that carry no page reference, in two lists with a count each: the lines that state
+something, and the lines that only say nothing was found.
 
 ## The page viewer
 
@@ -274,9 +277,75 @@ Each button saves one output. For a flow with several outputs, open each tab and
 There is no button that copies an output to the clipboard. To copy part of a result, select the text on the
 page and copy it in the usual way.
 
+## Cache use
+
+Under the output is a line that reads **Cache use**. Select it to open a table that shows how each step of
+the job used the [prompt cache](../how-it-works/prompt-caching.md). Use it to measure how well a flow uses
+caching, and to see that the warm-up call did its work.
+
+Every number is counted from the job's record of calls. Nothing is estimated.
+
+The table has one row per step that sent a call, in the order the steps ran. The figures on a step's row are
+its ordinary calls only.
+
+| Column | Meaning |
+|---|---|
+| **Step** | The step's name. |
+| **Calls** | How many ordinary calls the step sent. A call that was sent twice counts twice. |
+| **Input tokens** | The input tokens of those calls that were paid for at the full input price. Tokens read from the cache or written to it are not in this figure. |
+| **Cache read tokens** | The tokens those calls read from the cache. |
+| **Cache write tokens** | The tokens those calls wrote to the cache. |
+| **Calls that read the cache** | The share of the step's ordinary calls that read the cache, with the counts, for example **100% (8 of 8)**. Only calls that came back with token counts are counted: a rejected call says nothing about the cache. A dash means no call came back. |
+| **Warm-up** | Whether a [warm-up call](../how-it-works/prompt-caching.md#the-warm-up-call) was sent for the step, and how it went. |
+
+When a warm-up was sent, a second line under the step, **Warm-up call**, holds the warm-up's own calls and
+tokens. The warm-up is never counted in the step's row. With several steps, a last row adds up the ordinary
+calls of all steps, without the warm-ups.
+
+The **Warm-up** column reads one of these:
+
+| Text | Meaning |
+|---|---|
+| **Sent. Wrote 1,735 tokens to the cache.** | The warm-up was sent and wrote the step's prompt to the cache. This is the usual case. |
+| **Sent. Wrote nothing: it read an entry that was there already.** | Another job had written the same prompt a moment before. |
+| **Sent. Wrote nothing to the cache.** | The warm-up came back and the model cached nothing. The prompt is most likely under the model's own minimum size. |
+| **Sent. It failed.** | The warm-up failed. The step's calls were sent without it. |
+| **Sent. Not finished.** or **Planned. Not sent yet.** | The job is still running. |
+| **Planned. It failed before a call was recorded.** | The warm-up was lost before it was sent. The step's calls were sent without it. |
+| **Not sent. The cache was warm already.** | Another job had warmed the same prompt a short time before, so no warm-up was needed. |
+| **Not sent. The step waited for another job's warm-up.** | Another job's warm-up for the same prompt was on its way. This step's calls waited for that one. |
+| **Not sent. The prompt is too short to cache.** | The step's **System** and **Task** texts are under the model's minimum size. |
+| **Not sent. The step has too few calls.** | The step has fewer calls than `worker.warmup_min_tasks`. |
+| **Not sent. Warm-ups are switched off.** | `worker.cache_warmup` is off. |
+| **Not sent.** | The reason is not known. |
+
+**Sent** followed by a number, as in **Sent 3 times**, means the warm-up was rejected or failed and was sent
+again.
+
+Under the table, short notes point out what is worth a look. Each starts with the name of the step it is
+about.
+
+| Note | What it tells you |
+|---|---|
+| **This job read the cache and wrote nothing to it. It reused an entry that another job had already warmed. That is correct, and it is the cheapest outcome.** | Nothing is wrong. The job paid the low read price and no write price at all. |
+| **The prompt of this step is too short to be cached on** *model*. | The step gets no warm-up and every call pays the full input price for its prompt. See [The minimum cacheable size](../how-it-works/prompt-caching.md#the-minimum-cacheable-size). |
+| **This step has 1 call. A warm-up is sent only for a step with at least 3 calls. Its first call writes the cache instead.** | Expected for a step with few calls, such as a Reduce. Its one call shows cache write tokens and no cache read. |
+| **19 calls wrote the cache after the warm-up. They were sent before the entry could be read.** | The warm-up had completed, and some calls still did not read the cache. Each of them paid the write price. See [Optional first-wave settings](../how-it-works/prompt-caching.md#optional-first-wave-settings). |
+| **2 calls wrote the cache although it was taken to be warm.** | The step sent no warm-up because the entry was taken to be warm, and it was not readable, or it had expired. |
+| **The warm-up failed. The step's calls were sent without it.** | The step ran without the saving. The job is not affected otherwise. |
+| **The prompt of this step was marked for caching, and no call read or wrote the cache.** | The engine estimates the size of a prompt and leans towards marking it. The model found this one too short. |
+
+Why a step had no warm-up is not in the record of calls. The table reads it from a note the engine keeps when
+it plans the step. A job that ran before these notes were kept is judged by the flow it ran and by today's
+settings, so a setting changed since then can give the wrong reason. The numbers are not affected.
+
+> **Not yet confirmed:** the cache table has been tested with unit tests only. It has not been looked at on
+> a run on the real gateway.
+
 ## See also
 
 - [The Run screen](run-screen.md): where the results are opened from, and the run's record.
+- [Prompt caching](../how-it-works/prompt-caching.md): the warm-up call, when it is sent, and what caching saves.
 - [Several files in one flow](several-files.md): inputs, references, and why page references carry names.
 - [Value inputs](value-inputs.md): the values shown under **Ran with**.
 - [Steps](steps.md): the output type, page tracking and maximum output of a step.

@@ -410,6 +410,7 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
     w = cfg.worker
     h = prompts.prefix_hash(model, system) if cacheable else None
     shared_gate = False
+    found_warm = False                       # the entry was warm already, so no warm-up was needed
     if (w.get("cache_warmup", True) and cacheable and n >= int(w.get("warmup_min_tasks", 3))):
         # One transaction at a time per model and static prompt (see warm_lock), so jobs submitted together agree
         # on one warm-up, and a warm-up cannot finish between being chosen here and the calls below being stored.
@@ -417,7 +418,7 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
         cur = await conn.execute(
             "SELECT 1 FROM cache_warm WHERE model = %s AND prefix_hash = %s "
             "AND warmed_at > clock_timestamp() - make_interval(secs => %s)", (model, h, float(w.get("warmup_ttl_s", 240))))
-        warm = await cur.fetchone() is not None
+        warm = found_warm = await cur.fetchone() is not None
         if not warm:
             # Another job's warm-up for the same prompt may be on its way. Wait for that one; do not send a second.
             # Only one that is already sent, or that sits ahead of this job in the queue: this job must not wait
@@ -515,6 +516,9 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
     await emit(conn, "step_planned", job_id=job_id, node_id=nid, model=model,
                data={"tasks": n, "kept": kept, "instruction": ins, "warmup": gate_id is not None and not shared_gate,
                      "shared_warmup": shared_gate,
+                     # Why a step has no warm-up of its own, for the cache table of the Results screen
+                     # (cache_use.py): its prompt is too short to cache, or the entry was warm already.
+                     "cacheable": cacheable, "found_warm": found_warm,
                      "window": ed["window"], "overlap": ed["overlap"], "references": [r["label"] for r in refs]})
 
 

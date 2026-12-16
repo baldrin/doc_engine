@@ -25,7 +25,7 @@ hosted on Databricks Apps with Lakebase in a staging workspace. Measured on the 
 Not yet confirmed on the real system: `ledger.capacity_mode: duration`; `worker.warmup_settle_s` and
 `worker.first_wave_size`; recovery after a worker process is killed (tested against the fake gateway only);
 several hosted instances sharing one database under load; Opus under heavy load; Lakebase waking from
-scale-to-zero; image files as input; gates and page selection (both tested against the fake gateway only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
+scale-to-zero; gates and page selection (both tested against the fake gateway only); the cache table of the Results screen (unit tests only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
 
 The tests in this repository run against the fake gateway in `fake_gateway/`. Nothing the fake gateway shows
 is evidence about the real gateway. It only shows the code runs.
@@ -130,7 +130,8 @@ The modules of `doc_engine/`:
 | `prompts.py` | Builds the request for a call, the cached part and the warm-up request included |
 | `documents.py` | Stores files, cuts them into pages and prepares the pages a call is sent |
 | `sent.py` | Rebuilds what one call was sent, for the Run screen's **Sent** view |
-| `checks.py` | Checks on a finished run that need no model: whether its page references are sound, which pages nothing refers to, and how the run went |
+| `checks.py` | Checks on a finished run that need no model: whether its page references are sound, which pages nothing refers to, which lines carry no reference, and how the run went |
+| `cache_use.py` | The cache table of the Results screen: how each step of a job used the prompt cache, with its warm-up call apart |
 | `preflight.py` | The `preflight` checks and the bucket probe |
 | `samples.py` | The sample flows and sample files |
 | `medical_summary_flow.py` | The sample flow **Medical record summary for prior authorization** |
@@ -140,7 +141,7 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 108 unit tests
+python -m pytest -q        # 119 unit tests
 python tests/e2e.py        # the end-to-end check: 112 checks against the fake gateway
 ```
 

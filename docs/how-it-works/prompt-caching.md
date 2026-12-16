@@ -14,6 +14,7 @@ Every call of a step begins with the same text: the step's **System** and **Task
 - [The minimum cacheable size](#the-minimum-cacheable-size)
 - [Optional first-wave settings](#optional-first-wave-settings)
 - [What this saves](#what-this-saves)
+- [See how a job used the cache](#see-how-a-job-used-the-cache)
 
 ## What is cached and what is not
 
@@ -106,18 +107,18 @@ Two settings exist as possible remedies. Both are off by default (configured def
 
 Both apply only to calls that waited for a warm-up, not to a step that found the prompt already warm.
 
-> **Not yet confirmed:** neither setting has been tried on the real gateway, so it is not known whether either one prevents the first-wave misses. To see whether misses occur, compare the cache reads and cache writes of a step's first calls in the job's exported rows.
+> **Not yet confirmed:** neither setting has been tried on the real gateway, so it is not known whether either one prevents the first-wave misses. To see whether misses occur, open **Cache use** on the job's [Results screen](../guide/results-screen.md#cache-use). It says how many of a step's calls wrote the cache after the warm-up.
 
 ## What this saves
 
-**Money.** A cache read is priced far below ordinary input. With the configured prices for Sonnet, per million tokens: input 3.00, cache read 0.30, cache write 3.75. The write costs a quarter more than plain input, once; every read costs a tenth.
+**Money.** A cache read is priced far below ordinary input. With the configured prices for Sonnet, per million tokens: input 2.00, cache read 0.10, cache write 2.50. The write costs a quarter more than plain input, once; every read costs a twentieth.
 
 An example with round numbers, at those configured prices: a step with a static prompt of 2,000 tokens and 50 calls.
 
 | | Static prompt tokens | Cost of the static prompt |
 |---|---|---|
-| Without caching | 50 x 2,000 as input | $0.30 |
-| With caching | 2,000 written once by the warm-up, 50 x 2,000 read | $0.0075 + $0.03 = $0.0375 |
+| Without caching | 50 x 2,000 as input | $0.20 |
+| With caching | 2,000 written once by the warm-up, 50 x 2,000 read | $0.005 + $0.01 = $0.015 |
 
 The pages, references and outputs of each call cost the same either way.
 
@@ -126,6 +127,20 @@ The pages, references and outputs of each call cost the same either way.
 Caching does not save output tokens or output quota, which is what usually limits throughput. It makes a heavy run cheaper, not faster.
 
 The record of every call holds its cache reads and cache writes, and the summary printed by `python -m doc_engine load` totals them. See [Commands](../operations/commands.md).
+
+## See how a job used the cache
+
+**Cache use** on the [Results screen](../guide/results-screen.md#cache-use) shows these figures for one job, step by step: the calls, their input tokens, the tokens read from the cache and written to it, and the share of the step's calls that read the cache. The warm-up call is on a line of its own, so you can see whether it was sent, whether it wrote the cache, and whether it failed. There is no need to compare the rows by hand.
+
+Three results are worth knowing before you read it:
+
+- **Cache reads and no cache write anywhere in the job.** The job reused an entry that another job had already warmed. That is correct, and it is the cheapest outcome. The step shows **Not sent. The cache was warm already.**
+- **A step with no warm-up.** Either its prompt is too short to cache on its model, or it has fewer calls than `worker.warmup_min_tasks`. The table says which. A step with one call and a long prompt writes the cache with that call.
+- **Ordinary calls that wrote the cache after a warm-up.** They were sent before the entry could be read. This is the first-wave miss described under [Optional first-wave settings](#optional-first-wave-settings).
+
+The engine does not work out beforehand whether a job has enough tokens for a warm-up. The decision is made step by step, by the conditions under [When a warm-up is sent](#when-a-warm-up-is-sent): the length of the step's prompt and the number of its calls.
+
+> **Not yet confirmed:** the cache table has been tested with unit tests only. It has not been looked at on a run on the real gateway.
 
 > **Not yet confirmed:** the sharing of one warm-up between jobs, and the 240 seconds of `worker.warmup_ttl_s`, have not been checked one by one on the real gateway. What was observed there is that the warm-up works and that calls read the cache.
 

@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { api, EXIT_LABEL, fmtSecs, fmtWhen, Job, navigate, pageRanges } from "./lib";
+import { api, EXIT_LABEL, fmtInt, fmtSecs, fmtWhen, Job, navigate, pageRanges } from "./lib";
 import { Icon, Link, toast, TopBar } from "./ui";
 
 interface OutItem { pages: number[]; text: string | null; data: any; truncated: boolean; input: string | null }
@@ -27,6 +27,62 @@ interface Ref { input: string; page: number }
 interface Output { node_id: string; title: string; state: string; format: string; items: OutItem[]; table: { columns: string[]; rows: Record<string, any>[] } | null }
 /** A gate of the flow: the exit it took ("if", "otherwise", or none) and why. */
 interface GateResult { node_id: string; title: string; state: string; exit: string | null; reason: string | null }
+/** One step's use of the prompt cache, counted from the record of calls. The figures on the step are its ordinary
+ *  calls; its warm-up call is in `warmup` and nowhere else. `read_share` is null when no call came back. */
+interface CacheStep {
+  node_id: string; step: string; model: string | null; calls: number; answered: number; input_tokens: number;
+  cache_read: number; cache_write: number; calls_read: number; calls_wrote: number; read_share: number | null;
+  warmup: { sent: boolean; status: string; text: string; calls: number; input_tokens: number; cache_read: number; cache_write: number };
+  hints: string[];
+}
+interface CacheUse {
+  steps: CacheStep[]; hints: string[];
+  totals: { calls: number; answered: number; input_tokens: number; cache_read: number; cache_write: number; calls_read: number; read_share: number | null };
+}
+const share = (read: number, answered: number, s: number | null) => (s == null ? "–" : `${Math.round(s * 100)}% (${fmtInt(read)} of ${fmtInt(answered)})`);
+
+/** The cache table: one row per step, and under it the step's warm-up call when one was sent. */
+function CacheTable({ c }: { c: CacheUse }) {
+  const hints = [...c.hints.map((h) => ({ step: "", h })), ...c.steps.flatMap((s) => s.hints.map((h) => ({ step: s.step, h })))];
+  return (
+    <details className="cache-use">
+      <summary>Cache use</summary>
+      <p className="hint">How each step used the prompt cache, counted from the record of calls. A step's figures are its ordinary calls. Its warm-up call is on a line of its own.</p>
+      {!c.steps.length ? <p className="empty">This run has made no call.</p> : (
+        <div className="tbl-wrap">
+          <table className="table">
+            <thead><tr><th>Step</th><th className="num">Calls</th><th className="num">Input tokens</th><th className="num">Cache read tokens</th><th className="num">Cache write tokens</th><th className="num">Calls that read the cache</th><th>Warm-up</th></tr></thead>
+            <tbody>
+              {c.steps.map((s) => [
+                <tr key={s.node_id}>
+                  <td>{s.step}</td><td className="num">{fmtInt(s.calls)}</td><td className="num">{fmtInt(s.input_tokens)}</td>
+                  <td className="num">{fmtInt(s.cache_read)}</td><td className="num">{fmtInt(s.cache_write)}</td>
+                  <td className="num">{share(s.calls_read, s.answered, s.read_share)}</td>
+                  <td className={s.warmup.status === "failed" ? "warn" : undefined}>{s.warmup.text}</td>
+                </tr>,
+                s.warmup.sent ? (
+                  <tr key={`${s.node_id}-w`} className="sub">
+                    <td>Warm-up call</td><td className="num">{fmtInt(s.warmup.calls)}</td><td className="num">{fmtInt(s.warmup.input_tokens)}</td>
+                    <td className="num">{fmtInt(s.warmup.cache_read)}</td><td className="num">{fmtInt(s.warmup.cache_write)}</td><td /><td />
+                  </tr>
+                ) : null,
+              ])}
+              {c.steps.length > 1 ? (
+                <tr className="total">
+                  <td>All steps, without warm-ups</td><td className="num">{fmtInt(c.totals.calls)}</td><td className="num">{fmtInt(c.totals.input_tokens)}</td>
+                  <td className="num">{fmtInt(c.totals.cache_read)}</td><td className="num">{fmtInt(c.totals.cache_write)}</td>
+                  <td className="num">{share(c.totals.calls_read, c.totals.answered, c.totals.read_share)}</td><td />
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {hints.map((x, i) => <p className="hint" key={i}>{x.step ? <b>{x.step}: </b> : null}{x.h}</p>)}
+    </details>
+  );
+}
+
 interface Outputs { document_id: string; document_name: string; state: string; multi: boolean; inputs: Input[]; outputs: Output[]; values?: { name: string; text: string }[]; gates?: GateResult[] }
 
 // [p. 12], [pp. 12-14], with several files [Invoice p. 2], and more than one in a bracket: [p. 8; p. 22],
@@ -189,12 +245,15 @@ export default function Results({ jobId }: { jobId: string }) {
   const [data, setData] = useState<Outputs | null>(null);
   const [tab, setTab] = useState(0);
   const [page, setPage] = useState<Ref | null>(null);
+  const [cache, setCache] = useState<CacheUse | null>(null);
 
   const [loadErr, setLoadErr] = useState("");
   const [loadTry, setLoadTry] = useState(0);
   useEffect(() => {
     setLoadErr("");
     api<Job>(`/api/jobs/${jobId}?events=false`).then(setJob).catch((e) => toast(e.message, true));
+    // The cache table is an extra: when it cannot be loaded the results are shown without it.
+    api<CacheUse>(`/api/jobs/${jobId}/cache`).then(setCache).catch(() => setCache(null));
     api<Outputs>(`/api/jobs/${jobId}/outputs`).then(setData).catch((e) => { toast(e.message, true); setLoadErr(e.message || "Could not be loaded."); });
   }, [jobId, loadTry]);
 
@@ -325,6 +384,7 @@ export default function Results({ jobId }: { jobId: string }) {
               <p className="hint">Select a page reference to view the page.</p>
             </>
           ) : null}
+          {data && cache ? <CacheTable c={cache} /> : null}
         </div>
         {page != null && data && shownDoc ? (
           <aside className="viewer" aria-label="Source page">

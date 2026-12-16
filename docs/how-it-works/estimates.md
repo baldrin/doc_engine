@@ -82,7 +82,7 @@ The scheduler makes its own input estimate for each call when a step is planned 
 
 For images and text the figure is worked out once, when the file is uploaded, and stored with the file. The estimate and the scheduler's input estimate for each call both use it. For a PDF both use the model's figure. See [File types](../guide/file-types.md).
 
-> **Not yet confirmed:** image files have not been run as input on the real gateway, and the token formulas for images and text files have not been compared with what the gateway counts. The preflight check sends each model one small image to see whether image input is accepted.
+> **Not yet confirmed:** the token formula for text files has not been compared with what the gateway counts.
 
 ## Cost
 

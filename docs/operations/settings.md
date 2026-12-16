@@ -249,7 +249,7 @@ it is written.
 Prices are set per model under `models.<name>.pricing`, in USD per million tokens:
 
 ```yaml
-pricing: { input: 3.00, output: 15.00, cache_read: 0.30, cache_write: 3.75 }
+pricing: { input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50 }
 ```
 
 All four values are needed. They feed the cost [estimate](../how-it-works/estimates.md) in the builder, the

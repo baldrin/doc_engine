@@ -177,9 +177,6 @@ If preflight prints `image input: OK (reply '...', expected 742, ...)`, the mode
 not read the number in it. Nothing is refused; look at the reply before relying on image files with that
 model.
 
-> **Not yet confirmed:** image files as input to a flow on the real gateway. The runs measured there used PDF
-> files.
-
 ## Rejections appear
 
 **Symptom.** **Rejections, last 60 s** on **Activity** is above zero; the Run screen shows

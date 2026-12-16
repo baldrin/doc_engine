@@ -18,9 +18,6 @@ export DOC_ENGINE_URL=http://localhost:8000          # PowerShell: $env:DOC_ENGI
 If a sign-in stands in front of the application, put a bearer token in `DOC_ENGINE_TOKEN`. The client sends it
 with every request and never prints it.
 
-> **Not yet confirmed:** the client against an application hosted on Databricks Apps. Which token a Databricks
-> App accepts from an outside caller has not been tried.
-
 ## Commands
 
 | Command | What it does |

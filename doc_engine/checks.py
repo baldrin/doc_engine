@@ -129,10 +129,73 @@ def _ends_in_pages_cell(line: str) -> bool:
     return bool(cell) and len(cell) <= 200 and _CELL_PAGES.fullmatch(cell) is not None
 
 
-def uncited_lines(text: str) -> list[str]:
-    """Lines of an output that say something and carry no page reference. Headings, table rules, labels and
-    short lines are left out: they state nothing that a page could back."""
-    out = []
+# ---------------------------------------------------------------- lines that say nothing was found
+# "No pages from another patient were identified." is a correct sentence with no page to point at, and "No
+# fracture was found" is a claim that should point at one. Both are lines without a reference, and both are kept
+# in view; they are counted apart from the other lines so the reader can tell the two kinds apart.
+#
+# The rule is narrow on purpose. A line is one of these only when every sentence in it has one of four shapes:
+#   1. "No X was/were identified."      also is, are, has been, have been, or no such word: "No X identified."
+#   2. "None identified."               also "None were found in the records."; a label may come first:
+#                                       "Other patients: none identified."
+#   3. "There is no X in the record."   also are, was, were; the words after X are optional
+#   4. "The record does not mention X." also records, document, file, chart, submission, pages; contain, include,
+#                                       show, list, report, state, identify, indicate, document, mention
+# After the verb only a phrase saying where or by whom may follow ("in the submitted records", "by the patient").
+# A sentence that goes on to say something else ("No fracture was found, but a sprain was treated", "No fracture
+# was seen and a sprain was noted") has none of these shapes: X and the phrase after the verb may hold no second
+# verb such as was, is or has, and no word that turns the sentence. Neither has a line with a second sentence
+# that states a finding. When unsure, the line stays with the ordinary lines.
+_FOUND = (r"(?:identified|found|documented|noted|reported|present|recorded|seen|mentioned|listed|observed|detected|"
+          r"included|provided|described|available|submitted|stated|indicated)")
+_BE = r"(?:was|were|is|are|has\s+been|have\s+been|had\s+been)"
+_WHERE = r"(?P<w>\s+(?:anywhere\s+)?(?:in|within|on|among|across|for|during|at|by|from|throughout)\s+[^,;:]{1,60})?"
+_SUBJECT = r"(?P<x>[^.;:!?]{1,120}?)"
+_ABSENT = [re.compile(p, re.I) for p in (
+    rf"no\s+{_SUBJECT}\s+(?:{_BE}\s+)?{_FOUND}{_WHERE}",
+    rf"(?:[^.;:!?]{{1,60}}:\s+)?none(?:\s+{_BE})?\s+{_FOUND}{_WHERE}",
+    rf"there\s+(?:is|are|was|were)\s+no\s+{_SUBJECT}{_WHERE}",
+    rf"(?:the|this|these)\s+(?:records?|documents?|file|chart|submission|pages)(?:\s+(?:reviewed|provided|submitted))?\s+"
+    rf"(?:does|do|did)\s+not\s+(?:contain|include|mention|document|show|list|report|state|identify|indicate)\s+{_SUBJECT}",
+)]
+# A word that turns the sentence towards something that was found.
+_TURN = re.compile(r"\b(?:but|however|except|although|though|until|while|whereas|other\s+than|apart\s+from|aside\s+from|"
+                   r"besides|only|yet|despite|unless|because|since|which|who|that)\b", re.I)
+# A second verb inside X or inside the phrase after the verb: the sentence says more than that nothing was found.
+_VERB = re.compile(r"\b(?:was|were|is|are|be|been|has|have|had|does|do|did|will|would|can|could|should|may|might)\b", re.I)
+
+
+def _absent_sentence(s: str) -> bool:
+    if _TURN.search(s):
+        return False
+    for p in _ABSENT:
+        m = p.fullmatch(s)
+        if m and not any(_VERB.search(m.groupdict().get(g) or "") for g in ("x", "w")):
+            return True
+    return False
+
+
+def says_nothing_found(line: str) -> bool:
+    """True when a line only says that something was not found: "No pages from another patient were identified.",
+    "None identified in the submitted records.", "There is no biopsy report in the record." See the rule above."""
+    body = re.sub(r"^[-*•\d.)\s|]+", "", (line or "").strip()[:MAX_LINE])
+    body = re.sub(r"[*_`]+", "", body).strip().rstrip("|").strip()
+    if not body or len(body) > 400:
+        return False
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", body) if s.strip()]
+    for s in sentences:
+        s = s.rstrip(".!").strip()
+        if not s or not _absent_sentence(s):
+            return False
+    return bool(sentences)
+
+
+def unreferenced_lines(text: str) -> tuple[list[str], list[str]]:
+    """Lines of an output that say something and carry no page reference, in two lists: the ordinary ones, and
+    those that only say nothing was found (see says_nothing_found). Headings, table rules, labels and short
+    lines are in neither: they state nothing that a page could back."""
+    out: list[str] = []
+    absent: list[str] = []
     rows = (text or "").split("\n")
     for n, raw in enumerate(rows):
         line = raw.strip()[:MAX_LINE]
@@ -161,8 +224,19 @@ def uncited_lines(text: str) -> list[str]:
         # Sentences a flow tells the model to write word for word: they state nothing found on a page.
         if any(p in line.upper() for p in _FIXED_SENTENCES):
             continue
-        out.append(line[:220])
-    return out
+        (absent if says_nothing_found(line) else out).append(line[:220])
+    return out, absent
+
+
+def uncited_lines(text: str) -> list[str]:
+    """Lines of an output that state something and carry no page reference, without those that only say nothing
+    was found."""
+    return unreferenced_lines(text)[0]
+
+
+def nothing_found_lines(text: str) -> list[str]:
+    """Lines of an output that only say nothing was found, and carry no page reference."""
+    return unreferenced_lines(text)[1]
 
 
 def _data_pages(data: Any) -> list[tuple[str, int]]:
@@ -225,6 +299,8 @@ async def check_job(db: Db, job_id: str) -> dict | None:
     cited: dict[str, set[int]] = {sid: set() for sid in sources}       # source id -> pages some shown output refers to
     no_ref: list[dict] = []
     no_ref_total = 0
+    absent: list[dict] = []                              # lines that only say nothing was found, counted apart
+    absent_total = 0
     # What each step referred to, whether or not a reader sees its output: node id -> sound references, output
     # tokens, and the pages referred to per source. Two runs of one file are compared on this (compare_jobs).
     per_step: dict[str, dict] = {}
@@ -321,11 +397,15 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                             bad.append({"step": title, "task_id": t["task_id"], "reference": c["text"], "page": page,
                                         "why": why, "shown_pages": shown_to, "before": _snippet(text, c["at"])})
             if t["node_id"] in shown and flows.step_data(node).get("track_pages", True):
-                lines = uncited_lines(text)
+                lines, nothing = unreferenced_lines(text)
                 no_ref_total += len(lines)
+                absent_total += len(nothing)
                 for line in lines:
                     if len(no_ref) < MAX_LISTED:
                         no_ref.append({"step": title, "task_id": t["task_id"], "line": line})
+                for line in nothing:
+                    if len(absent) < MAX_LISTED:
+                        absent.append({"step": title, "task_id": t["task_id"], "line": line})
         elif data is not None:
             for field, page in _data_pages(data):
                 data_total += 1
@@ -385,7 +465,10 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                        "unsound": bad, "unsound_count": (refs_total - refs_ok) + (data_total - data_ok),
                        "broad": broad_refs, "broad_count": broad_total, "broad_over": BROAD},
         "coverage": never,
+        # Two counts, and nothing is hidden: lines that state something without a reference, and lines that only
+        # say nothing was found. The second kind is not in the first.
         "lines_without_reference": {"count": no_ref_total, "lines": no_ref},
+        "lines_nothing_found": {"count": absent_total, "lines": absent},
         "health": health,
         "totals": {"calls": sum(h["calls"] for h in by_node.values()), "sent_again": sum(h["sent_again"] for h in by_node.values()),
                    "cut_off": sum(h["cut_off"] for h in by_node.values()), "failed": sum(h["failed"] for h in by_node.values()),
@@ -417,6 +500,7 @@ def _headline(c: dict) -> dict:
             "pages": sum(x["pages"] for x in c["coverage"]),
             "pages_never_cited": sum(len(x["never_cited"]) for x in c["coverage"]),
             "lines_without_reference": c["lines_without_reference"]["count"],
+            "lines_nothing_found": c["lines_nothing_found"]["count"],
             "broad_references": r.get("broad_count", 0),
             "output_tokens": sum(s["output_tokens"] for s in c["steps"]),
             "calls": t["calls"], "sent_again": t["sent_again"], "cut_off": t["cut_off"], "failed": t["failed"]}
