@@ -117,7 +117,7 @@ Three things to know:
 
 - **Reduce straight from a source** sends every page of the file in one call. That is how the sample flow **Compare two medication lists** reads a two-page list. It suits short files only: a request larger than the configured limit (`gateway.max_request_mb`, 16 MB by default) is not sent, and the job fails with a message that gives the size and says to use a smaller window. See [Limits](../operations/limits.md).
 - **The one call must hold everything.** All the items go into one request, so the more items and the longer each one, the larger the call. Keeping the earlier step's outputs short keeps the Reduce call small.
-- **Nothing in, nothing out.** If no items arrive, for example because a Filter earlier in the flow kept nothing, Reduce makes no call and passes nothing on.
+- **Nothing in, nothing out.** If no items arrive, Reduce makes no call and passes nothing on. The usual cause is a Filter earlier in the flow that kept nothing. The Reduce step is then marked **Not run**, with the reason. See [When a Filter keeps nothing](#when-a-filter-keeps-nothing).
 
 ## Filter
 
@@ -165,7 +165,23 @@ Each kept item becomes one call. There are no windows: a Filter never groups ite
 
 What the call receives is set by **What each call receives**. For a Filter it starts as **Their pages**: the step receives the pages that the kept item covers, not the earlier output. This fits the usual pattern, in which the earlier step only decides *whether* a page is of interest, and the filtered step then reads the page itself. Choose **Earlier outputs** or **Both** to change that; see [What each call receives](#what-each-call-receives).
 
-If no item matches, the step makes no call and finishes at once with nothing to pass on. The job carries on, and anything after the step receives no items.
+### When a Filter keeps nothing
+
+If no item matches the rule, the step behind the Filter does not run. It makes no call and costs nothing. This is not a failure: the job carries on and finishes as done.
+
+The run says why, in the same way as for the branch a [gate](gates.md) did not take:
+
+| Block | What is reported |
+|---|---|
+| The step behind the Filter | **Not run**, with a reason that gives the rule and the count, for example `No results matched category is medical (0 of 16), so Summarize page did not run`. |
+| Every step that works only through that step | **Not run**, with the cause, for example `Summarize page did not run, because no results matched category is medical (0 of 16)`. |
+| An output fed by any of those | Reported as not written, with the same cause. A caller receives it with `"skipped": true` and a `"reason"`. |
+| A step that only takes one of those as a [reference](several-files.md#references) | Still runs, with an empty reference. |
+| A gate that tests one of those | Takes neither exit. See [When neither exit runs](gates.md#when-neither-exit-runs). |
+
+Everything in front of the Filter is not affected. An output fed by the step whose results were filtered is written as usual.
+
+The count in the reason is the number of items the Filter looked at. `0 of 16` means 16 results arrived and none matched.
 
 ### Worked example
 

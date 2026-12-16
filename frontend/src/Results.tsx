@@ -326,10 +326,12 @@ export default function Results({ jobId }: { jobId: string }) {
           {data?.values?.length ? (
             <div className="vals"><span>Ran with</span>{data.values.map((v) => <span className="pill gray" key={v.name} title={`${v.name}: ${v.text}`}>{v.name}: {v.text}</span>)}</div>
           ) : null}
-          {data?.gates?.some((g) => g.state === "done" || g.state === "skipped") ? (
+          {data?.gates?.some((g) => g.state === "done" || g.state === "skipped" || g.state === "failed") ? (
             <div className="gates-took">
-              {data.gates.filter((g) => g.state === "done" || g.state === "skipped").map((g) => (
-                <span key={g.node_id}>Gate <b>{g.title}</b> {g.exit ? <>took <b>{EXIT_LABEL[g.exit] || g.exit}</b></> : <>took <b>neither exit</b></>}{g.reason ? `: ${g.reason}.` : "."}</span>
+              {data.gates.filter((g) => g.state === "done" || g.state === "skipped" || g.state === "failed").map((g) => (
+                // A gate of a run that failed before it could decide: it took no exit, and says which step failed.
+                g.state === "failed" ? <span key={g.node_id}>Gate <b>{g.title}</b> <b>failed</b>{g.reason ? `. ${g.reason}.` : "."}</span>
+                  : <span key={g.node_id}>Gate <b>{g.title}</b> {g.exit ? <>took <b>{EXIT_LABEL[g.exit] || g.exit}</b></> : <>took <b>neither exit</b></>}{g.reason ? `: ${g.reason}.` : "."}</span>
               ))}
             </div>
           ) : null}
@@ -347,7 +349,7 @@ export default function Results({ jobId }: { jobId: string }) {
                   {out.items.some((i) => i.text) ? <button className="btn small" onClick={() => download(`${out.title}.md`, out.items.map((i) => i.text || "").join("\n\n"), "text/markdown")}><Icon name="download" />Text</button> : null}
                 </span>
               </div>
-              {(out as any).skipped ? <p className="empty">This output was not written. {(out as any).skip_reason ? `${(out as any).skip_reason}.` : "The step that writes it did not run."}</p>
+              {(out as any).skipped || ((out as any).state === "failed" && (out as any).skip_reason) ? <p className="empty">This output was not written. {(out as any).skip_reason ? `${(out as any).skip_reason}.` : "The step that writes it did not run."}</p>
                 : !out.items.length ? <p className="empty">This output is empty. No items reached it.</p> : null}
               {out.format === "table" && out.table && out.items.some((i) => i.truncated) ? (
                 <div className="notice" style={{ marginBottom: 12 }}>At least one reply behind this table was cut off at the step's max output tokens, so rows may be missing. Raise it and run again.</div>

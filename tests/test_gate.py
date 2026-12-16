@@ -541,6 +541,9 @@ class _Planned(_PagesDb):
             return _Cursor([{"task_id": t, "billed": 40, "chars": 72} for t in params[0]])
         if q.startswith("UPDATE job_steps SET state = 'done', gate_exit = %s, gate_why = %s"):
             self.steps[params[5]].update(state="done", gate_exit=params[0], gate_why=params[1], items=params[3].obj)
+        elif q.startswith("UPDATE job_steps SET state = 'skipped', skip_reason = %s, items_in = coalesce(%s, items_in), items_kept = 0"):
+            # the Filter into this step kept none of the results
+            self.steps[params[-1]].update(state="skipped", skip_reason=params[0], items=[], items_in=params[1], items_kept=0)
         elif q.startswith("UPDATE job_steps SET state = 'skipped', skip_reason = %s"):
             self.steps[params[-1]].update(state="skipped", skip_reason=params[0], items=[])
         elif q.startswith("UPDATE job_steps SET state = 'done', items_in = %s, items = %s"):
@@ -564,6 +567,10 @@ class _Planned(_PagesDb):
 
     def calls(self, node_id: str) -> list[dict]:
         return [t for t in self.tasks if t["node_id"] == node_id]
+
+    def said(self, node_id: str) -> list[tuple[str, dict]]:
+        """The events written for one block, in order: (kind, data)."""
+        return [(kind, data) for kind, nid, data in self.by_block if nid == node_id]
 
 
 def test_lines_leaving_a_gate_are_planned_as_lines_from_the_step_before_it():
@@ -613,15 +620,85 @@ def test_lines_leaving_a_gate_are_planned_as_lines_from_the_step_before_it():
     assert [t["pages"] for t in routine] == [[3], [4]] and [t["payload"]["sources"] for t in routine] == [[decide[1]["task_id"]], [decide[2]["task_id"]]]
     assert all(t["payload"]["instruction"] == "filter" for t in routine)
     assert other.steps["routine"]["items_in"] == 4 and shape(routine) == shape(direct.calls("routine"))
-    # a Filter on the exit that keeps nothing: the step is done with no call, not skipped, since the gate did lead to it
+    # a Filter on the exit that keeps nothing: the gate did lead to the step, and the step did not run. It says why,
+    # naming the Filter's rule and the count, and so does the output behind it. No call is made.
     none = _Planned().submit(g, doc).finish("decide", [{"route": "ROUTINE", "pages_seen": 0}] * 4)
-    assert not none.calls("routine") and none.steps["routine"]["state"] == "done" and none.steps["routine"]["items_kept"] == 0
+    routine = none.steps["routine"]
+    assert none.steps["gate"]["gate_exit"] == "otherwise" and not none.calls("routine")
+    assert (routine["state"], routine["items_in"], routine["items_kept"]) == ("skipped", 4, 0)
+    assert routine["skip_reason"] == "No results matched pages_seen > 1 (0 of 4), so Routine summary did not run"
+    assert (none.steps["o_routine"]["state"], none.steps["o_routine"]["skip_reason"]) == \
+        ("skipped", "Routine summary did not run, because no results matched pages_seen > 1 (0 of 4)")
+    kinds = [(kind, data) for kind, data in none.said("routine")]
+    assert kinds == [("step_planned", {"tasks": 0, "kept": 0, "instruction": "filter"}),
+                     ("filter_applied", {"kept": 0, "of": 4, "rule": "pages_seen > 1"}),
+                     ("step_skipped", {"reason": routine["skip_reason"], "output": False, "gate": False, "filter": True})]
+    # the step that joins the branches only references Routine summary, so it still runs, with that reference empty
+    assert none.steps["urgent"]["state"] == "skipped" and len(none.calls("slip")) == 1
+    assert {r["node_id"]: r["task_ids"] for r in none.calls("slip")[0]["payload"]["refs"]} == {"urgent": [], "routine": []}
+    assert all(s["state"] in ("done", "skipped") for nid, s in none.steps.items() if nid not in ("slip", "o_slip"))
+
+
+def test_a_filter_that_keeps_nothing_says_why_all_the_way_down():
+    # No gate here: Fax -> Decide -> (Filter) Keep -> (Reduce) Merge -> output, and Note references Keep.
+    g = {"nodes": [
+        {"id": "src", "type": "source", "data": {"title": "Fax"}},
+        _step("decide", "Decide", schema=True), _step("keep", "Keep"), _step("merge", "Merge"), _step("note", "Note"),
+        {"id": "o_merge", "type": "output", "data": {"title": "Merged"}},
+        {"id": "o_note", "type": "output", "data": {"title": "Note"}},
+        {"id": "o_decide", "type": "output", "data": {"title": "Decisions"}},
+    ], "edges": [
+        {"id": "e1", "source": "src", "target": "decide", "data": {"instruction": "map", "window": 1}},
+        {"id": "e2", "source": "decide", "target": "keep", "data": {"instruction": "filter", "rule": dict(URGENT)}},
+        {"id": "e3", "source": "keep", "target": "merge", "data": {"instruction": "reduce"}},
+        {"id": "e4", "source": "merge", "target": "o_merge", "data": {}},
+        {"id": "e5", "source": "decide", "target": "note", "data": {"instruction": "reduce"}},
+        {"id": "e6", "source": "keep", "target": "note", "data": {"role": "reference"}},
+        {"id": "e7", "source": "note", "target": "o_note", "data": {}},
+        {"id": "e8", "source": "decide", "target": "o_decide", "data": {}},
+    ]}
+    for nid in ("decide", "keep", "merge", "note"):
+        _node(g, nid)["data"]["model"] = "haiku"
+    assert _errors(g) == []
+    doc = {"document_id": "doc_1", "name": "fax.pdf", "pages": 3, "kind": "pdf", "page_tokens": None}
+    run = _Planned().submit(g, doc).finish("decide", [{"route": "ROUTINE"}] * 3)
+    # the step behind the Filter did not run, and says why with the rule and the count
+    own = "No results matched route is URGENT (0 of 3), so Keep did not run"
+    assert (run.steps["keep"]["state"], run.steps["keep"]["skip_reason"], run.steps["keep"]["items_kept"]) == ("skipped", own, 0)
+    # every block that works only through it did not run either, and each gives the same cause
+    cause = "no results matched route is URGENT (0 of 3)"
+    assert (run.steps["merge"]["state"], run.steps["merge"]["skip_reason"]) == ("skipped", f"Keep did not run, because {cause}")
+    assert (run.steps["o_merge"]["state"], run.steps["o_merge"]["skip_reason"], run.steps["o_merge"]["items"]) == \
+        ("skipped", f"Merge did not run, because {cause}", [])
+    # no call was made for them, and nothing failed: every block is settled once Note has run
+    assert not run.calls("keep") and not run.calls("merge")
+    # an output in front of the Filter is written, and a step that only references Keep runs with an empty reference
+    assert run.steps["o_decide"]["state"] == "done" and len(run.steps["o_decide"]["items"]) == 3
+    note = run.calls("note")
+    assert len(note) == 1 and note[0]["payload"]["refs"] == [{"kind": "step", "node_id": "keep", "label": "Keep", "task_ids": []}]
+    run.finish("note", [{}])
+    assert run.steps["o_note"]["state"] == "done" and all(s["state"] in ("done", "skipped") for s in run.steps.values())
+    # a Filter that keeps one result runs as it always did: nothing here changes a run that keeps something
+    some = _Planned().submit(g, doc).finish("decide", [{"route": "ROUTINE"}, {"route": "URGENT"}, {"route": "ROUTINE"}])
+    assert [t["pages"] for t in some.calls("keep")] == [[2]] and some.steps["keep"]["state"] != "skipped"
+    assert some.steps["keep"]["skip_reason"] is None and some.steps["keep"]["items_kept"] == 1
+    # the wording, and the cause as it follows "because"
+    said = flows.nothing_kept({"field": "category", "op": "equals", "value": "medical"}, 16, "Summarize page")
+    assert said == "No results matched category is medical (0 of 16), so Summarize page did not run"
+    assert flows.nothing_kept_cause(said, "Summarize page") == "no results matched category is medical (0 of 16)"
+    assert flows.nothing_kept_cause("Urgent? took its If exit (Decide: route is URGENT was so)", "Summarize page") is None
+    assert planner.skip_reason({"state": "skipped", "title": "Summarize page", "skip_reason": said}, False, None) == \
+        "Summarize page did not run, because no results matched category is medical (0 of 16)"
+    # a gate whose step did not run for that reason takes neither exit, and says so
+    assert planner.skip_reason({"state": "skipped", "title": "Urgent?", "skip_reason": f"Keep did not run, because {cause}"}, True, "if") == \
+        f"Urgent? took neither exit, because Keep did not run, because {cause}"
 
 
 class _Failing:
-    """A job at the moment it fails: the rows planner.skip_behind_gates reads, and what it writes."""
+    """A job at the moment it fails: the rows planner.fail_behind_gates reads, and what it writes. `failed` maps
+    the step a call of which failed to that call's error."""
 
-    def __init__(self, graph: dict, states: dict[str, str], failed: set[str], gate: dict | None = None) -> None:
+    def __init__(self, graph: dict, states: dict[str, str], failed: dict[str, str], gate: dict | None = None) -> None:
         self.graph, self.failed = graph, failed
         self.events: list[tuple[str, str, dict]] = []
         self.steps = {n["id"]: {"node_id": n["id"], "title": flows.node_title(n), "state": states.get(n["id"], "waiting"),
@@ -634,72 +711,77 @@ class _Failing:
             return _Cursor([{"graph": self.graph}])
         if sql.startswith("SELECT node_id, state, title, skip_reason, gate_exit, gate_why FROM job_steps"):
             return _Cursor([dict(r) for r in self.steps.values()])
-        if sql.startswith("SELECT DISTINCT node_id FROM tasks") and "state = 'failed'" in sql and "kind <> 'warmup'" in sql:
-            return _Cursor([{"node_id": n} for n in sorted(self.failed)])
-        if sql.startswith("UPDATE job_steps SET state = 'skipped', skip_reason = %s"):
-            self.steps[params[2]].update(state="skipped", skip_reason=params[0])
+        if sql.startswith("SELECT node_id, error FROM tasks") and "state = 'failed'" in sql and "kind <> 'warmup'" in sql:
+            return _Cursor([{"node_id": n, "error": e} for n, e in self.failed.items()])
+        if sql.startswith("UPDATE job_steps SET state = 'failed', skip_reason = %s"):
+            self.steps[params[2]].update(state="failed", skip_reason=params[0])
         elif sql.startswith("INSERT INTO events"):
             self.events.append((params[0], params[2], params[5].obj))
         else:
             raise AssertionError(f"a statement the test does not know: {sql[:90]}")
         return _Cursor()
 
-    def go(self) -> "_Failing":
-        asyncio.run(planner.skip_behind_gates(self, "j"))
+    def go(self, error: str = "Decide: Invalid reply: not JSON") -> "_Failing":
+        asyncio.run(planner.fail_behind_gates(self, "j", error))
         return self
 
     def now(self) -> dict[str, tuple[str, str | None]]:
         return {k: (v["state"], v["skip_reason"]) for k, v in self.steps.items()}
 
 
-def test_a_failed_step_before_a_gate_means_neither_exit_and_both_branches_say_why():
+def test_a_failed_step_before_a_gate_fails_the_gate_and_both_branches_and_each_names_the_step_that_failed():
     g = _flow()
     g["nodes"].append(_step("more", "More"))
     g["edges"].append({"id": "e11", "source": "routine", "target": "more", "data": {"instruction": "reduce"}})
-    # a call of Decide failed: the gate cannot test its rule. It is not sent down Otherwise.
-    r = _Failing(g, {"src": "done", "decide": "running"}, {"decide"}).go()
+    # a call of Decide failed after its retries: the gate cannot test its rule. It is not sent down Otherwise, and it
+    # is not shown as not run: it and everything behind both exits failed, and each says which step failed and how
+    why = "Did not run, because Decide failed: Invalid reply: not JSON"
+    r = _Failing(g, {"src": "done", "decide": "running"}, {"decide": "Invalid reply: not JSON"}).go()
     now = r.now()
-    assert now["gate"] == ("skipped", "Decide failed") and r.steps["gate"]["gate_exit"] is None
-    for nid in ("urgent", "routine"):
-        assert now[nid] == ("skipped", "Urgent? took neither exit, because Decide failed")
-    assert now["o_urgent"] == ("skipped", "Urgent note did not run, because Decide failed")
-    assert now["o_routine"] == now["more"] == ("skipped", "Routine summary did not run, because Decide failed")
+    assert now["gate"] == ("failed", why) and r.steps["gate"]["gate_exit"] is None
+    for nid in ("urgent", "routine", "more", "o_urgent", "o_routine"):
+        assert now[nid] == ("failed", why), nid
     # the step that failed, and a step that works through it without a gate, are left for the caller to mark failed
     assert now["decide"] == ("running", None) and now["slip"] == ("waiting", None) and now["o_slip"] == ("waiting", None)
-    skipped = {nid: d for kind, nid, d in r.events if kind == "step_skipped"}
-    assert set(skipped) == {"gate", "urgent", "routine", "more", "o_urgent", "o_routine"}
-    assert skipped["gate"] == {"reason": "Decide failed", "output": False, "gate": True} and skipped["o_urgent"]["output"] is True
-    # the job failed somewhere else while Decide was still at work: the reason says that, not that Decide failed
-    r = _Failing(g, {"src": "done", "decide": "running"}, {"elsewhere"}).go()
-    assert r.now()["gate"] == ("skipped", "Decide did not finish, because the job failed")
-    assert r.now()["urgent"] == ("skipped", "Urgent? took neither exit, because Decide did not finish, because the job failed")
-    assert r.now()["o_urgent"] == ("skipped", "Urgent note did not run, because Decide did not finish, because the job failed")
+    assert not any(state == "skipped" for state, _ in now.values())
+    said = {nid: d for kind, nid, d in r.events if kind == "step_failed"}
+    assert set(said) == {"gate", "urgent", "routine", "more", "o_urgent", "o_routine"} and len(r.events) == len(said)
+    assert said["gate"] == {"reason": why, "output": False, "gate": True}
+    assert said["o_urgent"] == {"reason": why, "output": True, "gate": False} and said["urgent"]["gate"] is False
+    # the job failed at another step while Decide was still at work: the reason names that step, not Decide
+    r = _Failing(g, {"src": "done", "decide": "running", "slip": "running"}, {"slip": "Gateway error (HTTP 503)"}).go("Slip: Gateway error (HTTP 503)")
+    assert r.now()["gate"] == r.now()["urgent"] == r.now()["o_routine"] == ("failed", "Did not run, because Slip failed: Gateway error (HTTP 503)")
+    # no call failed (a call too large to send is refused when it is planned): the job's own error is the cause
+    r = _Failing(g, {"src": "done", "decide": "done"}, {}).go("Slip: one call would send about 2,000,000 input tokens")
+    assert r.now()["gate"] == ("failed", "Did not run, because the job failed: Slip: one call would send about 2,000,000 input tokens")
+    assert planner.failed_reason("Classify page", "Empty reply", "x") == "Did not run, because Classify page failed: Empty reply"
+    assert planner.failed_reason("Classify page", None, "x") == "Did not run, because Classify page failed"
     # a gate that had decided is left alone: the step that failed on the exit it took is a failed step like any other
     done = {"src": "done", "decide": "done", "gate": "done", "urgent": "running", "routine": "skipped", "o_routine": "skipped",
             "more": "skipped"}
-    r = _Failing(g, done, {"urgent"}, {"gate_exit": "if", "gate_why": "Decide: route is URGENT was so"}).go()
+    r = _Failing(g, done, {"urgent": "Empty reply"}, {"gate_exit": "if", "gate_why": "Decide: route is URGENT was so"}).go()
     assert r.events == [] and r.now()["urgent"] == ("running", None) and r.now()["o_urgent"] == ("waiting", None)
-    # a second gate behind the first takes neither exit in its turn
+    assert r.now()["routine"] == ("skipped", None)                           # what was settled as not run stays so
+    # a second gate behind the first fails in its turn, with the same reason, and so does what is behind it
     g2 = _flow()
     _node(g2, "routine")["data"]["output"] = _node(g2, "decide")["data"]["output"]
     g2["nodes"] += [{"id": "g2", "type": "gate", "data": {"title": "Second", "rule": dict(URGENT)}}, _step("a", "A")]
     g2["edges"] += [{"id": "x1", "source": "routine", "target": "g2", "data": {}},
                     {"id": "x2", "source": "g2", "target": "a", "data": {"exit": "if", "instruction": "reduce"}}]
-    now = _Failing(g2, {"src": "done", "decide": "running"}, {"decide"}).go().now()
-    assert now["g2"] == ("skipped", "Routine summary did not run, because Decide failed")
-    assert now["a"] == ("skipped", "Second took neither exit, because Routine summary did not run, because Decide failed")
-    # a flow with no gate is not read at all
+    now = _Failing(g2, {"src": "done", "decide": "running"}, {"decide": "Invalid reply: not JSON"}).go().now()
+    assert now["g2"] == now["a"] == ("failed", why)
+    # a flow with no gate is not read at all: its blocks are marked failed by the caller, as they always were
     plain = _without_gate(_flow())
     plain["nodes"].append({"id": "gate", "type": "output", "data": {"title": "Not a gate"}})     # the row _Failing updates
-    r = _Failing(plain, {"src": "done", "decide": "running"}, {"decide"}).go()
-    assert r.events == [] and all(state != "skipped" for state, _ in r.now().values())
+    r = _Failing(plain, {"src": "done", "decide": "running"}, {"decide": "x"}).go()
+    assert r.events == [] and all(state != "failed" and why_ is None for state, why_ in r.now().values())
 
 
-def test_a_job_that_fails_settles_its_gates_and_a_cancelled_one_does_not(monkeypatch):
-    called: list[str] = []
+def test_a_job_that_fails_marks_its_gates_failed_and_a_cancelled_one_does_not(monkeypatch):
+    called: list[tuple[str, str]] = []
 
-    async def settle(conn, job_id):
-        called.append(job_id)
+    async def settle(conn, job_id, error):
+        called.append((job_id, error))
 
     class Conn:
         def __init__(self) -> None:
@@ -710,15 +792,17 @@ def test_a_job_that_fails_settles_its_gates_and_a_cancelled_one_does_not(monkeyp
             self.sql.append(sql)
             return _Cursor([{"job_id": params[-1]}] if sql.startswith("UPDATE jobs SET state") else [])
 
-    monkeypatch.setattr(planner, "skip_behind_gates", settle)
+    monkeypatch.setattr(planner, "fail_behind_gates", settle)
     failed = Conn()
     asyncio.run(planner.fail_job(failed, "j1", "Decide: the gateway said no"))
-    assert called == ["j1"]
-    # the gates are settled before the blocks that did not finish are marked failed, and those marked not run stay so
+    assert called == [("j1", "Decide: the gateway said no")]
+    # the gates are given their reason first; then every block that did not finish is marked failed, and a block
+    # that was settled as done or as not run stays so
     marks = [s for s in failed.sql if s.startswith("UPDATE job_steps SET state = %s")]
     assert len(marks) == 1 and "state NOT IN ('done', 'skipped')" in marks[0]
     asyncio.run(planner.fail_job(Conn(), "j2", "cancelled by the user", state="cancelled"))
-    assert called == ["j1"]                              # a cancelled job is cancelled throughout
+    assert len(called) == 1                              # a cancelled job is cancelled throughout
+    assert not hasattr(planner, "skip_behind_gates")     # a gate of a failed job is no longer shown as not run
 
 
 def test_the_reason_a_block_does_not_run():

@@ -6,6 +6,10 @@ if any page is a claim appeal or a claim denial, the run stops there and nothing
 Filter on the gate's Otherwise exit keeps the pages classified as medical, and each kept page is sent on by
 itself to be summarized. A last step combines the page notes into one summary with page citations.
 
+The gate and the Filter read the same field, the page's category, so they cannot disagree about a page. A
+second output, fed by the classifying step, lists every page with its category and the reason: it shows which
+pages were left out and why. It is in front of the gate, so it is written however the run ends.
+
 It is the sample flow "Medical record summary" (samples.medical_flow) with a screening pass in front, and it
 leaves that flow as it is, so the two can be run on the same record and compared. Its summarizing prompts are
 that flow's prompts, changed only where they assume a group of pages.
@@ -24,6 +28,11 @@ FLOW_DESCRIPTION = ("Classifies every page first. One claim appeal or claim deni
 DEFAULT_DOCUMENT = "doc_sample_medical_mixed"
 
 CATEGORIES = ["medical", "claim_appeal", "claim_denial", "other"]
+# The gate and the Filter both read `category`. "in" is the comparison "is one of": its value is a list with
+# commas between the items.
+GATE_RULE = {"field": "category", "op": "in", "value": "claim_appeal, claim_denial"}
+FILTER_RULE = {"field": "category", "op": "equals", "value": "medical"}
+PAGES_OUTPUT = "Page categories"
 
 SCREEN_SYSTEM = """You sort single pages of a scanned document into one of four categories. The document was sent in as a patient's medical record, but such a file can also hold pages that are not part of the record, and sometimes it is not a medical record at all. You are shown ONE page. Read the whole page, including its title, its letterhead, any table and any handwriting, then choose the one category that describes what the page IS.
 
@@ -52,7 +61,6 @@ How to decide
 
 What to return
 - category: one of medical, claim_appeal, claim_denial, other.
-- is_appeal_or_denial: yes when the category is claim_appeal or claim_denial. no when the category is medical or other. It must always agree with the category.
 - reason: one short sentence that names what the page is, for example "Laboratory report with a results table" or "Letter from the plan stating the claim is denied". Do not copy names, numbers or dates into the reason."""
 
 SCREEN_INSTR = "Classify this page."
@@ -137,20 +145,20 @@ def _edge(eid: str, s: str, t: str, data: dict | None = None) -> dict:
 
 def flow() -> dict:
     return {"nodes": [
+        # The run may choose the pages ("Run chooses"): a caller that knows where the record is in a long file
+        # can send only those pages. Nothing written sends every page.
         _node("source", "source", 40, 160, {"title": "Patient record", "kind": "single",
-                                            "default_document": DEFAULT_DOCUMENT}),
+                                            "default_document": DEFAULT_DOCUMENT, "pages": "", "pages_caller": True}),
         _node("classify", "step", 340, 160, {
             "title": "Classify page", "system": SCREEN_SYSTEM, "instructions": SCREEN_INSTR, "model": "haiku",
             "max_tokens": 300, "expected_output": 60, "thinking": "off", "track_pages": True,
             "output": {"type": "schema", "fields": [
                 {"name": "category", "type": "enum", "values": list(CATEGORIES),
                  "description": "What this page is"},
-                {"name": "is_appeal_or_denial", "type": "enum", "values": ["yes", "no"],
-                 "description": "yes exactly when the category is claim_appeal or claim_denial"},
                 {"name": "reason", "type": "string", "description": "One short sentence naming what the page is"}]}}),
         _node("gate", "gate", 660, 180, {
             "title": "Appeal or denial?", "over": "any",
-            "rule": {"field": "is_appeal_or_denial", "op": "equals", "value": "yes"}}),
+            "rule": dict(GATE_RULE)}),
         _node("summarize", "step", 940, 240, {
             "title": "Summarize page", "system": PAGE_SUMMARIZE_SYSTEM, "instructions": PAGE_SUMMARIZE_INSTR,
             "model": "sonnet", "max_tokens": 1500, "expected_output": 450, "thinking": "off",
@@ -160,12 +168,15 @@ def flow() -> dict:
             "max_tokens": 8000, "expected_output": 4000, "thinking": "off", "output": {"type": "text", "fields": []},
             "track_pages": True}),
         _node("out_summary", "output", 1540, 250, {"title": "Summary with citations", "format": "text"}),
+        # Every page with its category and the reason, straight from Classify page: which pages were left out.
+        _node("out_pages", "output", 660, 420, {"title": PAGES_OUTPUT, "format": "table"}),
     ], "edges": [
         _edge("e1", "source", "classify", {"instruction": "map", "window": 1, "overlap": 0}),
         _edge("e2", "classify", "gate"),
         # Nothing is connected to the If exit: when a page is an appeal or a denial, the run stops there.
         _edge("e3", "gate", "summarize", {"exit": "otherwise", "instruction": "filter", "consume": "pages",
-                                          "rule": {"field": "category", "op": "equals", "value": "medical"}}),
+                                          "rule": dict(FILTER_RULE)}),
         _edge("e4", "summarize", "final", {"instruction": "reduce"}),
         _edge("e5", "final", "out_summary"),
+        _edge("e6", "classify", "out_pages"),
     ]}

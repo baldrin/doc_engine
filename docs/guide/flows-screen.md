@@ -245,19 +245,40 @@ all. It uses a [gate](gates.md) and a [Filter](instructions.md#filter) on one of
 
 | Block | What it does |
 |---|---|
-| **Classify page** | One call per page, on Claude Haiku ([Map](instructions.md) with a window of 1). Schema output: `category`, one of `medical`, `claim_appeal`, `claim_denial` or `other`; `is_appeal_or_denial`, `yes` or `no`; and `reason`, one short sentence. |
-| **Appeal or denial?** | The gate. Rule: `is_appeal_or_denial` equals `yes`, with **Any result**. Nothing is connected to its **If** exit. |
+| **Patient record** | The file. Its **Pages** setting is **Run chooses**, with nothing written: a run sends every page unless it names the pages to send. See [Page selection](page-selection.md). |
+| **Classify page** | One call per page, on Claude Haiku ([Map](instructions.md) with a window of 1). Schema output: `category`, one of `medical`, `claim_appeal`, `claim_denial` or `other`; and `reason`, one short sentence. |
+| **Appeal or denial?** | The gate. Rule: `category` **in** `claim_appeal, claim_denial`, which reads "is one of", with **Any result**. Nothing is connected to its **If** exit. |
 | **Summarize page** | On the **Otherwise** exit, behind a Filter that keeps the results whose `category` is `medical`. **What each call receives** is **Their pages**, so each kept page is sent by itself. Claude Sonnet. |
 | **Final summary** | Merges the page notes into one summary ([Reduce](instructions.md)). Claude Opus, with the settings of the same step in **Medical record summary**. |
-| **Summary with citations** | The output, shown as text. |
+| **Summary with citations** | The first output, shown as text. |
+| **Page categories** | The second output, shown as a table. It is fed by **Classify page** and has one row per page: the page number, its `category` and the `reason`. It shows which pages were left out and why. |
+
+The gate and the Filter read the same field, `category`. One answer for each page decides both, so the two
+cannot disagree about a page.
+
+**Page categories** is in front of the gate. It is written however the run ends, also when the gate stops the
+run.
 
 A run ends in one of three ways.
 
 | What the pages are | What happens | What the run shows |
 |---|---|---|
-| At least one page is a claim appeal or a claim denial. | The gate takes **If**. Nothing is connected there, so the run stops. The only calls made are the classify calls. | The gate reads **Took If**. **Summarize page** and **Final summary** are marked **Not run**. The output is reported as not written, with the reason. The run finishes as complete. |
+| At least one page is a claim appeal or a claim denial. | The gate takes **If**. Nothing is connected there, so the run stops. The only calls made are the classify calls. | The gate reads **Took If**. **Summarize page** and **Final summary** are marked **Not run**. **Summary with citations** is reported as not written, with the reason. **Page categories** is written. The run finishes as complete. |
 | No page is an appeal or a denial, and some pages are medical. | The gate takes **Otherwise**. The Filter keeps the medical pages. Each is summarized by itself, and the summary is written. | The gate reads **Took Otherwise**. **Summarize page** shows how many pages were kept. The summary cites the pages by the numbers they have in the file. |
-| No page is an appeal or a denial, and no page is medical. | The gate takes **Otherwise**. The Filter keeps nothing, so neither summary step makes a call. | Both summary steps are done with no calls. The output is written but empty: its tab reads **This output is empty. No items reached it.** The run finishes as complete. |
+| No page is an appeal or a denial, and no page is medical. | The gate takes **Otherwise**. The Filter keeps nothing, so neither summary step makes a call. | The gate reads **Took Otherwise**. **Summarize page** and **Final summary** are marked **Not run**. **Summary with citations** is reported as not written, with the reason. **Page categories** is written. The run finishes as complete. |
+
+**When no medical pages were found.** The third case reads as follows for a file of 16 pages. The reason
+names the Filter's rule and the count, in the words the engine uses for any
+[Filter that keeps nothing](instructions.md#when-a-filter-keeps-nothing).
+
+| Where | What it says |
+|---|---|
+| **Summarize page** | `No results matched category is medical (0 of 16), so Summarize page did not run` |
+| **Final summary** | `Summarize page did not run, because no results matched category is medical (0 of 16)` |
+| **Summary with citations** | `This output was not written. Final summary did not run, because no results matched category is medical (0 of 16).` |
+
+It means that no medical pages were found: none of the 16 pages was classified as `medical`. Open
+**Page categories** to see what each page was classified as.
 
 Four things to know before relying on it:
 
@@ -270,10 +291,8 @@ Four things to know before relying on it:
   that page. The prompt tells the model to say when a page starts or ends part of the way through a note.
 - **A wrongly dropped page is lost without a message.** The classifier is told to choose `medical` when it is
   unsure. Even so, a medical page it calls `other` is left out of the summary, and the summary does not say so.
-  To see what was dropped, add an output to **Classify page** and read the `category` and `reason` of each page.
-
-The two fields of **Classify page** are separate answers. The gate reads `is_appeal_or_denial` and the Filter
-reads `category`. The prompt tells the model to keep them in agreement.
+  To see what was dropped, open the output **Page categories** and read the `category` and `reason` of each
+  page.
 
 It runs on three sample files, one for each way a run can end:
 
@@ -284,6 +303,20 @@ It runs on three sample files, one for each way a run can end:
 | `Claim denial notice.pdf` | 2 | The run stops at the gate. |
 
 To compare, run **Medical record summary** on the same file and read the two summaries side by side.
+
+**To see each way a run can end, on the fake gateway.** The [fake gateway](../operations/fake-gateway.md)
+answers schema fields at random, with one exception made for this flow: it knows these three sample files by
+name and gives each page the category in the table above. So, with the application running against the fake
+gateway:
+
+| To see | Do this |
+|---|---|
+| The summary of the medical pages only | Run the flow on `Patient record with other pages.pdf`. |
+| A run stopped by an appeal | Run it on `Claim appeal letter.pdf`. |
+| A run stopped by a denial | Run it on `Claim denial notice.pdf`. |
+| No medical pages found | Run it on `Patient record with other pages.pdf`, and type `1,7,8,16` in the **Pages** box of the run dialog. Only the four pages that are not medical are sent. |
+
+This shows that the flow and the screens work. It says nothing about what a real model answers.
 
 > **Not yet confirmed:** this flow has been tested against the fake gateway only, not on a real model. How
 > often Claude Haiku wrongly drops a medical page, or wrongly stops a file, has not been measured. Compare

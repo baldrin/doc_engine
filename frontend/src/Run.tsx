@@ -13,7 +13,9 @@ import { Icon, Link, Modal, toast, TopBar } from "./ui";
 
 interface NState {
   state: "idle" | "run" | "done" | "failed" | "skipped";
-  /** Why it did not run: it is behind the exit a gate did not take, or what it works through did not run. */
+  /** Why it did not run: it is behind the exit a gate did not take, its Filter kept nothing, or what it works
+   *  through did not run. In a run that failed, for a gate that had not decided and the blocks behind it: the
+   *  step that really failed, and its error. */
   reason?: string;
   /** For a gate: the exit it took, and why. */
   exit?: string;
@@ -146,11 +148,20 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
     case "step_skipped":
       if (n) {
         n.state = "skipped"; n.reason = d.reason;
-        const first = !/ did not run/.test(String(d.reason || "").split(", because ")[0]);
+        // A step whose Filter kept nothing says so itself; what follows it is only marked.
+        const first = !!d.filter || !/ did not run/.test(String(d.reason || "").split(", because ")[0]);
         // A gate that could not test its rule says so. The gate's choice is said once, by each step on the exit
         // it did not take; what follows those steps is only marked.
         if (d.gate && first) say(`${title} · took neither exit: ${d.reason}`, C.orange);
         else if (!d.output && first) say(`${title} · not run: ${d.reason}`, C.orange);
+      }
+      break;
+    case "step_failed":
+      // The run failed before this gate could decide. It and the blocks behind its exits are failed, and each
+      // holds the step that really failed. The gate says it once; the blocks behind it are only marked.
+      if (n) {
+        n.state = "failed"; n.reason = d.reason;
+        if (d.gate) say(`${title} · ${String(d.reason || "did not run").replace(/^D/, "d")}`, C.red);
       }
       break;
     case "step_done":
@@ -218,7 +229,7 @@ function RunNode({ id, type, data }: NodeProps<Node<any>>) {
     : single ? (n.tokens ? `${fmtInt(n.tokens)} tok` : "Working") : `${fmtInt(n.done)} / ${fmtInt(n.total)}`;
   const sColor = n.state === "idle" ? "var(--faint)" : n.state === "skipped" ? C.orange : n.state === "done" ? C.green : n.state === "failed" ? C.red : color;
   return (
-    <div className={`rnode t-${type} ${n.state}`} title={n.state === "skipped" ? `Not run: ${n.reason || ""}` : undefined} style={{ ["--c" as any]: color, ["--g" as any]: mix(color, 40) }}>
+    <div className={`rnode t-${type} ${n.state}`} title={n.state === "skipped" ? `Not run: ${n.reason || ""}` : n.state === "failed" && n.reason ? `Failed. ${n.reason}` : undefined} style={{ ["--c" as any]: color, ["--g" as any]: mix(color, 40) }}>
       {type !== "source" ? <Handle type="target" position={Position.Left} className="rport" isConnectable={false} /> : null}
       <div className="top">
         <span className="lab">{type === "source" ? "SOURCE" : type === "output" ? "OUTPUT" : "STEP"}</span>
@@ -247,9 +258,9 @@ function RunGate({ id, data }: NodeProps<Node<any>>) {
   const n: Partial<NState> = ctx.st.nodes[id] || { state: "idle" };
   const took = n.state === "done" ? n.exit : undefined;
   const status = n.state === "idle" ? "Waiting" : n.state === "skipped" ? "Neither exit" : n.state === "failed" ? "Failed" : `Took ${EXIT_LABEL[took || ""] || "an exit"}`;
-  const why = n.state === "skipped" ? n.reason : n.state === "done" ? n.why : `${data.over === "all" ? "every result: " : ""}${ruleText(data.rule)}`;
+  const why = n.state === "skipped" || (n.state === "failed" && n.reason) ? n.reason : n.state === "done" ? n.why : `${data.over === "all" ? "every result: " : ""}${ruleText(data.rule)}`;
   return (
-    <div className={`rnode t-gate ${n.state}`} title={n.state === "skipped" ? `Took neither exit: ${n.reason || ""}` : n.state === "done" ? `Took ${EXIT_LABEL[took || ""] || ""}: ${n.why || ""}` : undefined}
+    <div className={`rnode t-gate ${n.state}`} title={n.state === "skipped" ? `Took neither exit: ${n.reason || ""}` : n.state === "done" ? `Took ${EXIT_LABEL[took || ""] || ""}: ${n.why || ""}` : n.state === "failed" && n.reason ? `Failed. ${n.reason}` : undefined}
       style={{ ["--c" as any]: GATE, ["--g" as any]: mix(GATE, 40) }}>
       <Handle type="target" position={Position.Left} className="rport" isConnectable={false} />
       <div className="top"><span className="lab" style={{ color: GATE }}>GATE</span></div>

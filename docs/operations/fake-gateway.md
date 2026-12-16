@@ -18,6 +18,7 @@ Document Engine with no workspace, no token and no cost.
 - [config.fake.yaml](#configfakeyaml)
 - [Options](#options)
 - [The speed option and capacity mode](#the-speed-option-and-capacity-mode)
+- [The sample files of the screened summary](#the-sample-files-of-the-screened-summary)
 - [What to expect from preflight](#what-to-expect-from-preflight)
 - [Running the tests](#running-the-tests)
 - [What it cannot tell you](#what-it-cannot-tell-you)
@@ -51,6 +52,8 @@ What it makes up:
 
 - The reply text. A text step gets filler sentences with page references in the expected form. A step with a
   schema output gets random values that fit the schema. The same request always gets the same reply.
+  There is one exception, described under
+  [The sample files of the screened summary](#the-sample-files-of-the-screened-summary).
 - The timing. A call takes about 1.2 to 1.6 seconds to start answering, then writes at 150 tokens per second.
 - The token counts. A PDF page and an image each count as 1,700 input tokens; text is counted by length.
 
@@ -182,6 +185,35 @@ adaptive thinking. Two lines look different from a real run because the replies 
 - The reply quoted on the `thinking off` line is filler, not the word asked for.
 - The image line reads `image input: OK (reply '...', expected 742, ...)`. The fake gateway accepts the image
   but cannot read it. This does not count as a problem.
+
+## The sample files of the screened summary
+
+The sample flow [**Medical record summary, screened**](../guide/flows-screen.md#medical-record-summary-screened)
+ends in one of three ways, and which one depends on the category its first step gives each page. Random
+categories would stop nearly every run at the gate. So the fake gateway gives each page of that flow's three
+sample files the category the file was written to show:
+
+| File | What the fake gateway answers |
+|---|---|
+| `Patient record with other pages.pdf` | `other` for pages 1, 7, 8 and 16, and `medical` for every other page |
+| `Claim appeal letter.pdf` | `claim_appeal` for every page |
+| `Claim denial notice.pdf` | `claim_denial` for every page |
+
+The `reason` it gives starts with `Fake gateway:`, so the answer cannot be taken for a model's.
+
+It does not read the page. The sample files are scans, pictures of pages with no text in them. It goes by what
+the request says in words: the name of the file and the number of the page. It does this only when both of
+these are true:
+
+- the step's schema has a field named `category` that allows exactly `medical`, `claim_appeal`, `claim_denial`
+  and `other`, in that order;
+- the request holds one page, of a file with one of the three names above.
+
+Every other request is answered at random, as before. A copy of a sample file under another name is answered at
+random too.
+
+To see each way a run of the flow can end, see
+[Medical record summary, screened](../guide/flows-screen.md#medical-record-summary-screened).
 
 ## Running the tests
 

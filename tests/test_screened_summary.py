@@ -11,7 +11,11 @@ from typing import Any
 
 import pytest
 
-from doc_engine import documents, flows, samples, screened_summary_flow as screened
+import json
+import random
+
+from doc_engine import documents, flows, planner, samples, screened_summary_flow as screened
+from fake_gateway import server as fake
 from doc_engine.config import ROOT, load_config
 
 from .test_gate import _Cursor, _Planned
@@ -28,8 +32,7 @@ def _answers(categories: dict[int, str], pages: int = PAGES) -> list[dict]:
     out = []
     for p in range(1, pages + 1):
         cat = categories.get(p, "medical")
-        out.append({"category": cat, "is_appeal_or_denial": "yes" if cat in ("claim_appeal", "claim_denial") else "no",
-                    "reason": f"page {p} is {cat}"})
+        out.append({"category": cat, "reason": f"page {p} is {cat}"})
     return out
 
 
@@ -76,20 +79,25 @@ def test_the_screened_flow_is_the_seventh_sample_and_has_no_problems():
     assert flows.validate(g, MODELS) == []                                   # no error and no warning
     nodes = flows.nodes_by_id(g)
     assert [n["data"]["title"] for n in g["nodes"]] == ["Patient record", "Classify page", "Appeal or denial?", "Summarize page",
-                                                        "Final summary", "Summary with citations"]
+                                                        "Final summary", "Summary with citations", "Page categories"]
     assert nodes["source"]["data"]["default_document"] == "doc_sample_medical_mixed" in samples.SHORT_DOCS
-    # Classify page: Haiku, one page per call, and a schema with the three fields
+    # a run may choose the pages of the record; nothing written sends every page
+    assert flows.source_pages(nodes["source"]) == {"mode": "caller", "pages": ""}
+    assert flows.resolve_pages(g) == {"source": ""} and flows.resolve_pages(g, "1, 7-8, 16") == {"source": "1, 7-8, 16"}
+    # Classify page: Haiku, one page per call, and a schema with the two fields
     classify = flows.step_data(nodes["classify"])
     e1 = flows.edge_data(next(e for e in g["edges"] if e["id"] == "e1"), "source")
     assert classify["model"] == "haiku" and (e1["instruction"], e1["window"], e1["overlap"]) == ("map", 1, 0)
     fields = {f["name"]: f for f in classify["output"]["fields"]}
-    assert list(fields) == ["category", "is_appeal_or_denial", "reason"]
-    assert fields["category"]["values"] == ["medical", "claim_appeal", "claim_denial", "other"]
-    assert fields["is_appeal_or_denial"]["values"] == ["yes", "no"] and fields["reason"]["type"] == "string"
-    # the gate: any result, nothing on If, one line on Otherwise
+    assert list(fields) == ["category", "reason"]
+    assert fields["category"]["values"] == ["medical", "claim_appeal", "claim_denial", "other"] and fields["reason"]["type"] == "string"
+    assert "is_appeal_or_denial" not in json.dumps(g) and "is_appeal_or_denial" not in screened.SCREEN_SYSTEM
+    # the gate: any result, nothing on If, one line on Otherwise. It reads the category, as the Filter does.
     gate = flows.gate_data(nodes["gate"])
-    assert gate["over"] == "any" and gate["rule"] == {"field": "is_appeal_or_denial", "op": "equals", "value": "yes"}
-    assert flows.describe_gate(nodes["gate"]["data"], "Classify page") == "Classify page: is_appeal_or_denial is yes"
+    assert gate["over"] == "any" and gate["rule"] == {"field": "category", "op": "in", "value": "claim_appeal, claim_denial"}
+    assert flows.describe_gate(nodes["gate"]["data"], "Classify page") == "Classify page: category is one of claim_appeal, claim_denial"
+    assert [c for c in screened.CATEGORIES if flows.rule_matches(gate["rule"], {"category": c})] == ["claim_appeal", "claim_denial"]
+    assert gate["rule"]["field"] == flows.outgoing(g, "gate")[0]["data"]["rule"]["field"] == "category"
     leaving = flows.outgoing(g, "gate")
     assert [(flows.edge_exit(e), e["target"]) for e in leaving] == [("otherwise", "summarize")]
     # that line is a Filter on the category, and each call receives the kept page itself
@@ -105,6 +113,10 @@ def test_the_screened_flow_is_the_seventh_sample_and_has_no_problems():
         assert final[key] == med_final[key], key
     assert next(e for e in g["edges"] if e["id"] == "e4")["data"] == {"instruction": "reduce"}
     assert nodes["out_summary"]["data"] == med["out_summary"]["data"]
+    # the second output: a table of every page, fed by Classify page itself, in front of the gate
+    assert nodes["out_pages"]["data"] == {"title": "Page categories", "format": "table"}
+    assert [(e["source"], flows.is_reference(e)) for e in flows.incoming(g, "out_pages")] == [("classify", False)]
+    assert sorted(e["target"] for e in flows.outgoing(g, "classify")) == ["gate", "out_pages"]
 
 
 def test_the_prompts_are_those_of_the_medical_summary_for_one_page_per_call():
@@ -139,7 +151,7 @@ def test_the_estimate_counts_the_summary_and_nothing_for_the_exit_that_stops():
     assert est["cost"] > 0 and per["classify"]["calls"] == PAGES and per["final"]["calls"] == 1
     assert est["gates"] == [{"node_id": "gate", "title": "Appeal or denial?", "counted": "otherwise", "if": 0.0,
                              "otherwise": pytest.approx(per["summarize"]["cost"] + per["final"]["cost"])}]
-    assert all(per[n]["counted"] for n in ("classify", "gate", "summarize", "final", "out_summary"))
+    assert all(per[n]["counted"] for n in ("classify", "gate", "summarize", "final", "out_summary", "out_pages"))
     assert per["summarize"]["instruction"] == "filter" and 0 < per["summarize"]["calls"] <= PAGES
 
 
@@ -149,7 +161,7 @@ def test_one_appeal_or_denial_page_stops_the_whole_document():
     for cat in ("claim_denial", "claim_appeal"):
         run = _run({1: "other", 5: cat})
         gate = run.steps["gate"]
-        why = "Classify page: is_appeal_or_denial is yes was so for 1 of 16 results, and the rule needs at least one"
+        why = "Classify page: category is one of claim_appeal, claim_denial was so for 1 of 16 results, and the rule needs at least one"
         assert (gate["state"], gate["gate_exit"], gate["gate_why"]) == ("done", "if", why)
         # nothing is on the If exit, so nothing else runs: every block behind the gate says why
         took = f"Appeal or denial? took its If exit ({why})"
@@ -160,6 +172,7 @@ def test_one_appeal_or_denial_page_stops_the_whole_document():
         out = run.steps["out_summary"]
         assert (out["state"], out["items"]) == ("skipped", []) and out["skip_reason"].endswith(took)
         assert out["skip_reason"] == f"Final summary did not run, because {took}"
+        _pages_output_is_written(run, {1: "other", 5: cat})                  # in front of the gate: written all the same
         # the only calls of the run are the classify calls: no summary call, and no warm-up for one
         assert len(run.tasks) == PAGES and {t["node_id"] for t in run.tasks} == {"classify"} and not run.warmups()
         assert all(s["state"] in ("done", "skipped") for s in run.steps.values())            # the job would finish
@@ -174,7 +187,8 @@ def test_only_the_medical_pages_are_summarized_under_their_own_page_numbers():
     run = _run(other)
     gate = run.steps["gate"]
     assert gate["gate_exit"] == "otherwise"
-    assert gate["gate_why"] == "Classify page: is_appeal_or_denial is yes was so for 0 of 16 results, and the rule needs at least one"
+    assert gate["gate_why"] == "Classify page: category is one of claim_appeal, claim_denial was so for 0 of 16 results, and the rule needs at least one"
+    _pages_output_is_written(run, other)
     # one call per kept page, each sent that page alone, under the number it has in the file
     classify = {t["pages"][0]: t["task_id"] for t in run.calls("classify")}
     calls = run.calls("summarize")
@@ -201,30 +215,129 @@ def test_only_the_medical_pages_are_summarized_under_their_own_page_numbers():
     assert [t["pages"] for t in one.calls("summarize")] == [[11]] and not one.warmups()
 
 
-def test_no_medical_page_means_no_summary_call_and_a_clean_end():
+def test_no_medical_page_means_no_summary_call_and_each_block_says_why():
     run = _run({p: "other" for p in range(1, PAGES + 1)})
     assert run.steps["gate"]["gate_exit"] == "otherwise"                    # the rule was tested and not met
-    # the gate did lead to Summarize page, so it is done, not skipped: its Filter kept nothing and it made no call
+    # the gate did lead to Summarize page, and its Filter kept none of the 16 results: it did not run, and says so
     s = run.steps["summarize"]
-    assert (s["state"], s["items"], s["items_kept"], s["skip_reason"]) == ("done", [], 0, None)
-    # what follows receives no items: no call, and an output that is written but empty
-    assert (run.steps["final"]["state"], run.steps["final"]["items"], run.steps["final"]["skip_reason"]) == ("done", [], None)
-    assert (run.steps["out_summary"]["state"], run.steps["out_summary"]["items"], run.steps["out_summary"]["skip_reason"]) == ("done", [], None)
+    own = "No results matched category is medical (0 of 16), so Summarize page did not run"
+    assert (s["state"], s["items"], s["items_in"], s["items_kept"], s["skip_reason"]) == ("skipped", [], PAGES, 0, own)
+    # what works through it did not run either, and the summary is returned as not written, each with the cause
+    cause = "no results matched category is medical (0 of 16)"
+    assert (run.steps["final"]["state"], run.steps["final"]["skip_reason"]) == ("skipped", f"Summarize page did not run, because {cause}")
+    out = run.steps["out_summary"]
+    assert (out["state"], out["items"], out["skip_reason"]) == ("skipped", [], f"Final summary did not run, because {cause}")
+    # the only calls are the classify calls, and nothing failed: the job would finish as done
     assert len(run.tasks) == PAGES and {t["node_id"] for t in run.tasks} == {"classify"} and not run.warmups()
-    assert all(st["state"] == "done" for st in run.steps.values())          # nothing failed and nothing was skipped
+    assert all(st["state"] in ("done", "skipped") for st in run.steps.values())
+    _pages_output_is_written(run, {p: "other" for p in range(1, PAGES + 1)})
+    # the same with only the four pages that are not medical selected, as a run by hand can do it
+    four = _Job().submit(screened.flow(), DOC, pages="1,7,8,16")
+    assert [t["pages"] for t in four.calls("classify")] == [[1], [7], [8], [16]]
+    four.finish("classify", [{"category": "other", "reason": "not medical"}] * 4)
+    assert four.steps["summarize"]["skip_reason"] == "No results matched category is medical (0 of 4), so Summarize page did not run"
+    assert four.steps["out_summary"]["state"] == "skipped" and four.steps["out_pages"]["state"] == "done" and len(four.tasks) == 4
 
 
-def test_the_gate_reads_the_yes_no_field_and_the_filter_reads_the_category():
-    # The two fields are separate answers of the model. Should they disagree, each block reads its own field:
-    # a page called claim_denial with "no" does not stop the run, and is left out of the summary as not medical.
+def _pages_output_is_written(run: _Job, not_medical: dict[int, str]) -> None:
+    """The output fed by Classify page holds one item per page, however the run ended, and reads as a table of
+    page, category and reason."""
+    from doc_engine.api import _table
+    out = run.steps["out_pages"]
+    assert out["state"] == "done" and out["skip_reason"] is None
+    assert [it["pages"] for it in out["items"]] == [[p] for p in range(1, PAGES + 1)]
+    by_id = {t["task_id"]: t for t in run.calls("classify")}
+    tasks = [{"pages": it["pages"], "output_data": by_id[it["task_id"]]["output_data"]} for it in out["items"]]
+    table = _table(tasks, flows.step_data(flows.nodes_by_id(screened.flow())["classify"])["output"]["fields"])
+    assert table["columns"] == ["page", "category", "reason"] and len(table["rows"]) == PAGES
+    assert [r["category"] for r in table["rows"]] == [not_medical.get(p, "medical") for p in range(1, PAGES + 1)]
+    assert table["rows"][0] == {"page": "1", "category": not_medical.get(1, "medical"), "reason": f"page 1 is {not_medical.get(1, 'medical')}"}
+
+
+def test_the_gate_and_the_filter_read_the_same_field_so_they_cannot_disagree():
+    # One answer per page decides both. A page called claim_denial stops the run; it can never be "not an appeal
+    # or denial" for the gate and "claim_denial" for the Filter, as it could when the gate read a field of its own.
+    for cat, exit_ in (("claim_denial", "if"), ("claim_appeal", "if"), ("other", "otherwise"), ("medical", "otherwise")):
+        run = _Job().submit(screened.flow(), DOC).finish("classify", _answers({4: cat}))
+        assert run.steps["gate"]["gate_exit"] == exit_, cat
+        if exit_ == "otherwise":
+            assert (4 in [t["pages"][0] for t in run.calls("summarize")]) is (cat == "medical")
+    # an answer in another case, or with spaces, is the same category to both
     answers = _answers({})
-    answers[3] = {"category": "claim_denial", "is_appeal_or_denial": "no", "reason": "the two fields disagree"}
-    run = _Job().submit(screened.flow(), DOC).finish("classify", answers)
-    assert run.steps["gate"]["gate_exit"] == "otherwise"
-    assert [t["pages"][0] for t in run.calls("summarize")] == [p for p in range(1, PAGES + 1) if p != 4]
-    # and a page called medical with "yes" stops the run
-    answers[3] = {"category": "medical", "is_appeal_or_denial": "yes", "reason": "the two fields disagree"}
+    answers[3] = {"category": " Claim_Denial ", "reason": "as the model wrote it"}
     assert _Job().submit(screened.flow(), DOC).finish("classify", answers).steps["gate"]["gate_exit"] == "if"
+
+
+def test_classify_page_fails_the_gate_and_everything_behind_it_and_the_pages_output():
+    """The classifier really fails (its retries are used up): the job fails, and the gate and both summary steps
+    say which step failed. Nothing is reported as not run, and nothing as taking neither exit."""
+    from .test_gate import _Failing
+    g = screened.flow()
+    states = {"source": "done", "classify": "running"}
+    r = _Failing(g, states, {"classify": "Invalid reply: the reply did not match the output schema"}).go(
+        "Classify page: Invalid reply: the reply did not match the output schema")
+    why = "Did not run, because Classify page failed: Invalid reply: the reply did not match the output schema"
+    now = r.now()
+    assert now["gate"] == now["summarize"] == now["final"] == now["out_summary"] == ("failed", why)
+    # Page categories is not behind the gate: it is marked failed with the rest of the job, by fail_job
+    assert now["out_pages"] == ("waiting", None) and now["classify"] == ("running", None)
+
+
+# ------------------------------------------------------------ the fake gateway and the three outcomes by hand
+
+def _fake_reply(file: str, page: int, graph: dict | None = None) -> dict:
+    """What the fake gateway answers when Classify page is sent one page of a file, built as the worker builds it."""
+    from doc_engine import prompts
+    step = flows.step_data(flows.nodes_by_id(graph or screened.flow())["classify"])
+    params = prompts.build_request(CFG, step=step, model="haiku", doc_name=file, pages=[page], pdf=b"%PDF-1.4 /Type /Page",
+                                   sources=[], instruction="map", max_tokens=300)
+    info = fake.measure(params, 1700)
+    text, _, _ = fake.make_reply(params, info, random.Random(7))
+    return json.loads(text)
+
+
+def test_the_fake_gateway_gives_the_sample_files_their_intended_categories():
+    # it cannot read a page (the sample files are scans), so it goes by the file's name and the page's number
+    assert fake.SCREEN_CATEGORIES == screened.CATEGORIES and set(fake.SCREEN_OTHER_PAGES) == set(samples.MIXED_OTHER)
+    assert set(fake.SCREEN_SAMPLES) == {samples.SHORT_DOCS[d][0] for d in ("doc_sample_claim_appeal", "doc_sample_claim_denial",
+                                                                         "doc_sample_medical_mixed")}
+    mixed = {p: _fake_reply("Patient record with other pages.pdf", p) for p in range(1, PAGES + 1)}
+    assert {p: r["category"] for p, r in mixed.items()} == {p: ("other" if p in samples.MIXED_OTHER else "medical")
+                                                            for p in range(1, PAGES + 1)}
+    assert mixed[7]["reason"] == "Fake gateway: page 7 of this sample file is a billing statement."
+    assert set(mixed[2]) == {"category", "reason"} and "page 2" in mixed[2]["reason"]
+    assert [_fake_reply("Claim appeal letter.pdf", p)["category"] for p in (1, 2)] == ["claim_appeal"] * 2
+    assert [_fake_reply("Claim denial notice.pdf", p)["category"] for p in (1, 2)] == ["claim_denial"] * 2
+    # so the three sample files give the three outcomes, and the mixed record's four other pages give the fourth
+    def outcome(file: str, pages: list[int]) -> tuple:
+        run = _Job().submit(screened.flow(), {**DOC, "name": file, "pages": max(pages)}, pages=", ".join(map(str, pages)))
+        run.finish("classify", [_fake_reply(file, p) for p in pages])
+        return run.steps["gate"]["gate_exit"], run.steps["summarize"]["state"], [t["pages"][0] for t in run.calls("summarize")]
+    assert outcome("Claim appeal letter.pdf", [1, 2]) == ("if", "skipped", [])
+    assert outcome("Claim denial notice.pdf", [1, 2]) == ("if", "skipped", [])
+    assert outcome("Patient record with other pages.pdf", list(range(1, 17))) == \
+        ("otherwise", "waiting", [p for p in range(1, 17) if p not in samples.MIXED_OTHER])
+    assert outcome("Patient record with other pages.pdf", [1, 7, 8, 16]) == ("otherwise", "skipped", [])
+
+
+def test_the_fake_gateway_answers_everything_else_as_it_always_did():
+    def plain(schema: dict, user_text: str, seed: int = 7) -> str:
+        return json.dumps(fake.fake_value(schema, random.Random(seed)))
+    schema = flows.json_schema(flows.step_data(flows.nodes_by_id(screened.flow())["classify"])["output"]["fields"])
+    # another file, with the same schema: at random, as before
+    assert fake.screened_answer(schema, 'The document above is page 3 of "Some other record.pdf".') is None
+    other = _fake_reply("Some other record.pdf", 3)
+    assert other == json.loads(plain(schema, "")) and other["category"] in screened.CATEGORIES
+    # a sample file, with another schema: a category field that allows other values, or no category at all
+    here = 'The document above is page 7 of "Patient record with other pages.pdf".'
+    for fields in ([{"name": "category", "type": "enum", "values": ["medical", "other"]}, {"name": "reason", "type": "string"}],
+                   [{"name": "category", "type": "enum", "values": ["other", "claim_denial", "claim_appeal", "medical"]}],
+                   [{"name": "category", "type": "string"}], [{"name": "urgency", "type": "enum", "values": ["URGENT", "ROUTINE"]}]):
+        assert fake.screened_answer(flows.json_schema(fields), here) is None, fields
+    # a window of several pages is not one page of the file
+    assert fake.screened_answer(schema, 'The document above holds pages 7-8 of "Patient record with other pages.pdf" (x).') is None
+    # the name must be the file's whole name, in the quotes the request puts it in
+    assert fake.screened_answer(schema, 'The document above is page 7 of "My Patient record with other pages.pdf".') is None
 
 
 # ------------------------------------------------------------ the sample files

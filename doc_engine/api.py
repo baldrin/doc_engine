@@ -835,7 +835,9 @@ def create_app(cfg: Section) -> FastAPI:
             for t in tasks:
                 t["input"] = label.get(t["src"]) if multi else None
             entry: dict[str, Any] = {"node_id": st["node_id"], "title": st["title"], "state": st["state"],
-                                     # An output whose step did not run is still listed, with the reason.
+                                     # An output whose step did not run is still listed, with the reason: a gate
+                                     # took another exit, or a Filter kept nothing. In a job that failed before a
+                                     # gate could decide, "skip_reason" names the step that failed.
                                      "skipped": st["state"] == "skipped", "skip_reason": st.get("skip_reason"),
                                      "format": (node.get("data") or {}).get("format", "text"),
                                      "items": [{"pages": t["pages"], "text": t["output_text"], "data": t["output_data"],
@@ -847,7 +849,8 @@ def create_app(cfg: Section) -> FastAPI:
         inputs = [{"node_id": n["id"], "input": label[n["id"]], **documents[n["id"]]}
                   for n in flows.sources(job["graph"]) if n["id"] in documents]
         # "gates": each gate of the flow, the exit it took and why. "exit" is None for one that took neither
-        # (state "skipped"), or that was not reached.
+        # (state "skipped"), that was not reached, or that could not decide because the job failed (state
+        # "failed": the reason then names the step that failed).
         order = {nid: i for i, nid in enumerate(flows.topo_order(job["graph"]))}
         gates = await db.fetch("SELECT node_id, title, state, gate_exit, gate_why, skip_reason FROM job_steps "
                                "WHERE job_id = %s AND node_type = 'gate'", (job_id,))

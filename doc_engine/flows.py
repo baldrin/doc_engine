@@ -456,6 +456,24 @@ def describe_rule(rule: dict | None) -> str:
     return f"{rule['field']} {op} {rule.get('value', '')}"
 
 
+NOTHING_KEPT = "No results matched "
+
+
+def nothing_kept(rule: dict | None, results: int, title: str) -> str:
+    """Why the step behind a Filter did not run when the Filter kept none of the results:
+    "No results matched category is medical (0 of 16), so Summarize page did not run"."""
+    return f"{NOTHING_KEPT}{describe_rule(rule)} (0 of {int(results)}), so {title} did not run"
+
+
+def nothing_kept_cause(reason: str | None, title: str) -> str | None:
+    """The cause in a nothing_kept reason, worded to follow "because": "no results matched category is medical
+    (0 of 16)". None when the reason is not one of those."""
+    r, tail = reason or "", f", so {title} did not run"
+    if r.startswith(NOTHING_KEPT) and r.endswith(tail):
+        return "n" + r[1:-len(tail)]
+    return None
+
+
 # ---------------------------------------------------------------- value inputs
 
 # Nothing in this pattern can match the same characters two ways, so its time grows with the length of the text

@@ -91,12 +91,14 @@ status, and at the bottom a progress bar.
 | Step with several calls | **12 / 50** | Calls done out of the calls this step makes. |
 | Step with one call | **Working**, then **350 tok** | The call is in flight. Where the reply is streamed, the count of output tokens received so far is shown, and the bar fills towards the output the step is expected to produce. |
 | Step | **50 done** | Every call of the step has finished. |
-| Step | **Skipped** | The step had nothing to do, for example because the filter before it kept no pages. |
+| Step | **Skipped** | The step had no items to work on, and no reason was recorded. Only a run made by an earlier version shows this, where a Filter kept nothing. Such a step now reads **Not run**. |
 | Step | **Failed** | A call of this step failed for good, which ends the run. |
-| Step or output | **Not run** | The block is behind the exit a [gate](gates.md) did not take, or the step it works through did not run. It made no calls. The block is drawn dashed and faded; hover over it for the reason. |
+| Step or output | **Failed** | The run failed before a [gate](gates.md) in front of this block could decide. Hover over the block for the reason, which names the step that failed and gives its error, for example `Did not run, because Classify page failed: Invalid reply: ...`. |
+| Step or output | **Not run** | The block is behind the exit a [gate](gates.md) did not take, the [Filter](instructions.md#when-a-filter-keeps-nothing) into it kept nothing, or the step it works through did not run. It made no calls. The block is drawn dashed and faded; hover over it for the reason. |
 | Output | **Ready** | The output is complete and can be read on the Results screen. |
 | Gate | **Took If**, or **Took Otherwise** | The gate tested its rule and took that exit. The reason is under the status, and the exit not taken is struck through. A gate makes no call, so it has no progress bar. |
-| Gate | **Neither exit** | The gate could not test its rule: the step before it produced no result, or did not run. Every step behind both exits is **Not run**. |
+| Gate | **Neither exit** | The gate could not test its rule: the step before it produced no result, or did not run. Every step behind both exits is **Not run**. The run still finishes as complete. |
+| Gate | **Failed** | The run failed before the gate could decide, because the step before it failed or another step did. The line under the status names the step that failed and gives its error. Every block behind both exits is **Failed** too, with the same reason. No exit is struck through, because none was decided. |
 
 A spinning mark at the top right of a block means it is running, a green tick means it is done, and a warning
 sign means it failed.
@@ -111,7 +113,7 @@ The label on each connection names the [instruction](instructions.md) and shows 
 |---|---|---|
 | **Map 4 / 1** | **12 / 50 windows**, or **waiting** | The step is applied to [windows](../glossary.md#window) of pages. The two numbers in the title are the window size and the overlap. The second line counts windows done. With a window of one page it counts **pages**. |
 | **Reduce** | **50 → 1**, then **merging 50**, then **50 → 1 done** | The step makes one call over everything the block before it produced. |
-| **Filter** | **9 of 150 kept**, or **waiting** | The step runs only on the items that match the rule. |
+| **Filter** | **9 of 150 kept**, or **waiting** | The step runs only on the items that match the rule. **0 of 150 kept** means the step did not run: it reads **Not run**. |
 | **Reference** (a dotted line) | **waiting for it**, **ready**, **on every call**, **used**, or **did not run** | The block at the start of the line is handed whole to the step on each of its calls. **did not run** means that block was not run, so the reference is sent empty. |
 | **If · Reduce**, **Otherwise · Map 4 / 1** and the like | As for the instruction, or **exit not taken** | A line that leaves a [gate](gates.md). The label starts with the exit. Its counts are those of the step before the gate, whose data it carries. |
 
@@ -184,7 +186,7 @@ when the run is opened again.
 
 | Run | The card says |
 |---|---|
-| **Run complete** | The number of calls, the number of rejections, the time taken and the cost, then how many outputs are ready, for example **2 outputs ready**. When a step did not run, it also counts the outputs that were not written: **2 outputs ready · 1 not written (a step did not run)**. A **Results** button opens the [Results screen](results-screen.md). |
+| **Run complete** | The number of calls, the number of rejections, the time taken and the cost, then how many outputs are ready, for example **2 outputs ready**. When a step did not run, because of a gate or because a Filter kept nothing, it also counts the outputs that were not written: **2 outputs ready · 1 not written (a step did not run)**. A **Results** button opens the [Results screen](results-screen.md). |
 | **Run failed** | The same figures, then the error that ended the run. The error starts with the name of the step it happened in. |
 | **Run cancelled** | The same figures, then **Cancelled**. |
 
@@ -376,7 +378,7 @@ In these lines, *Name* stands for the name of the block.
 |---|---|
 | *Name* **loaded · 150 pages** | A source's file is ready. This comes straight after the job is submitted. For a source that [selects pages](page-selection.md), the number is the pages that are sent. |
 | *Name* **· 50 tasks scheduled** | A step has been planned: the block it works through and all its references are done, and its calls have been put in the queue. |
-| **Filter · 9 kept (**rule**)** | A step fed by a Filter was planned. The line gives how many items matched the rule, and the rule. |
+| **Filter · 9 kept (**rule**)** | A step fed by a Filter was planned. The line gives how many items matched the rule, and the rule. **Filter · 0 kept** is followed by a **not run** line for the step. |
 | *Name* **· warming the prompt cache** | Before a step with several calls, one small call stores the step's fixed prompt in the model's cache, so the calls that follow can reuse it. The step's own calls wait for it. See [Prompt caching](../how-it-works/prompt-caching.md). |
 | *Name* **· cache is warm** | That call finished, and the step's calls are released. |
 | *Name* **· pages 5 to 8 done** | One call of a step with several calls finished. The pages are those the call covered. |
@@ -384,10 +386,10 @@ In these lines, *Name* stands for the name of the block.
 | *Name* **· 3,950 tokens** | The call of a step that makes only one call finished, with the output tokens it produced. |
 | *Name* **· cut off at max output** | A call finished, but its reply reached the step's maximum output and was cut short. The result is kept and marked on the [Results screen](results-screen.md#truncated-output). |
 | *Name* **· all 50 done** | Every call of a step has finished. |
-| *Name* **· nothing to do** | A step had no items to work on, and was skipped. |
+| *Name* **· nothing to do** | A step had no items to work on. Only a run made by an earlier version shows this, where a Filter kept nothing. |
 | *Name* **· took If:** reason, or **· took Otherwise:** reason | A [gate](gates.md) tested its rule and took that exit. The reason gives the rule and how many results met it. |
-| *Name* **· took neither exit:** reason | A gate could not test its rule, because the step before it produced no result, did not run, or failed. |
-| *Name* **· not run:** reason | A step on the exit a gate did not take, or behind a gate that took neither exit. Steps and outputs further along are marked **Not run** without a line of their own. |
+| *Name* **· took neither exit:** reason | A gate could not test its rule, because the step before it produced no result or did not run. |
+| *Name* **· not run:** reason | A step on the exit a gate did not take, a step behind a gate that took neither exit, or a step whose Filter kept nothing. For a Filter the reason gives the rule and the count, for example `No results matched category is medical (0 of 16), so Summarize page did not run`. Steps and outputs further along are marked **Not run** without a line of their own. |
 | *Name* **· ready** | An output is complete. |
 
 ### Trouble and recovery
@@ -397,6 +399,7 @@ In these lines, *Name* stands for the name of the block.
 | **Gateway rejected a call (**limit**) ·** *Model* **paused 1 s** | The gateway refused a call because a rate limit was exceeded. The text in brackets is the limit that was hit, as the gateway reported it. | The task returns to the queue, and the model is paused for all jobs for the time shown. |
 | *Name* **· retrying (**reason**)**, or **· retrying in 5 s (**reason**)** when it waits first | A call failed in a way that may pass: the gateway timed out or returned a server error, or the reply did not match the step's schema. | The task returns to the queue and is tried again, up to a limit (three attempts unless changed in the [settings](../operations/settings.md)). |
 | *Name* **·** and an error | A call failed for good: the model declined the request, the reply was empty, the request was refused, or the retries ran out. | The run fails. Calls already in flight finish and their results are discarded. |
+| *Gate* **· did not run, because** *step* **failed:** error | The run failed before this [gate](gates.md) could decide. The line names the step that failed. | The gate and every block behind both its exits are marked **Failed**, each with this reason. The blocks behind the gate have no line of their own. |
 | *Name* **· warm-up failed, continuing without the cache** | The call that warms the prompt cache failed. | The run carries on. The step's calls are sent without the cache, which costs more but changes no result. |
 | *Name* **· a lost call was returned to the queue** | The worker process that was making a call stopped responding, or the call ran past its time allowance. | The task is sent again by a working process. |
 

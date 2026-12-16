@@ -12,6 +12,10 @@ It imitates what was MEASURED on the real gateway on 2026-11-14 to 16, not the d
 
 Nothing learned from this server says anything about the real gateway. It only shows the code runs.
 
+It answers the fields of a schema at random, with one exception, so the three ways the sample flow "Medical
+record summary, screened" can end may be seen by hand: asked to classify a page of one of that flow's three
+sample files, it gives the page its intended category (see SCREEN_SAMPLES).
+
   python -m fake_gateway --port 8765 --speed 10
 """
 from __future__ import annotations
@@ -150,6 +154,34 @@ def fake_value(schema: dict, rng: random.Random, name: str = "") -> Any:
     return rng.choice(LOREM)[:60]
 
 
+# The sample flow "Medical record summary, screened" classifies each page as one of these four. This server cannot
+# read a page: the sample files are scans, pictures of pages with no text in them. What it can read is what the
+# request says in words, the file's name and the page's number. So it knows that flow's three sample files by
+# name, and gives each page the category it was written to have. It does so only for a schema whose `category`
+# allows exactly these four values, and only for these file names: every other request is answered as before.
+SCREEN_CATEGORIES = ["medical", "claim_appeal", "claim_denial", "other"]
+SCREEN_OTHER_PAGES = {1: "a fax cover sheet", 7: "a billing statement", 8: "a separator sheet", 16: "a fax transmission report"}
+SCREEN_SAMPLES = {
+    "Claim appeal letter.pdf": lambda page: ("claim_appeal", "a letter that asks for a denied claim to be reconsidered"),
+    "Claim denial notice.pdf": lambda page: ("claim_denial", "a notice from the plan that the claim is denied"),
+    "Patient record with other pages.pdf": lambda page: (("other", SCREEN_OTHER_PAGES[page]) if page in SCREEN_OTHER_PAGES
+                                                         else ("medical", "a page of the patient's record")),
+}
+
+
+def screened_answer(schema: dict, user_text: str) -> dict | None:
+    """{"category", "reason"} for one page of a sample file of the screened summary, or None for anything else."""
+    category = (schema.get("properties") or {}).get("category") or {}
+    if category.get("enum") != SCREEN_CATEGORIES:
+        return None
+    pages = pages_from(user_text)
+    for name, answer in SCREEN_SAMPLES.items():
+        if f'"{name}"' in user_text and len(pages) == 1:
+            cat, what = answer(pages[0])
+            return {"category": cat, "reason": f"Fake gateway: page {pages[0]} of this sample file is {what}."}
+    return None
+
+
 def pages_from(user_text: str) -> list[int]:
     m = re.search(r"pages? ([\d, \-]+) of", user_text)
     if not m:
@@ -181,7 +213,11 @@ def make_reply(body: dict, info: dict, rng: random.Random) -> tuple[str, int, in
     if "JSON Schema exactly:" in sysx:
         try:
             schema = json.loads(sysx.split("JSON Schema exactly:", 1)[1].strip().split("\n\n")[0])
-            text = json.dumps(fake_value(schema, rng))
+            value = fake_value(schema, rng)
+            known = screened_answer(schema, info["user_text"])
+            if known and isinstance(value, dict):
+                value.update({k: v for k, v in known.items() if k in value})
+            text = json.dumps(value)
         except Exception:
             text = "{}"
         return text, think, tokens_of(text)

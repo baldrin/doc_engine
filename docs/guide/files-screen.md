@@ -147,7 +147,7 @@ Fourteen fictional files are installed with Document Engine. Every name, date an
 | `Delivery note.pdf` | PDF | 2 | **Check an invoice against its order**, the **Delivery note** source |
 | `Invoice.pdf` | PDF | 3 | **Check an invoice against its order**, the **Invoice** source |
 | `Prior authorization record (fictional).pdf` | PDF | 30 | **Medical record summary for prior authorization** and **Fax urgency** |
-| `Patient record with other pages.pdf` | PDF | 16 | **Medical record summary, screened** (chosen by default) |
+| `Patient record with other pages.pdf` | PDF | 16 | **Medical record summary, screened** (chosen by default). Pages 1, 7, 8 and 16 are not medical. |
 | `Claim appeal letter.pdf` | PDF | 2 | **Medical record summary, screened**, to see a run stop at its gate |
 | `Claim denial notice.pdf` | PDF | 2 | **Medical record summary, screened**, to see a run stop at its gate |
 | `Purchase order (text export).txt` | Text | | The same purchase order as plain text |

@@ -123,9 +123,27 @@ def test_a_range_past_the_end_is_trimmed_and_the_run_is_told():
     assert page_selection.select("40-60", 40, "r.pdf") == {"pages": [40], "notes": ["Pages 40-60 were trimmed to page 40: r.pdf has 40 pages."]}
     # a range that ends on the last page is not trimmed, and nothing is said
     assert page_selection.select("36-40", 40) == {"pages": [36, 37, 38, 39, 40], "notes": []}
-    # a range that lies wholly past the end selects nothing from that part
-    out = page_selection.select("3, 45-50", 40, "r.pdf")
-    assert out == {"pages": [3], "notes": ["Pages 45-50 selected nothing: r.pdf has 40 pages."]}
+    # a range that starts on the last page and runs past the end is still a range that starts inside the file
+    assert page_selection.select("30-50", 40, "r.pdf") == {"pages": list(range(30, 41)),
+                                                            "notes": ["Pages 30-50 were trimmed to 30-40: r.pdf has 40 pages."]}
+
+
+def test_a_range_wholly_past_the_end_of_the_file_is_refused():
+    # as a single page the file does not have is: the person named pages that are not there
+    with pytest.raises(PagesError) as e:
+        page_selection.select("45-50", 40, "record.pdf")
+    assert str(e.value) == "Pages 45-50 were asked for, and record.pdf has 40 pages."
+    # the other parts of the selection do not save it, as they do not save a missing single page
+    for spec in ("3, 45-50", "45-50, 1-5", "41-41, 2", "41-42"):
+        with pytest.raises(PagesError, match="were asked for, and r.pdf has 40 pages|Page 41 was asked for"):
+            page_selection.select(spec, 40, "r.pdf")
+    assert page_selection.file_problem("45-50", 40) == "Pages 45-50 were asked for, and the file has 40 pages."
+    assert page_selection.file_problem("2-2", 1, "one.pdf") == "Page 2 was asked for, and one.pdf has 1 page."
+    # unchanged: a range that starts inside the file is trimmed, and an open range past the end selects nothing
+    assert page_selection.file_problem("30-50", 40) is None and page_selection.file_problem("40-50", 40) is None
+    assert page_selection.select("2, 45-", 40, "r.pdf") == {"pages": [2], "notes": ["Pages 45- selected nothing: r.pdf has 40 pages."]}
+    # the estimate never refuses: it counts every page and says that the run will be refused
+    assert page_selection.count("45-50", 40) == 40
 
 
 def test_a_single_page_the_file_does_not_have_is_refused():
@@ -149,10 +167,13 @@ def test_open_ends():
     out = page_selection.select("2, 50-", 40, "r.pdf")
     assert out == {"pages": [2], "notes": ["Pages 50- selected nothing: r.pdf has 40 pages."]}
     # when the whole selection is then empty, the run is refused
-    for spec in ("50-", "50-, 60-", "45-50", "41-45, 50-"):
+    for spec in ("50-", "50-, 60-"):
         with pytest.raises(PagesError) as e:
             page_selection.select(spec, 40, "r.pdf")
         assert str(e.value) == f"The pages asked for ({spec}) select no page: r.pdf has 40 pages."
+    with pytest.raises(PagesError) as e:
+        page_selection.select("50-", 40)
+    assert str(e.value) == "The pages asked for (50-) select no page: the file has 40 pages."     # no capital mid-sentence
 
 
 # ------------------------------------------------------------ the three settings an author has
@@ -299,6 +320,7 @@ class _Db:
         self.steps: dict[str, dict] = {}
         self.tasks: list[dict] = []
         self.events: list[tuple[str, dict]] = []
+        self.by_block: list[tuple[str, str | None, dict]] = []          # the same events, with the block each is about
         self.seq = 0
 
     def submit(self, graph: dict, doc: dict | dict[str, dict], pages: Any = None) -> "_Db":
@@ -339,6 +361,7 @@ class _Db:
                                      "planned": params[8], "items": None, "skip_reason": None, "gate_exit": None, "gate_why": None}
         elif sql.startswith("INSERT INTO events"):
             self.events.append((params[0], params[5].obj))
+            self.by_block.append((params[0], params[2], params[5].obj))
         elif sql.startswith("UPDATE job_steps SET items = %s, finished_at"):
             self.steps[params[2]]["items"] = params[0].obj
         elif sql.startswith("SELECT node_id, state, planned, items, title, skip_reason, gate_exit, gate_why FROM job_steps"):
@@ -349,7 +372,7 @@ class _Db:
             self.seq += params[0]
             return _Cursor([{"next_seq": self.seq}])
         elif sql.startswith("UPDATE job_steps SET items_in = coalesce"):
-            self.steps[params[5]].update(items_in=params[0], tasks_total=params[2])
+            self.steps[params[5]].update(items_in=params[0], items_kept=params[1], tasks_total=params[2])
         elif sql.startswith("SELECT pg_notify"):
             pass
         else:
@@ -548,9 +571,9 @@ def test_the_estimate_counts_only_the_selected_pages():
     assert flows.estimate(_flow("60-56", window=1), 40, CFG)["calls"] == 40
     assert flows.estimate(_flow("45", window=1), 40, CFG)["calls"] == 40
     # it says so when a run on that file would be refused, in the words the run would use
-    assert flows.estimate(_flow("45", window=1), 40, CFG)["per_node"]["src"]["selection_problem"] == "Page 45 was asked for, and The file has 40 pages."
+    assert flows.estimate(_flow("45", window=1), 40, CFG)["per_node"]["src"]["selection_problem"] == "Page 45 was asked for, and the file has 40 pages."
     part = flows.estimate(_flow("1-5, 9", window=1), {"src": 7}, CFG)
-    assert part["calls"] == 5 and part["per_node"]["src"]["selection_problem"] == "Page 9 was asked for, and The file has 7 pages."
+    assert part["calls"] == 5 and part["per_node"]["src"]["selection_problem"] == "Page 9 was asked for, and the file has 7 pages."
     assert "select no page" in flows.estimate(_flow("50-", window=1), {"src": 40}, CFG)["per_node"]["src"]["selection_problem"]
     assert "runs backwards" in flows.estimate(_flow("60-56", window=1), 40, CFG)["per_node"]["src"]["selection_problem"]
     refused = flows.estimate(_flow("1-5", caller=True, window=1), {"src": 40}, CFG, selections={"src": "45"})

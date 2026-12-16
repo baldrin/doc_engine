@@ -14,8 +14,9 @@ order or repeats were written.
 Two checks, at two moments:
   parse()   needs no file. What is malformed, page 0, a negative number or a range written backwards is refused.
             A flow's own pages are checked this way in the builder, a caller's when the run is submitted.
-  select()  needs the file's length. A range that runs past the end is trimmed and a note says so; a single
-            page the file does not have is refused; a selection that leaves no page is refused.
+  select()  needs the file's length. A range that starts inside the file and runs past the end is trimmed and
+            a note says so; a single page the file does not have is refused, and so is a range that lies wholly
+            past the end ("45-50" on 40 pages); a selection that leaves no page is refused.
 
 Only PDF files have their pages selected. For an image or a text file the setting is ignored, with a note.
 """
@@ -106,11 +107,13 @@ def problem(spec: Any) -> str | None:
     return None
 
 
-def select(spec: Any, total: int, name: str = "The file") -> dict:
+def select(spec: Any, total: int, name: str = "the file") -> dict:
     """The pages of a file of `total` pages that a selection names:
     {"pages": [the page numbers, in the file's order, once each], "notes": [what was trimmed, in words]}.
 
-    PagesError for a single page the file does not have, and for a selection that leaves no page."""
+    PagesError for a single page the file does not have, for a range written with both ends that lies wholly
+    past the end of the file, and for a selection that leaves no page. A range that starts inside the file is
+    trimmed, and an open range ("45-") that starts past the end selects nothing, each with a note."""
     parts = parse(spec)
     total = int(total)
     if not parts:
@@ -128,7 +131,7 @@ def select(spec: Any, total: int, name: str = "The file") -> dict:
                 raise PagesError(f"Page {first} was asked for, and {has}.")
             keep.add(first)
         elif first > total:
-            notes.append(f"Pages {first}-{last} selected nothing: {has}.")
+            raise PagesError(f"Pages {first}-{last} were asked for, and {has}.")
         else:
             if last > total:
                 now = f"{first}-{total}" if total > first else f"page {first}"
@@ -154,7 +157,7 @@ def count(spec: Any, total: int) -> int:
     return len(keep) or int(total)
 
 
-def file_problem(spec: Any, total: int, name: str = "The file") -> str | None:
+def file_problem(spec: Any, total: int, name: str = "the file") -> str | None:
     """Why a run with this selection would be refused for a file of `total` pages, or None when it would go
     ahead. For an estimate, which counts pages without refusing: it can still say that the run will."""
     try:

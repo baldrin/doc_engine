@@ -56,7 +56,7 @@ A step works through its input by its [instruction](../guide/instructions.md). T
 
 An [item](../glossary.md#item) is anything a step can work on: a page of a file, or the output of one call of an earlier step. A step connected to a source receives pages. A step connected to another step receives that step's outputs, and a Filter step receives the pages its kept items cover.
 
-When a step has nothing to do, for example because a filter kept no items, it is marked done at once with no tasks, and the steps after it are planned over an empty input. The job still finishes normally.
+When a Filter keeps none of the items, the step behind it has nothing to do. It is marked `skipped` at once with no tasks, and with a reason that gives the rule and the count, for example `No results matched category is medical (0 of 16), so Summarize page did not run`. What comes after it is settled as for any skipped step: see [Gates and steps that do not run](#gates-and-steps-that-do-not-run). The job still finishes as `done`.
 
 Each task records the model, the step's **Max output tokens**, the step's **Expected output tokens per call**, an estimate of its input tokens, and its number in the job's creation order. The expected output and the input estimate are what the [quota ledger](quota-ledger.md) counts when it decides whether the call fits.
 
@@ -84,12 +84,12 @@ A [gate](../guide/gates.md) is decided at the same moment a step would be planne
 
 A skipped step is settled, like a done one, so what comes after it is not left waiting:
 
-- A step or an output that **works through** a skipped step is skipped too, with a reason that leads back to the gate.
+- A step or an output that **works through** a skipped step is skipped too, with a reason that leads back to the gate, or to the Filter that kept nothing.
 - A step that only **references** a skipped step is planned as usual. That reference is sent empty. This is how two branches join again.
 
 When the step before a gate has no result to test, because it made no calls or did not run, the gate itself is `skipped` and takes neither exit. Every step on both exits is then skipped.
 
-When that step fails, the job fails as for any failed step. A gate that had not decided by then takes neither exit as well: `fail_job` marks it `skipped`, and every block behind both of its exits, with the reason (`Decide failed`, or `Decide did not finish, because the job failed` when the job failed at another step). This is done before the other unfinished steps are marked `failed`. A cancelled job is not treated this way: all its unfinished blocks are `cancelled`.
+When that step fails, the job fails as for any failed step. "Fails" means a real failure after the retries are used up: a connection error every time, a reply cut off at the token limit, a reply that is not valid JSON every time, or a refusal. A gate that had not decided by then is marked `failed`, like every other block that did not finish, and so is every block behind both of its exits. It is not marked `skipped` and it takes no exit. Each of these blocks is given a reason that names the step that failed and its error, for example `Did not run, because Decide failed: Invalid reply: ...`, so the cause can be traced upstream. The reason names the step that really failed, also when that is another step than the one before the gate. `fail_job` does this before it marks the other unfinished blocks `failed`; those carry no reason of their own, and the job's `error` says what happened. A cancelled job is not treated this way: all its unfinished blocks are `cancelled`.
 
 A job whose remaining steps are all `done` or `skipped` is `done`.
 
@@ -142,11 +142,11 @@ A warm-up is a task like any other: it waits in the same queue, is admitted by t
 | `waiting` | None of its tasks has been admitted yet. Its tasks may not exist yet. |
 | `running` | At least one of its tasks, or its warm-up, has been admitted. |
 | `done` | All its tasks are done. Its output items are fixed. |
-| `skipped` | It did not run: it is behind the exit a gate did not take, or what it works through did not run. It has no tasks, and a reason in words. |
-| `failed` | The job failed before this step was done. |
+| `skipped` | It did not run: it is behind the exit a gate did not take, the Filter into it kept nothing, or what it works through did not run. It has no tasks, and a reason in words. |
+| `failed` | The job failed before this step was done. A gate that had not decided, and each block behind its exits, also holds a reason that names the step that failed. |
 | `cancelled` | The job was cancelled before this step was done. |
 
-Sources, outputs and gates have rows too. A source is done from the start. An output is done as soon as the step it shows is done, and skipped when that step is skipped. A gate is done when it has taken an exit, and skipped when it took neither. See [Gates and steps that do not run](#gates-and-steps-that-do-not-run).
+Sources, outputs and gates have rows too. A source is done from the start. An output is done as soon as the step it shows is done, and skipped when that step is skipped. A gate is done when it has taken an exit, skipped when it took neither, and failed when the job failed before it could decide. See [Gates and steps that do not run](#gates-and-steps-that-do-not-run).
 
 ### Task
 

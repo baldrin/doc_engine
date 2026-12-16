@@ -82,13 +82,14 @@ When they are checked depends on who wrote them:
 
 ## When the pages do not fit the file
 
-How long the file is becomes known only when a run starts. Three things can then happen.
+How long the file is becomes known only when a run starts. Four things can then happen.
 
 | The pages | What happens |
 |---|---|
 | A range runs past the end of the file. `56-60` on a file of 58 pages. | The range is trimmed to the file. Pages 56 to 58 are sent, and the run says so: `Pages 56-60 were trimmed to 56-58: record.pdf has 58 pages.` |
 | A single page the file does not have. `45` on a file of 40 pages. | The run is refused: `Page 45 was asked for, and record.pdf has 40 pages.` |
-| A range that starts past the end. `50-` or `45-50` on a file of 40 pages. | That part selects nothing, and the run says so. The other parts are sent. |
+| A range with both ends that lies wholly past the end of the file. `45-50` on a file of 40 pages. | The run is refused, as for a single page: `Pages 45-50 were asked for, and record.pdf has 40 pages.` |
+| An open range that starts past the end. `50-` on a file of 40 pages. | That part selects nothing, and the run says so: `Pages 50- selected nothing: record.pdf has 40 pages.` The other parts are sent. |
 
 When nothing at all is left, the run is refused: `The pages asked for (50-) select no page: record.pdf has 40 pages.`
 
@@ -153,7 +154,7 @@ Only the selected pages cost anything. The [estimate](../how-it-works/estimates.
 
 The figure under the canvas then reads **selected pages**, for example `record.pdf, 10 selected pages`.
 
-The estimate never refuses. When the pages name a page the chosen file does not have, or select no page of it, a run on that file would be [refused](#when-the-pages-do-not-fit-the-file). The estimate still shows figures, and a line in the source's panel, under **Estimate by step** and in the test run dialog says so, for example `Page 45 was asked for, and The file has 40 pages. A run on this file would be refused.` The figures then count the parts of the selection that the file has, or every page when it has none of them.
+The estimate never refuses. When the pages name a page or a range the chosen file does not have, or select no page of it, a run on that file would be [refused](#when-the-pages-do-not-fit-the-file). The estimate still shows figures, and a line in the source's panel, under **Estimate by step** and in the test run dialog says so, for example `Page 45 was asked for, and the file has 40 pages. A run on this file would be refused.` The figures then count the parts of the selection that the file has, or every page when it has none of them.
 
 ## What page selection is not
 

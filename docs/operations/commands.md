@@ -471,7 +471,8 @@ python tests/e2e.py [--rounds N] [--speed X] [--quota-scale X] [--keep]
 
 Runs the whole application against the [fake gateway](fake-gateway.md) and checks that it still does what it
 did: the commands, the screens' API, the public endpoint, ten jobs at once, a cancelled job, a flow with a
-[gate](../guide/gates.md) down each of its exits and down neither, [page selection](../guide/page-selection.md)
+[gate](../guide/gates.md) down each of its exits, down neither and in a job that fails, a Filter that keeps
+nothing, the sample flow with a screening pass on each of its sample files, [page selection](../guide/page-selection.md)
 from the screens' API, the public endpoint and `load`, a killed worker,
 a gateway that rejects calls, and streamed replies that fail part-way. It is not a command of `python -m doc_engine` and is not collected by
 `pytest`; run it directly.

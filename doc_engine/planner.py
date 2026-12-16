@@ -1,8 +1,11 @@
 """Jobs and planning: turns a flow and a document into tasks, one step at a time.
 
 Tasks for a step are created when the step before it finishes, because a filter's result is not
-known in advance. Every function here takes an open connection and runs inside the caller's
-transaction, with the job row locked, so two completions of one job cannot plan the same step twice.
+known in advance. A step that does not run is settled here too, with the reason in words: it is behind the
+exit a gate did not take, its Filter kept none of the results, or what it works through did not run.
+
+Every function here takes an open connection and runs inside the caller's transaction, with the job row
+locked, so two completions of one job cannot plan the same step twice.
 """
 from __future__ import annotations
 
@@ -284,8 +287,11 @@ def skip_reason(before: dict, is_gate: bool, exit_: str | None) -> str | None:
     an empty reference and says so. `exit_` is the exit the connection leaves a gate by."""
 
     def because(row: dict) -> str:
-        """Why a step before this one did not run, traced to the gate that started it."""
+        """Why a step before this one did not run, traced to the gate, or the Filter, that started it."""
         r = row.get("skip_reason") or ""
+        kept = flows.nothing_kept_cause(r, row.get("title") or "")
+        if kept is not None:
+            return kept
         return r.split(", because ", 1)[1] if ", because " in r else r
 
     if before["state"] == "skipped" and is_gate:
@@ -385,6 +391,23 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
     else:
         groups = flows.windows(len(items), ed["window"], ed["overlap"])
 
+    if not groups and ins == "filter":
+        # The Filter kept none of the results. The step is not done with nothing: it did not run, and it says
+        # why, as a step behind the exit a gate did not take does. Everything that works only through it is then
+        # marked the same way (try_plan), and an output behind it is returned as not written with the reason.
+        # No call is made and the job still finishes as done.
+        why = flows.nothing_kept(ed.get("rule"), n_in, flows.node_title(target))
+        await conn.execute(
+            "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items_in = coalesce(%s, items_in), items_kept = 0, "
+            "instruction = %s, items = '[]'::jsonb, started_at = clock_timestamp(), finished_at = clock_timestamp() "
+            "WHERE job_id = %s AND node_id = %s", (why, n_in, ins, job_id, nid))
+        await emit(conn, "step_planned", job_id=job_id, node_id=nid, data={"tasks": 0, "kept": 0, "instruction": ins})
+        await emit(conn, "filter_applied", job_id=job_id, node_id=nid,
+                   data={"kept": 0, "of": n_in, "rule": flows.describe_rule(ed.get("rule"))})
+        await emit(conn, "step_skipped", job_id=job_id, node_id=nid,
+                   data={"reason": why, "output": False, "gate": False, "filter": True})
+        await plan_from(conn, cfg, job, nid)
+        return
     if not groups:
         await conn.execute(
             "UPDATE job_steps SET state = 'done', items_in = coalesce(%s, items_in), items_kept = %s, items = '[]'::jsonb, "
@@ -622,19 +645,21 @@ async def fail_job(conn: psycopg.AsyncConnection, job_id: str, error: str, state
         "UPDATE tasks SET state = 'ready', gate_task_id = NULL WHERE state = 'waiting' AND job_id <> %s AND gate_task_id IN "
         "(SELECT task_id FROM tasks WHERE job_id = %s AND state = 'cancelled')", (job_id, job_id))
     if state != "cancelled":
-        await skip_behind_gates(conn, job_id)
+        await fail_behind_gates(conn, job_id, error)
     await conn.execute(
         "UPDATE job_steps SET state = %s, finished_at = clock_timestamp() WHERE job_id = %s AND state NOT IN ('done', 'skipped')",
         ("cancelled" if state == "cancelled" else "failed", job_id))
     await emit(conn, "job_cancelled" if state == "cancelled" else "job_failed", job_id=job_id, data={"error": error})
 
 
-async def skip_behind_gates(conn: psycopg.AsyncConnection, job_id: str) -> None:
+async def fail_behind_gates(conn: psycopg.AsyncConnection, job_id: str, error: str) -> None:
     """A job is failing. A gate that has not decided cannot test its rule any more: the step before it failed, or
-    did not finish because the job failed. The gate takes neither exit, and it and every block behind both
-    exits are marked as not run, with the reason, as when the step before a gate produced no result. It is not
-    sent down Otherwise. The job still fails, and every other block that did not finish is marked failed by
-    the caller."""
+    did not finish because the job failed. The gate and every block behind both its exits are marked failed,
+    like every other block that did not finish in a failed job, and each is given a reason that names the step
+    that really failed and its error, so a person can trace it upstream:
+    "Did not run, because Classify page failed: Invalid reply: ...". The gate is not sent down Otherwise, and it
+    is not shown as having taken neither exit: nothing was decided. Every other block that did not finish is
+    marked failed by the caller, with no reason of its own."""
     cur = await conn.execute("SELECT graph FROM jobs WHERE job_id = %s", (job_id,))
     job = await cur.fetchone()
     graph = (job or {}).get("graph") or {}
@@ -644,29 +669,36 @@ async def skip_behind_gates(conn: psycopg.AsyncConnection, job_id: str) -> None:
     cur = await conn.execute(
         "SELECT node_id, state, title, skip_reason, gate_exit, gate_why FROM job_steps WHERE job_id = %s", (job_id,))
     rows = {r["node_id"]: dict(r) for r in await cur.fetchall()}
-    # The steps a call of which failed: the others did not finish because the job stopped.
+    # The step a call of which failed, and that call's error. A job can also fail with no failed call (a call
+    # that would be too large to send is refused when it is planned): the job's own error is then the cause.
     cur = await conn.execute(
-        "SELECT DISTINCT node_id FROM tasks WHERE job_id = %s AND state = 'failed' AND kind <> 'warmup'", (job_id,))
-    failed = {r["node_id"] for r in await cur.fetchall()}
+        "SELECT node_id, error FROM tasks WHERE job_id = %s AND state = 'failed' AND kind <> 'warmup' "
+        "ORDER BY finished_at, task_id LIMIT 1", (job_id,))
+    bad = await cur.fetchone()
+    why = failed_reason(rows.get(bad["node_id"], {}).get("title") if bad else None, (bad or {}).get("error"), error)
     settled = ("done", "skipped")
+    behind: set[str] = set()
     for nid in flows.topo_order(graph):
         row, edge = rows.get(nid), flows.material_edge(graph, nid)
         if row is None or edge is None or row["state"] in settled or edge["source"] not in rows:
             continue
-        before = rows[edge["source"]]
-        if flows.is_gate(nodes[nid]) and before["state"] not in settled:
-            why = f"{before['title']} failed" if edge["source"] in failed else f"{before['title']} did not finish, because the job failed"
-        elif before["state"] == "skipped" and before.get("_failing"):
-            why = skip_reason(before, flows.is_gate(nodes[edge["source"]]), flows.edge_exit(edge))
-        else:
+        # A gate that is not settled has not decided, whatever stopped it: the step before it failed, was still
+        # at work, or had finished in the very transaction that failed the job.
+        if not flows.is_gate(nodes[nid]) and edge["source"] not in behind:
             continue
-        row.update(state="skipped", skip_reason=why, _failing=True)
+        behind.add(nid)
         await conn.execute(
-            "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items = '[]'::jsonb, planned = true, "
-            "started_at = coalesce(started_at, clock_timestamp()), finished_at = clock_timestamp() "
-            "WHERE job_id = %s AND node_id = %s", (why, job_id, nid))
-        await emit(conn, "step_skipped", job_id=job_id, node_id=nid,
+            "UPDATE job_steps SET state = 'failed', skip_reason = %s, items = '[]'::jsonb, planned = true, "
+            "finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s", (why, job_id, nid))
+        await emit(conn, "step_failed", job_id=job_id, node_id=nid,
                    data={"reason": why, "output": nodes[nid]["type"] == "output", "gate": nodes[nid]["type"] == "gate"})
+
+
+def failed_reason(step: str | None, step_error: str | None, job_error: str) -> str:
+    """Why a block did not run in a job that failed, naming the step that really failed."""
+    if step:
+        return f"Did not run, because {step} failed" + (f": {step_error}" if step_error else "")
+    return f"Did not run, because the job failed: {job_error}"
 
 
 MAX_JOBS_PER_SUBMIT = 50      # one request from the screen, or one `load` command

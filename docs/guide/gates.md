@@ -13,6 +13,7 @@ A gate is a block that sends a flow one of two ways, depending on what an earlie
 - [Three ways to use a gate](#three-ways-to-use-a-gate)
 - [What the step on an exit receives](#what-the-step-on-an-exit-receives)
 - [When neither exit runs](#when-neither-exit-runs)
+- [When a step fails before the gate](#when-a-step-fails-before-the-gate)
 - [What a run looks like](#what-a-run-looks-like)
 - [What a caller receives](#what-a-caller-receives)
 - [The estimate](#the-estimate)
@@ -100,20 +101,33 @@ A gate can only test its rule when the step before it produced a result. In thes
 
 | Case | What is reported |
 |---|---|
-| The step before the gate produced no result, for example because a Filter before it kept nothing. | The gate **took neither exit**, because that step produced no result to test. |
+| The step before the gate did not run, because the [Filter](instructions.md#when-a-filter-keeps-nothing) into it kept nothing. | The gate **took neither exit**, because that step did not run. The reason gives the Filter's rule and the count. |
 | The step before the gate did not run, because it is behind the exit another gate did not take. | The gate **took neither exit**, because that step did not run. |
-| The step before the gate failed. | The job fails, as it does for any failed step. The gate **took neither exit**, because that step failed. |
-| The job failed at another step before the step before the gate had finished. | The job fails. The gate **took neither exit**, because that step did not finish. |
+| The step before the gate finished without a single result. | The gate **took neither exit**, because that step produced no result to test. |
 
-Every step behind both exits is then marked as not run, with that reason. The gate does not take **Otherwise** in these cases: that would say the rule was tested and not met.
+Every step behind both exits is then marked as not run, with that reason. The gate does not take **Otherwise** in these cases: that would say the rule was tested and not met. The run still finishes as complete.
 
-In the last two cases the job has failed, so it returns no results. Its steps that were not behind the gate, and had not finished, are marked **failed** as for any failed job. A job that is cancelled is different: its gate and the steps behind it are marked **cancelled** with the rest.
+### When a step fails before the gate
+
+A step fails when a call of it fails for good, after the retries are used up: the gateway could not be reached every time, the reply was cut off at the step's token limit, the reply was not valid JSON every time, or the model declined the request. That fails the job, as it does in any flow.
+
+A gate that had not decided by then is not shown as **Neither exit**, and the steps behind it are not shown as **Not run**. They did not run because the job failed, so they are marked **failed**, like every other block after a failed step:
+
+| Block | What is reported |
+|---|---|
+| The step that failed | **Failed**, with its error. |
+| The gate | **Failed**, with a reason that names the step that failed and gives its error, for example `Did not run, because Classify page failed: Invalid reply: the reply did not match the output schema`. |
+| Every step and output behind either exit | **Failed**, with the same reason. |
+
+The reason always names the step that really failed. When the job fails at another step while the step before the gate is still at work, the gate's reason names that other step.
+
+The job has failed, so it returns no results. A job that is cancelled is different: its gate and the steps behind it are marked **cancelled** with the rest.
 
 ## What a run looks like
 
 | | |
 |---|---|
-| The gate | On the [Run screen](run-screen.md) the gate reads **Took If** or **Took Otherwise**, with the reason under it, for example `Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one`. The exit not taken is struck through. A gate that could not test its rule reads **Neither exit**. |
+| The gate | On the [Run screen](run-screen.md) the gate reads **Took If** or **Took Otherwise**, with the reason under it, for example `Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one`. The exit not taken is struck through. A gate that could not test its rule reads **Neither exit**. A gate of a run that failed before it could decide reads **Failed**, with the step that failed under it. |
 | The event feed | One line when the gate decides: *gate* **· took If:** and the reason. |
 | Steps on the exit not taken | Make no calls. They are marked **Not run**; hover over one for the reason, which names the gate and the exit it took. Their lines read `exit not taken`. |
 | Steps that work through one of those | Do not run either, and say why, naming the gate that started it. |
@@ -130,6 +144,7 @@ In the last two cases the job has failed, so it returns no results. Its steps th
 A caller of the [API](../api/README.md) always receives every output of the flow.
 
 - In the job's **status**, `progress.gates` lists each gate with its `status`, the `exit` it took (`"if"`, `"otherwise"`, or `null`) and the `reason`. A step that did not run has the status `skipped` and a `reason`.
+- When the job **failed** before a gate could decide, that gate has the status `failed`, the exit `null`, and a `reason` that names the step that failed. The steps behind its exits have the status `failed` and the same `reason`. A failed job returns no results.
 - In the job's **results**, an output on the branch not taken has `"skipped": true`, a `"reason"` and no items. `gates` repeats the list from the status.
 
 See [API reference](../api/reference.md).
@@ -174,7 +189,8 @@ It has three outputs. One of **Urgent note** and **Routine summary** is not writ
 
 One installed sample flow uses a gate as well:
 [**Medical record summary, screened**](flows-screen.md#medical-record-summary-screened). Its gate has nothing
-on the **If** exit, so a run stops there, and a Filter on the line that leaves the **Otherwise** exit.
+on the **If** exit, so a run stops there, and a Filter on the line that leaves the **Otherwise** exit. The gate
+and the Filter test the same field. An output in front of the gate is written however the run ends.
 
 ## What a gate is not
 

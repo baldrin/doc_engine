@@ -165,7 +165,7 @@ def gate_graph(op: str = "equals", starve: bool = False) -> dict:
 
     Decide can only answer URGENT (its field allows one value), so the rule "route equals URGENT" is always met
     and "route not_equals URGENT" never is. With `starve`, a filter before Decide keeps nothing, so Decide
-    produces no result and the gate has nothing to test. Yes is on If, No on Otherwise, and Join references both."""
+    does not run and the gate has nothing to test. Yes is on If, No on Otherwise, and Join references both."""
     def step(nid: str, title: str, y: int, x: int, fields: list[dict] | None = None) -> dict:
         out = {"type": "schema", "fields": fields} if fields else {"type": "text", "fields": []}
         return {"id": nid, "type": "step", "position": {"x": x, "y": y}, "data": {
@@ -572,10 +572,21 @@ def main() -> int:
               "rule not met: the gate takes Otherwise, and only that branch runs", f"{job['state']} {steps.get('gate')}")
 
         job, steps, outs = gate_run(gate_graph("equals", starve=True))
-        check(job["state"] == "done" and steps["decide"]["state"] == "done" and steps["decide"]["tasks_total"] == 0
-              and steps["gate"]["state"] == "skipped" and steps["gate"]["gate_exit"] is None
-              and "produced no result" in (steps["gate"]["skip_reason"] or ""),
+        kept_none = "no results matched kind is NEVER (0 of 2)"
+        check(job["state"] == "done" and not job.get("error") and steps["decide"]["state"] == "skipped"
+              and steps["decide"]["tasks_total"] == 0 and steps["decide"]["items_in"] == 2 and steps["decide"]["items_kept"] == 0
+              and steps["decide"]["skip_reason"] == "No results matched kind is NEVER (0 of 2), so Decide did not run",
+              "a Filter that keeps nothing: the step behind it did not run and says why, and the job is done",
+              f"{job['state']} {job.get('error')} {steps.get('decide')}")
+        check(steps["gate"]["state"] == "skipped" and steps["gate"]["gate_exit"] is None
+              and steps["gate"]["skip_reason"] == f"Decide did not run, because {kept_none}",
               "no result before the gate: it takes neither exit", f"{job['state']} {job.get('error')} {steps.get('gate')}")
+        st = a.http.get(f"/api/v1/jobs/{job['job_id']}")
+        by_step = {s_["step"]: s_ for s_ in st.json()["progress"]["steps"]} if st.status_code == 200 else {}
+        check(st.status_code == 200 and st.json()["status"] == "done" and by_step.get("Decide", {}).get("status") == "skipped"
+              and by_step["Decide"].get("reason") == steps["decide"]["skip_reason"] and by_step["Decide"]["calls_planned"] == 0
+              and st.json()["progress"]["steps_done"] == st.json()["progress"]["steps_total"],
+              "a Filter that keeps nothing: the job's status lists the step as skipped, with the reason", str(by_step.get("Decide")))
         check(all(steps[n]["state"] == "skipped" and "took neither exit" in (steps[n]["skip_reason"] or "") for n in ("yes", "no"))
               and outs["o_yes"]["skipped"] and outs["o_no"]["skipped"] and calls_of(job, "yes", "no", "gate") == 0
               and steps["join"]["state"] == "done" and has_text(outs["o_join"]) and outs["gates"][0]["exit"] is None,
@@ -605,16 +616,34 @@ def main() -> int:
         job = a.wait_jobs([jid], 30)[0]
         job = a.http.get(f"/api/jobs/{jid}").json()
         steps = {s_["node_id"]: s_ for s_ in job["steps"]}
-        check(job["state"] == "failed" and steps["decide"]["state"] == "failed" and steps["gate"]["state"] == "skipped"
-              and steps["gate"]["gate_exit"] is None and steps["gate"]["skip_reason"] == "Decide failed",
-              "the step before the gate failed: the job fails and the gate takes neither exit",
+        traced = "Did not run, because Decide failed: failed by the check"
+        check(job["state"] == "failed" and steps["decide"]["state"] == "failed" and not steps["decide"]["skip_reason"]
+              and steps["gate"]["state"] == "failed" and steps["gate"]["gate_exit"] is None and steps["gate"]["skip_reason"] == traced,
+              "the step before the gate failed: the job fails, and the gate is failed and names the step that failed",
               f"{job['state']} {steps.get('decide', {}).get('state')} {steps.get('gate')}")
-        check(all(steps[n]["state"] == "skipped" and steps[n]["skip_reason"] == "Urgent? took neither exit, because Decide failed"
-                  for n in ("yes", "no"))
-              and steps["o_yes"]["state"] == steps["o_no"]["state"] == "skipped" and "Decide failed" in steps["o_no"]["skip_reason"]
-              and steps["join"]["state"] == "failed" and calls_of(job, "yes", "no", "gate") == 0,
-              "the step before the gate failed: both branches are marked as not run with the reason, and not sent down Otherwise",
+        check(all(steps[n]["state"] == "failed" and steps[n]["skip_reason"] == traced for n in ("yes", "no", "o_yes", "o_no"))
+              and steps["join"]["state"] == "failed" and not steps["join"]["skip_reason"]
+              and not any(s_["state"] == "skipped" for s_ in steps.values()) and calls_of(job, "yes", "no", "gate") == 0,
+              "the step before the gate failed: both branches and their outputs are failed with that reason, not skipped",
               str({n: (steps[n]["state"], steps[n]["skip_reason"]) for n in ("yes", "no", "o_yes", "o_no", "join")}))
+        said = [e["data"] for e in job.get("events", []) if e["kind"] == "step_failed"]
+        check(len(said) == 5 and all(d["reason"] == traced for d in said) and sum(d["gate"] for d in said) == 1
+              and not any(e["kind"] == "step_skipped" for e in job.get("events", [])),
+              "the step before the gate failed: the Run screen is told, block by block", str(said)[:300])
+        st = a.http.get(f"/api/v1/jobs/{jid}").json()
+        by_step = {s_["step"]: s_ for s_ in st["progress"]["steps"]}
+        check(st["status"] == "failed" and st["error"] == "Decide: failed by the check"
+              and st["progress"]["gates"] == [{"gate": "Urgent?", "status": "failed", "exit": None, "reason": traced}]
+              and all(by_step[n]["status"] == "failed" and by_step[n]["reason"] == traced for n in ("Yes", "No"))
+              and by_step["Decide"]["status"] == "failed" and by_step["Decide"]["reason"] is None
+              and a.http.get(f"/api/v1/jobs/{jid}/results").status_code == 409,
+              "the step before the gate failed: the job's status says the gate and its branches failed, and why",
+              str(st.get("progress"))[:400])
+        outs = a.http.get(f"/api/jobs/{jid}/outputs").json()
+        o_no = next(o for o in outs["outputs"] if o["node_id"] == "o_no")
+        check(outs["gates"] == [{"node_id": "gate", "title": "Urgent?", "state": "failed", "exit": None, "reason": traced}]
+              and o_no["state"] == "failed" and o_no["skip_reason"] == traced and o_no["skipped"] is False,
+              "the step before the gate failed: the Results screen is given the same reason", str(outs.get("gates")))
 
         # The sample file, imported, published and run as a caller would.
         sample = json.loads((ROOT / "samples" / "gate" / "fax-triage.flow.json").read_text())
@@ -664,12 +693,12 @@ def main() -> int:
               "it has no problems, and its estimate counts the summary and nothing for the exit that stops",
               f"{probs} {str(est.get('gates'))[:200]}")
 
-        def screened_run(categories: list[str], flag: str, document: str) -> tuple[dict, dict, dict]:
+        def screened_run(categories: list[str], document: str) -> tuple[dict, dict, dict]:
             """The sample flow with the answers of Classify page fixed in advance: a field that allows one value
             can only be given that value, whatever the fake gateway does. With two categories it picks between them."""
             g = json.loads(json.dumps(screened))
             fields = {f["name"]: f for f in next(n for n in g["nodes"] if n["id"] == "classify")["data"]["output"]["fields"]}
-            fields["category"]["values"], fields["is_appeal_or_denial"]["values"] = categories, [flag]
+            fields["category"]["values"] = categories
             return gate_run(g, document)
 
         def calls_made(job: dict) -> dict[str, int]:
@@ -677,9 +706,23 @@ def main() -> int:
             rows = a.sql("SELECT node_id, kind, count(*) FROM calls WHERE job_id = %s GROUP BY 1, 2", job["job_id"])
             return {f"{n}:{k}": c for n, k, c in rows}
 
+        def pages_table(outs: dict, n: int) -> list[dict]:
+            """The rows of the output fed by Classify page, when it holds one row per page with the three columns."""
+            o = outs.get("out_pages") or {}
+            t = o.get("table") or {}
+            ok = (o.get("skipped") is False and o.get("state") == "done" and o.get("format") == "table"
+                  and t.get("columns") == ["page", "category", "reason"] and len(t.get("rows") or []) == n == len(o.get("items") or []))
+            return t["rows"] if ok else []
+
+        fields = [f["name"] for f in next(n for n in screened["nodes"] if n["id"] == "classify")["data"]["output"]["fields"]]
+        gate_rule = next(n for n in screened["nodes"] if n["id"] == "gate")["data"]["rule"]
+        check(fields == ["category", "reason"] and gate_rule == {"field": "category", "op": "in", "value": "claim_appeal, claim_denial"}
+              and [o["data"]["title"] for o in screened["nodes"] if o["type"] == "output"] == ["Summary with citations", "Page categories"],
+              "its gate tests the category itself, and it has a second output for the pages as classified", f"{fields} {gate_rule}")
+
         # 1. A page is an appeal or a denial: the gate takes If, where nothing is connected, and the run stops.
-        job, steps, outs = screened_run(["claim_denial"], "yes", "doc_sample_claim_denial")
-        why = "Classify page: is_appeal_or_denial is yes was so for 2 of 2 results, and the rule needs at least one"
+        job, steps, outs = screened_run(["claim_denial"], "doc_sample_claim_denial")
+        why = "Classify page: category is one of claim_appeal, claim_denial was so for 2 of 2 results, and the rule needs at least one"
         check(job["state"] == "done" and steps["gate"]["gate_exit"] == "if" and steps["gate"]["gate_why"] == why,
               "an appeal or denial page: the gate takes If and says why", f"{job['state']} {job.get('error')} {steps.get('gate')}")
         took = f"Appeal or denial? took its If exit ({why})"
@@ -695,9 +738,13 @@ def main() -> int:
         check(set(made) <= {"classify:call", "classify:warmup"} and made.get("classify:call") == 2
               and calls_of(job, "summarize", "final", "gate") == 0 and a.steps_exact([job["job_id"]]),
               "an appeal or denial page: the only calls made are the classify calls", str(made))
+        rows = pages_table(outs, 2)
+        check([(r_["page"], r_["category"]) for r_ in rows] == [("1", "claim_denial"), ("2", "claim_denial")] and all(r_["reason"] for r_ in rows),
+              "an appeal or denial page: the output in front of the gate is written, one row per page with its category and reason",
+              str(outs.get("out_pages"))[:300])
 
         # 2. No appeal or denial, and some medical pages: only those pages are summarized, under their own numbers.
-        job, steps, outs = screened_run(["medical", "other"], "no", "doc_sample_medical_mixed")
+        job, steps, outs = screened_run(["medical", "other"], "doc_sample_medical_mixed")
         said = {r[0][0]: (r[1] or {}).get("category") for r in a.sql(
             "SELECT pages, output_data FROM tasks WHERE job_id = %s AND node_id = 'classify' AND kind = 'call'", job["job_id"])}
         medical = sorted(p for p, c in said.items() if c == "medical")
@@ -723,43 +770,108 @@ def main() -> int:
         check(not o["skipped"] and has_text(o) and sorted(o["items"][0]["pages"]) == medical and made.get("final:call") == 1
               and made.get("summarize:call") == len(medical) and made.get("classify:call") == 16 and a.steps_exact([job["job_id"]]),
               "the final summary is written from those pages only", f"{made} pages {o['items'][0]['pages'] if o['items'] else None}")
+        rows = pages_table(outs, 16)
+        check({int(r_["page"]): r_["category"] for r_ in rows} == said and sorted(int(r_["page"]) for r_ in rows if r_["category"] != "medical")
+              == sorted(p for p in said if p not in medical),
+              "the pages output lists every page with its category, so the pages left out can be seen", str(rows)[:300])
 
         # 3. No appeal or denial, and no medical page: the Filter keeps nothing.
-        job, steps, outs = screened_run(["other"], "no", "doc_sample_medical_mixed")
+        job, steps, outs = screened_run(["other"], "doc_sample_medical_mixed")
         check(job["state"] == "done" and not job.get("error") and steps["gate"]["gate_exit"] == "otherwise",
               "no medical page: the gate takes Otherwise and the job finishes as done", f"{job['state']} {job.get('error')}")
-        check(steps["summarize"]["state"] == "done" and steps["summarize"]["items_kept"] == 0 and steps["summarize"]["tasks_total"] == 0
-              and steps["final"]["state"] == "done" and steps["final"]["tasks_total"] == 0
-              and not steps["summarize"].get("skip_reason") and not steps["final"].get("skip_reason"),
-              "no medical page: the Filter keeps nothing, and both summary steps are done without a call",
+        cause = "no results matched category is medical (0 of 16)"
+        check(steps["summarize"]["state"] == "skipped" and steps["summarize"]["items_kept"] == 0 and steps["summarize"]["tasks_total"] == 0
+              and steps["summarize"]["skip_reason"] == "No results matched category is medical (0 of 16), so Summarize page did not run"
+              and steps["final"]["state"] == "skipped" and steps["final"]["tasks_total"] == 0
+              and steps["final"]["skip_reason"] == f"Summarize page did not run, because {cause}",
+              "no medical page: the Filter keeps nothing, and both summary steps are marked as not run with the reason",
               f"{steps['summarize']} {steps['final']}"[:400])
         o = outs["out_summary"]
         made = calls_made(job)
-        check(o["skipped"] is False and o["items"] == [] and not o.get("skip_reason") and set(made) <= {"classify:call", "classify:warmup"}
-              and made.get("classify:call") == 16 and calls_of(job, "summarize", "final", "gate") == 0,
-              "no medical page: the output is written but empty, and the only calls made are the classify calls", f"{o} {made}"[:300])
+        check(o["skipped"] is True and o["items"] == [] and o["skip_reason"] == f"Final summary did not run, because {cause}"
+              and set(made) <= {"classify:call", "classify:warmup"}
+              and made.get("classify:call") == 16 and calls_of(job, "summarize", "final", "gate") == 0 and a.steps_exact([job["job_id"]]),
+              "no medical page: the summary is returned as not written with the reason, and the only calls made are the classify calls",
+              f"{o} {made}"[:300])
+        kinds = [(e["kind"], e["data"]) for e in a.http.get(f"/api/jobs/{job['job_id']}").json().get("events", []) if e["node_id"] == "summarize"]
+        check(kinds == [("step_planned", {"tasks": 0, "kept": 0, "instruction": "filter"}),
+                        ("filter_applied", {"kept": 0, "of": 16, "rule": "category is medical"}),
+                        ("step_skipped", {"reason": steps["summarize"]["skip_reason"], "output": False, "gate": False, "filter": True})],
+              "no medical page: the Run screen is told the Filter kept 0 of 16 and that the step did not run", str(kinds)[:300])
+        check(len(pages_table(outs, 16)) == 16 and all(r_["category"] == "other" for r_ in pages_table(outs, 16)),
+              "no medical page: the pages output is written, and shows why nothing was summarized", str(outs.get("out_pages"))[:200])
         res = a.http.get(f"/api/v1/jobs/{job['job_id']}/results").json()
-        pub = (res.get("outputs") or [{}])[0]
-        check(res.get("status") == "done" and pub.get("skipped") is False and pub.get("text") == "" and pub.get("items") == []
-              and "reason" not in pub and (res.get("gates") or [{}])[0].get("exit") == "otherwise",
-              "no medical page: a caller receives the output with no text, not marked as skipped", str(pub)[:200])
+        pub = {o_["name"]: o_ for o_ in res.get("outputs") or []}
+        summary, listed_pages = pub.get("Summary with citations", {}), pub.get("Page categories", {})
+        check(res.get("status") == "done" and summary.get("skipped") is True and summary.get("text") == "" and summary.get("items") == []
+              and summary.get("reason") == f"Final summary did not run, because {cause}"
+              and (res.get("gates") or [{}])[0].get("exit") == "otherwise"
+              and listed_pages.get("skipped") is False and len(listed_pages.get("items") or []) == 16
+              and len((listed_pages.get("table") or {}).get("rows") or []) == 16,
+              "no medical page: a caller receives the summary marked as not written with the reason, and the table of pages",
+              str(summary)[:200])
+        st = a.http.get(f"/api/v1/jobs/{job['job_id']}").json()
+        by_step = {s_["step"]: s_ for s_ in st["progress"]["steps"]}
+        check(st["status"] == "done" and st["error"] is None and by_step["Summarize page"]["status"] == by_step["Final summary"]["status"] == "skipped"
+              and by_step["Summarize page"]["reason"] == steps["summarize"]["skip_reason"]
+              and by_step["Final summary"]["reason"] == steps["final"]["skip_reason"]
+              and st["progress"]["steps_done"] == st["progress"]["steps_total"],
+              "no medical page: the job's status is done, with both summary steps skipped and the reason", str(by_step)[:300])
 
-        # The sample as installed, started by name as a caller would: whatever the fake gateway answers, the status
-        # and the results agree with the exit the gate took.
-        r = a.http.post("/api/v1/flows/medical-record-summary-screened/jobs", json={"files": {"Patient record": "doc_sample_claim_appeal"}})
-        if check(r.status_code == 202, "a caller starts the screened summary by name", f"{r.status_code} {r.text[:300]}"):
+        # The sample as installed, started by name as a caller would, on each of its sample files. The fake gateway
+        # knows these three files by name and gives each page its intended category, so every way a run can end is
+        # seen with nothing fixed in advance: this is what a person sees when running the flow by hand.
+        def by_name(file_id: str, pages: str | None = None) -> tuple[dict, dict, dict]:
+            body: dict = {"files": {"Patient record": file_id}}
+            if pages:
+                body["pages"] = pages
+            r = a.http.post("/api/v1/flows/medical-record-summary-screened/jobs", json=body)
+            if r.status_code != 202:
+                return {"status": f"{r.status_code} {r.text[:200]}"}, {}, {}
             jid = r.json()["job_id"]
             a.wait_jobs([jid])
             st = a.http.get(f"/api/v1/jobs/{jid}").json()
             res = a.http.get(f"/api/v1/jobs/{jid}/results").json()
-            gates = st["progress"].get("gates") or []
-            took = gates[0].get("exit") if gates else None
-            out = (res.get("outputs") or [{}])[0]
-            check(st["status"] == "done" and len(gates) == 1 and gates[0]["gate"] == "Appeal or denial?" and took in ("if", "otherwise")
-                  and out.get("name") == "Summary with citations" and out.get("skipped") is (took == "if")
-                  and (took != "if" or "Appeal or denial? took its If exit" in out.get("reason", "")) and res.get("gates") == gates,
-                  "a caller is told the exit the gate took, and receives the summary or the reason it was not written",
-                  f"{st.get('status')} {gates} {str(out)[:200]}")
+            return st, res, {o_["name"]: o_ for o_ in res.get("outputs") or []}
+
+        def categories(out: dict) -> dict[int, str]:
+            return {int(r_["page"]): r_["category"] for r_ in (out.get("table") or {}).get("rows") or []}
+
+        for file_id, cat in (("doc_sample_claim_appeal", "claim_appeal"), ("doc_sample_claim_denial", "claim_denial")):
+            st, res, out = by_name(file_id)
+            gates = (st.get("progress") or {}).get("gates") or [{}]
+            summary = out.get("Summary with citations", {})
+            check(st.get("status") == "done" and gates[0].get("gate") == "Appeal or denial?" and gates[0].get("exit") == "if"
+                  and "was so for 2 of 2 results" in (gates[0].get("reason") or "") and res.get("gates") == gates
+                  and summary.get("skipped") is True and "Appeal or denial? took its If exit" in summary.get("reason", "")
+                  and categories(out.get("Page categories", {})) == {1: cat, 2: cat} and st["progress"]["calls_done"] == 2,
+                  f"by hand, {file_id}: every page is {cat}, the gate takes If, and only the table of pages is written",
+                  f"{st.get('status')} {gates} {str(summary)[:160]}")
+
+        other_pages = {1, 7, 8, 16}
+        st, res, out = by_name("doc_sample_medical_mixed")
+        gates = (st.get("progress") or {}).get("gates") or [{}]
+        summary = out.get("Summary with citations", {})
+        check(st.get("status") == "done" and gates[0].get("exit") == "otherwise" and "was so for 0 of 16 results" in (gates[0].get("reason") or "")
+              and categories(out.get("Page categories", {})) == {p: ("other" if p in other_pages else "medical") for p in range(1, 17)}
+              and summary.get("skipped") is False and bool(summary.get("text"))
+              and sorted(summary["items"][0]["pages"]) == [p for p in range(1, 17) if p not in other_pages]
+              and st["progress"]["calls_done"] == 16 + 12 + 1,
+              "by hand, the mixed record: pages 1, 7, 8 and 16 are other, the gate takes Otherwise, and the 12 medical pages are summarized",
+              f"{st.get('status')} {gates} {categories(out.get('Page categories', {}))}")
+
+        st, res, out = by_name("doc_sample_medical_mixed", "1,7,8,16")
+        gates = (st.get("progress") or {}).get("gates") or [{}]
+        summary = out.get("Summary with citations", {})
+        by_step = {s_["step"]: s_ for s_ in (st.get("progress") or {}).get("steps") or []}
+        check(st.get("status") == "done" and gates[0].get("exit") == "otherwise" and (st.get("files") or [{}])[0].get("selected_pages") == "1, 7-8, 16"
+              and by_step.get("Summarize page", {}).get("status") == "skipped"
+              and by_step["Summarize page"]["reason"] == "No results matched category is medical (0 of 4), so Summarize page did not run"
+              and summary.get("skipped") is True
+              and summary.get("reason") == "Final summary did not run, because no results matched category is medical (0 of 4)"
+              and categories(out.get("Page categories", {})) == dict.fromkeys(sorted(other_pages), "other") and st["progress"]["calls_done"] == 4,
+              "by hand, pages 1, 7, 8 and 16 of the mixed record: no medical page, so the summary is not written and says why",
+              f"{st.get('status')} {gates} {by_step.get('Summarize page')} {str(summary)[:160]}")
 
         # ---------------------------------------------------------------- page selection on a source
         print("page selection")
@@ -833,6 +945,8 @@ def main() -> int:
 
         before = a.sql("SELECT count(*) FROM jobs")[0][0]
         refused = [("a single page the file does not have", pages_graph("61"), {}, "Page 61 was asked for"),
+                   ("a range that lies wholly past the end of the file", pages_graph("3, 65-70"), {},
+                    "Pages 65-70 were asked for, and Vendor contract file.pdf has 60 pages."),
                    ("a selection that leaves no page", pages_graph("70-"), {}, "select no page"),
                    ("pages sent for a source with fixed pages", pages_graph("1-2"), {"pages": {"Record": "5"}}, "does not take pages from a run"),
                    ("pages sent for a source with nothing set", pages_graph(), {"pages": {"src": "5"}}, "the flow sends every page"),
@@ -874,6 +988,7 @@ def main() -> int:
             check([it["pages"] for it in res["outputs"][0]["items"]] == [[5], [59], [60]], "the caller's results carry the file's own page numbers")
         before = a.sql("SELECT count(*) FROM jobs")[0][0]
         for what, pages, said in (("backwards", "9-4", "runs backwards"), ("a page the file does not have", "61", "Page 61 was asked for"),
+                                  ("a range wholly past the end of the file", "61-70", "Pages 61-70 were asked for"),
                                   ("an unknown file input", {"Nope": "1"}, "no file input named")):
             r = a.http.post("/api/v1/flows/e2e-page-selection/jobs", json={"files": {"Record": "doc_sample_contract_60"}, "pages": pages})
             check(r.status_code == 400 and r.json().get("code") == "invalid_pages" and said in r.json().get("error", ""),

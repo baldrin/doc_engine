@@ -95,13 +95,21 @@ Under the tabs is the output's name as a heading and, at the right, its
 [download buttons](#download-an-output). The output then appears in one of two forms, which is set on the
 output block in the [builder](builder.md): text or table.
 
-An output that received nothing reads **This output is empty. No items reached it.** This happens, for
-instance, when a [Filter](instructions.md) before it kept no pages.
+An output that received nothing reads **This output is empty. No items reached it.**
+
+When a [Filter](instructions.md#when-a-filter-keeps-nothing) kept nothing, the step behind it did not run. An
+output fed by that step, or by a step that works through it, still has its tab. It reads **This output was not
+written.** followed by the reason, for example
+`Final summary did not run, because no results matched category is medical (0 of 16).`
 
 When the flow has a [gate](gates.md), one line per gate appears above the outputs: **Gate** *name* **took If**
 (or **took Otherwise**, or **took neither exit**), followed by the reason. An output on the branch that did not
 run still has its tab. It reads **This output was not written.** followed by the reason, which names the gate
 and the exit it took.
+
+For a run that failed before a gate could decide, the line reads **Gate** *name* **failed**, followed by the
+reason, which names the step that failed and gives its error. An output behind that gate reads **This output
+was not written.** with the same reason.
 
 > **Not yet confirmed:** gates have been tested against the fake gateway only.
 

@@ -78,7 +78,7 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS documents jsonb NOT NULL DEFAULT '{}':
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS input_values jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 -- (Further down: job_steps.skip_reason, and the state 'skipped' for a step that did not run because it is behind
--- the exit a gate did not take, or because what it works through did not run.)
+-- the exit a gate did not take, because its Filter kept nothing, or because what it works through did not run.)
 -- One row per source, step, output or gate node of a job's flow.
 CREATE TABLE IF NOT EXISTS job_steps (
     job_id      text NOT NULL REFERENCES jobs ON DELETE CASCADE,
@@ -97,8 +97,9 @@ CREATE TABLE IF NOT EXISTS job_steps (
     finished_at timestamptz,
     PRIMARY KEY (job_id, node_id)
 );
--- Why a step, an output or a gate did not run: the gate that took another exit, or the step before it that did
--- not run.
+-- Why a step, an output or a gate did not run: the gate that took another exit, the Filter that kept none of the
+-- results, or the step before it that did not run (state 'skipped'). In a job that failed, a gate that had not
+-- decided and the blocks behind its exits are 'failed', and this names the step that really failed.
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS skip_reason text;
 -- For a gate (node_type 'gate'): the exit it took, 'if' or 'otherwise', and why, in words. Both stay empty when
 -- it took neither exit (state 'skipped'). A gate makes no call; its items are those of the step before it.

@@ -156,8 +156,9 @@ page numbers in the results. [Page selection](../guide/page-selection.md) has th
 - Pages for a file input whose `page_selection` is `all` or `fixed` are refused.
 - Pages that cannot be read are refused: a range written backwards such as `60-56`, page 0, a negative number,
   or anything that is not a page or a range.
-- A single page the file does not have is refused. So is a selection that leaves no page of the file.
-- A range that runs past the end of the file is trimmed to the file. The job is accepted, and the reply and the
+- A single page the file does not have is refused. So is a range with both ends that lies wholly past the end
+  of the file, such as `45-50` for a file of 40 pages, and a selection that leaves no page of the file.
+- A range that starts inside the file and runs past its end is trimmed to the file. The job is accepted, and the reply and the
   job's status carry a note that says so.
 - Pages are selected from PDF files only. For an image or a text file the pages are not applied, all of the
   file is sent, and a note says so.
@@ -264,20 +265,29 @@ Each entry of `progress.steps`:
 | `status` | string | `waiting`, `running`, `done`, `skipped`, `failed` or `cancelled` |
 | `calls_done` | number | Calls of this step that have finished |
 | `calls_planned` | number | Calls of this step planned so far |
-| `reason` | string or null | For a `skipped` step: why it did not run, in words |
+| `reason` | string or null | For a `skipped` step: why it did not run, in words. For a `failed` step behind a gate that could not decide: the step that failed, and its error. Otherwise `null`. |
 
-A step is `skipped` when it is behind the exit a gate did not take, or when the step it works through did not
-run. It made no calls. A job with skipped steps still ends as `done`, unless a step failed: a job that failed
-before a gate could decide ends as `failed`, and the steps behind that gate are `skipped` with the reason.
+A step is `skipped` when it is behind the exit a gate did not take, when the Filter into it kept none of the
+results, or when the step it works through did not run. It made no calls. A job with skipped steps still ends
+as `done`.
+
+For a Filter that kept nothing, the `reason` gives the rule and the count:
+`No results matched category is medical (0 of 16), so Summarize page did not run`. A step that works through
+that step has a `reason` such as
+`Summarize page did not run, because no results matched category is medical (0 of 16)`.
+
+A job that failed before a gate could decide ends as `failed`. That gate and the steps behind both of its exits
+are `failed` too, not `skipped`, and each has a `reason` that names the step that failed, such as
+`Did not run, because Classify page failed: Invalid reply: the reply did not match the output schema`.
 
 Each entry of `progress.gates`:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `gate` | string | The gate's title |
-| `status` | string | `waiting` until the step before the gate has finished; `done` when the gate took an exit; `skipped` when it took neither, which includes a job that failed before the gate could decide; `cancelled` when the job was cancelled first |
+| `status` | string | `waiting` until the step before the gate has finished; `done` when the gate took an exit; `skipped` when it took neither, because the step before it produced no result or did not run; `failed` when the job failed before the gate could decide; `cancelled` when the job was cancelled first |
 | `exit` | string or null | `if` or `otherwise`: the exit the gate took. `null` when it has not decided, or took neither exit. |
-| `reason` | string or null | Why, in words: the rule and how many results met it. For a `skipped` gate, why its rule could not be tested. |
+| `reason` | string or null | Why, in words: the rule and how many results met it. For a `skipped` gate, why its rule could not be tested. For a `failed` gate, the step that failed and its error. |
 
 ```json
 "gates": [
@@ -305,9 +315,10 @@ Each entry of `progress.gates`:
 because a filter decides how many items the next step receives. Treat the call counts as a sign of life, not as a
 percentage. The number of steps is fixed from the start, so `steps_done` of `steps_total` is the figure to show
 as progress. When a job fails or is cancelled, its steps that were not yet `done` take the status `failed` or
-`cancelled`. One exception: when a job fails before a [gate](../guide/gates.md) has decided, the gate and the
-steps behind both of its exits are `skipped`, with a `reason` such as `Urgent? took neither exit, because Decide
-failed`. See [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
+`cancelled`. When a job fails before a [gate](../guide/gates.md) has decided, the gate and the steps behind
+both of its exits are `failed` like the rest, and each also has a `reason` that names the step that failed, such
+as `Did not run, because Decide failed: Gateway error (HTTP 503)`. See
+[Jobs and tasks](../how-it-works/jobs-and-tasks.md).
 
 | Status | Meaning | Final |
 |---|---|---|
@@ -341,7 +352,7 @@ Each entry of `outputs`:
 | `items` | array | The individual results that reached the output. See below. |
 | `table` | object | Present when the feeding step has a schema: `{ "columns": [...], "rows": [ {...} ] }` |
 | `skipped` | boolean | `true` when the output was not written because the step that feeds it did not run. Its `text` is empty and it has no items. |
-| `reason` | string | Present when `skipped` is `true`: why, in words, naming the gate and the exit it took |
+| `reason` | string | Present when `skipped` is `true`: why, in words, naming the gate and the exit it took, or the Filter's rule and how many results it looked at |
 
 A flow with a [gate](../guide/gates.md) runs one of two branches. An output on the other branch is returned with
 `"skipped": true`:
@@ -349,6 +360,14 @@ A flow with a [gate](../guide/gates.md) runs one of two branches. An output on t
 ```json
 { "name": "Routine summary", "format": "text", "text": "", "items": [], "skipped": true,
   "reason": "Routine summary did not run, because Any page urgent? took its If exit (Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one)" }
+```
+
+An output behind a [Filter](../guide/instructions.md#when-a-filter-keeps-nothing) that kept nothing is returned
+the same way. The job is `done`, and the output says why it holds nothing:
+
+```json
+{ "name": "Summary with citations", "format": "text", "text": "", "items": [], "skipped": true,
+  "reason": "Final summary did not run, because no results matched category is medical (0 of 16)" }
 ```
 
 Each entry of `items`:
@@ -457,7 +476,7 @@ one more field, named in the table.
 |---|---|---|---|
 | 400 | `invalid_request` | A field is missing, unknown or malformed; a form cannot be read; or a part of the address has the wrong type, such as a page number that is not a number | Read the message; compare with the flow's description |
 | 400 | `invalid_values` | A value is missing, of the wrong type, or not declared by the flow | Fix the values named in the message |
-| 400 | `invalid_pages` | The pages sent with a job cannot be used: they cannot be read, they name a page the file does not have, they leave no page, or the file input does not take pages from a caller | Read the message; see [Pages](#pages) |
+| 400 | `invalid_pages` | The pages sent with a job cannot be used: they cannot be read, they name a page or a range of pages the file does not have, they leave no page, or the file input does not take pages from a caller | Read the message; see [Pages](#pages) |
 | 400 | `invalid_file` | A file is empty or of a type that cannot be read | Send a PDF, an image or a text file |
 | 400 | `file_not_found` | No file has the id that was sent | Store the file again, or send it with the job |
 | 404 | `flow_not_found` | No published flow has that name or id | Check the name with `GET /api/v1/flows` |

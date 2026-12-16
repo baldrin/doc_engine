@@ -400,7 +400,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         order = flows.topo_order(job["graph"])
         steps = [{k: v for k, v in by_id[n].items() if k != "node_id"} for n in order if n in by_id]
         # Each gate of the flow: the exit it took ("if" or "otherwise") and why. A gate that has not been reached
-        # is "waiting" with no exit; one that took neither exit is "skipped", with the reason.
+        # is "waiting" with no exit; one that took neither exit is "skipped", with the reason; one that could not
+        # decide because the job failed is "failed", and its reason names the step that failed.
         gate_by = {g["node_id"]: g for g in (job.get("gates") or [])}
         gates = [{k: v for k, v in gate_by[n].items() if k != "node_id"} for n in order if n in gate_by]
         return {
