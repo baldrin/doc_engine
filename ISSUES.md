@@ -488,6 +488,28 @@ Return them in the same shape as citations() ({"at", "text", "refs": [{"name": "
 | R284 | low | dev_up.sh calls sudo unconditionally, so in a plain Debian container running as root (no sudo installed) it stops at its first step (`scripts/dev_up.sh:10`) |
 | R285 | low | A call failed for being lost too often is reported as 'returned to the queue 4 times', but it was returned 3 times; the 4th loss is the one that stopped it (`doc_engine/worker.py:211`) |
 
+## Review of 2026-12-16
+
+A review of the gate block, page selection and the cache table on the `gate` branch. It made 13 findings.
+Ten were fixed in `c526539`, and one more in `90e099c` (a closed range that lies wholly past the end of a file
+is now refused). Two are open. Everything here has run against the fake gateway only.
+
+### Open
+
+- **G1** (minor) The estimate is a little high for a step that references both branches of a gate.  
+  Only one branch runs, so one of the two references is empty, but the step is sized as if both had content.
+  *Why it is open:* It errs on the high side and is not a small change. `docs/guide/switches.md` says so.
+- **G2** (minor) A stored flow that uses the removed "Run only if" connection is refused, not converted.  
+  *Why it is open:* The owner accepted this on 2026-12-16: nothing published is known to use it, and a
+  conversion would not be equivalent in general. Nobody has looked in the staging database for such flows.
+
+### Not covered by a test
+
+- No screen change for these three features has an automated test, and the repository has no frontend tests.
+  The gate was checked by eye in Chrome. The owner looked at the screened flow, the gate block and the cache
+  table on 2026-12-20 and found them right.
+- Nothing checks that the page-selection check in `frontend/src/Pages.tsx` agrees with the Python parser.
+
 ## Feature ideas, not started
 
 Not issues. Kept here so they are not lost. None is to be started until the engine works end to end on the
