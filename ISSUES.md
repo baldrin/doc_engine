@@ -528,6 +528,11 @@ flows, so its prompt, model, input and output settings are set up once.
   - Refusing loops (a flow that reaches itself).
   - The cost estimate and the Run screen for a flow inside a flow.
 - **The scheduler is not affected:** the inner flow's calls are tasks in the same queue under the same quota.
+- **Where it stands on 2026-12-21:** the owner pictures a folder of common flows, some of one step only
+  ("extract the text", "summarize"), called from other flows. A flow of one step called from another flow is
+  the simplest case of this feature and a possible place to start it. Saved steps (below) would not grow
+  into it, because they copy. Agreed with the owner on 2026-12-21: when this is built it starts with the
+  one-step case, and saved steps are not built as a first stage.
 - **A smaller alternative:** saved steps (a step with its settings kept in the library and dropped into any
   flow). It covers "do not set this up again" with much less work, but it copies: a later fix does not reach
   flows already using it.
@@ -595,6 +600,37 @@ program outside the app) that uses only `/api/v1`, to show and to check: one job
 many jobs with many files at once (this is where batch belongs); several callers at the same time; and, once
 streaming exists, a job whose output is shown as it is written. It doubles as the place to test sign-in and
 owners when those are built, and as demonstration material.
+
+### A Document Engine design document
+
+Asked for by the owner on 2026-12-21, who needs it very soon. One document that describes the design of the
+whole engine. Not started. What it covers and who reads it are to be agreed with the owner before it is
+written.
+
+### A true join after a Switch
+
+Moved to the backlog by the owner on 2026-12-21. Each path of a Switch would have its own step, the steps
+would give results of the same shape, and one later step would work through all of them in page order.
+
+- **Why it waits:** a final step that references each path's result already covers the common case, and a
+  caller can put two tables in page order in a few lines.
+- **What reference does not cover:** a very long document, where the results of each page are too large to
+  pass whole into one step. Build the join when a real flow needs that.
+- **Agreed rule if it is built:** every line into the join carries results of the same shape.
+
+### Deploying new code while jobs are running
+
+Put in the backlog by the owner on 2026-12-21. Today nothing is running when new code starts, so this has not
+mattered. With enough use there may be jobs running at every hour.
+
+- **A job that is part way through when the new code starts.** Its remaining steps are planned and run by the
+  new code against rows the old code wrote. The Switch build reads the old gate rows, and unit tests cover
+  that, but nobody has watched a job cross a deploy.
+- **An old and a new copy of the app running at once.** A hosted deploy may start the new copy before it stops
+  the old one. For that time two versions of the code work the same queue and tables. Nobody has checked
+  whether Databricks Apps does this, or what the engine does if it happens.
+- **Questions to settle first:** whether to let running jobs finish before the new code takes work, and how a
+  change to a table is made so that both versions can read it.
 
 ## Fixed
 

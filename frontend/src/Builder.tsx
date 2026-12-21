@@ -1283,7 +1283,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
     <BuilderCtx.Provider value={ctx}>
       <div className="screen" style={{ height: "100%" }} onClick={() => menu && setMenu(null)}>
         <TopBar pinned
-          crumbs={<><Link to="/">Document Engine</Link><span>/</span><Link to="/">Flows</Link></>}
+          crumbs={<><Link to="/">Document Engine</Link><span>/</span><Link to={flow?.folder_id ? `/folders/${flow.folder_id}` : "/"}>Flows</Link></>}
           title={<input className="title-input" aria-label="Flow name" title={name} value={name} size={Math.max(6, name.length)} onChange={(e) => setName(e.target.value)} />}
           badge={<>{badge}<span className="hint" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : ""}</span>{saved === "conflict" && <span className="hint" role="alert" style={{ color: "var(--red, #b3261e)", fontWeight: 600 }}>Changed somewhere else. Your edits here are not being saved. <button className="btn" onClick={() => window.location.reload()}>Reload</button></span>}</>}
           >

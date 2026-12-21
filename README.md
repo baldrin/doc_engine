@@ -143,7 +143,7 @@ The modules of `doc_engine/`:
 
 ```bash
 python -m pytest -q        # 169 unit tests
-python tests/e2e.py        # the end-to-end check: 191 checks against the fake gateway
+python tests/e2e.py        # the end-to-end check: 200 checks against the fake gateway
 ```
 
 The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and

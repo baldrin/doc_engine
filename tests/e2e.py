@@ -73,6 +73,12 @@ class Http:
     def post(self, path: str, json=None) -> Reply:  # noqa: A002
         return self._send("POST", path, body=json)
 
+    def put(self, path: str, json=None) -> Reply:  # noqa: A002
+        return self._send("PUT", path, body=json)
+
+    def delete(self, path: str) -> Reply:
+        return self._send("DELETE", path)
+
     def upload(self, path: str, data: bytes, params: dict | None = None) -> Reply:
         url = self.base + path + ("?" + urllib.parse.urlencode(params) if params else "")
         req = urllib.request.Request(url, data=data, method="POST", headers={"Content-Type": "application/octet-stream"})
@@ -999,6 +1005,58 @@ def main() -> int:
               f"{listed_.status_code} {r.stdout[-300:]} {r.stderr[-300:]}")
         a.http.post("/api/flows/flow_e2e_old_gate/unpublish")
         a.sql("DELETE FROM flows WHERE flow_id = 'flow_e2e_old_gate' RETURNING 1")
+
+        # Folders group flows on the Flows screen. A folder can sit inside a folder, and one that holds anything
+        # cannot be deleted.
+        top = a.http.post("/api/folders", json={"name": "  Common   flows "})
+        sub_ = a.http.post("/api/folders", json={"name": "Extraction", "parent_id": top.json().get("folder_id")})
+        check(top.status_code == 200 and top.json()["name"] == "Common flows" and top.json()["parent_id"] is None
+              and sub_.status_code == 200 and sub_.json()["parent_id"] == top.json()["folder_id"],
+              "a folder is created, and another inside it", f"{top.text[:200]} {sub_.text[:200]}")
+        top_id, sub_id = top.json()["folder_id"], sub_.json()["folder_id"]
+        twice = a.http.post("/api/folders", json={"name": "common FLOWS"})
+        blank = a.http.post("/api/folders", json={"name": "   "})
+        lost = a.http.post("/api/folders", json={"name": "X", "parent_id": "folder_none"})
+        check(twice.status_code == 409 and blank.status_code == 400 and lost.status_code == 404,
+              "a second folder of one name in one place, a folder with no name and a folder in a missing folder are refused",
+              f"{twice.status_code} {blank.status_code} {lost.status_code}")
+        made = a.http.post("/api/flows", json={"name": "Foldered flow", "folder_id": sub_id}).json()
+        copy = a.http.post(f"/api/flows/{made['flow_id']}/duplicate").json()
+        listed_ = {f_["flow_id"]: f_ for f_ in a.http.get("/api/flows").json()}
+        check(listed_[made["flow_id"]]["folder_id"] == sub_id and listed_[copy["flow_id"]]["folder_id"] == sub_id,
+              "a flow is created in a folder, and its copy lands in the same folder", str(listed_.get(made["flow_id"])))
+        full = [a.http.delete(f"/api/folders/{top_id}"), a.http.delete(f"/api/folders/{sub_id}")]
+        check([r.status_code for r in full] == [409, 409] and "not empty" in full[1].json().get("detail", "")
+              and len(a.http.get("/api/folders").json()) == 2 and made["flow_id"] in {f_["flow_id"] for f_ in a.http.get("/api/flows").json()},
+              "a folder that holds a folder or a flow is not deleted, and nothing inside it is lost",
+              " ".join(f"{r.status_code} {r.text[:80]}" for r in full))
+        loop_ = a.http.put(f"/api/folders/{top_id}", json={"parent_id": sub_id})
+        self_ = a.http.put(f"/api/folders/{top_id}", json={"parent_id": top_id})
+        check(loop_.status_code == 409 and self_.status_code == 409, "a folder cannot be moved into itself or into a folder inside it",
+              f"{loop_.status_code} {self_.status_code}")
+        moved = a.http.put(f"/api/flows/{made['flow_id']}/folder", json={"folder_id": None})
+        nowhere = a.http.put(f"/api/flows/{made['flow_id']}/folder", json={"folder_id": "folder_none"})
+        before = a.sql("SELECT revision, updated_at FROM flows WHERE flow_id = %s", copy["flow_id"])[0]
+        a.http.put(f"/api/flows/{copy['flow_id']}/folder", json={"folder_id": top_id})
+        after = a.sql("SELECT revision, updated_at, folder_id FROM flows WHERE flow_id = %s", copy["flow_id"])[0]
+        check(moved.status_code == 200 and moved.json()["folder_id"] is None and nowhere.status_code == 404
+              and after[:2] == before and after[2] == top_id,
+              "a flow is moved to the top level and to another folder, and moving it is not an edit of its draft",
+              f"{moved.status_code} {nowhere.status_code} {before} {after}")
+        renamed = a.http.put(f"/api/folders/{sub_id}", json={"name": "Reading", "parent_id": None})
+        check(renamed.status_code == 200 and renamed.json() == {"folder_id": sub_id, "name": "Reading", "parent_id": None},
+              "a folder is renamed and moved to the top level", renamed.text[:200])
+        # Folders are for the screen only: a caller finds a published flow in a folder by its name as before.
+        a.http.put("/api/flows/flow_sample_contract/folder", json={"folder_id": top_id})
+        by_name = a.http.get("/api/v1/flows/contract-file-review")
+        check(by_name.status_code == 200 and "folder_id" not in by_name.json(),
+              "a published flow in a folder is found by its name, and callers are told nothing about folders", by_name.text[:200])
+        a.http.put("/api/flows/flow_sample_contract/folder", json={"folder_id": None})
+        for fid_ in (made["flow_id"], copy["flow_id"]):
+            a.http.delete(f"/api/flows/{fid_}")
+        emptied = [a.http.delete(f"/api/folders/{sub_id}"), a.http.delete(f"/api/folders/{top_id}")]
+        check([r.status_code for r in emptied] == [200, 200] and a.http.get("/api/folders").json() == [],
+              "a folder that has been emptied is deleted", " ".join(str(r.status_code) for r in emptied))
 
         # A job that was submitted before the change and is still running. Its model is held back so that no call of
         # it is sent; its own graph and its gate's row are then put back as the earlier version stored them, and the

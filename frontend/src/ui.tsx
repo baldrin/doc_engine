@@ -6,6 +6,7 @@ const P: Record<string, ReactNode> = {
   chart: <path d="M4 19V5M4 19h16M8 15l4-4 3 3 5-6" />,
   check: <path d="M20 6L9 17l-5-5" />,
   play: <path d="M7 4l12 8-12 8z" />,
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   doc: (<><path d="M14 3H6v18h12V7z" /><path d="M14 3v4h4" /></>),
   batch: (<><path d="M8 3h9l3 3v13H8z" /><path d="M4 7v14h12" /></>),
   flask: <path d="M9 3h6M10 3v6l-5 10h14l-5-10V3" />,
@@ -84,7 +85,7 @@ export function TopBar({ crumbs, title, badge, children, middle, pinned }: {
       </div>
       {middle}
       <nav className="nav" aria-label="Sections">
-        <Link to="/" className={path === "/" || path.startsWith("/flows") ? "on" : ""}>Flows</Link>
+        <Link to="/" className={path === "/" || path.startsWith("/flows") || path.startsWith("/folders") ? "on" : ""}>Flows</Link>
         <Link to="/files" className={path.startsWith("/files") ? "on" : ""}>Files</Link>
         <Link to="/activity" className={path.startsWith("/activity") || path.startsWith("/runs") ? "on" : ""}>Activity</Link>
         <button className="theme-btn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}

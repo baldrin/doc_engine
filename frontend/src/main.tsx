@@ -15,6 +15,7 @@ function App() {
   let screen;
   let m: RegExpMatchArray | null;
   if (path === "/" || path === "/flows") screen = <Flows />;
+  else if ((m = path.match(/^\/folders\/([^/]+)$/))) screen = <Flows folderId={m[1]} />;
   else if ((m = path.match(/^\/flows\/([^/]+)$/))) screen = <Builder key={m[1]} flowId={m[1]} />;
   else if ((m = path.match(/^\/runs\/([^/]+)\/results$/))) screen = <Results key={m[1]} jobId={m[1]} />;
   else if ((m = path.match(/^\/runs\/([^/]+)$/))) screen = <Run key={m[1]} jobId={m[1]} />;

@@ -53,6 +53,11 @@ BLANK_GRAPH: dict = {"nodes": [], "edges": [], "inputs": []}       # a new flow 
 MAX_JSON_BYTES = 20 * 1024 * 1024      # a request that is not a file upload; a large flow is well under 1 MB
 
 
+MAX_FOLDERS = 500
+MAX_FOLDER_DEPTH = 8
+MAX_FOLDER_NAME = 80
+
+
 def _object(body: Any) -> dict:
     """A request body that must be a JSON object: a list, a number or a string is refused, not a server fault."""
     if not isinstance(body, dict):
@@ -356,7 +361,7 @@ def create_app(cfg: Section) -> FastAPI:
     @app.get("/api/flows")
     async def list_flows() -> Response:
         rows = await db.fetch(
-            """SELECT f.flow_id, f.name, f.description, f.version, f.published_version, f.is_sample, f.updated_at,
+            """SELECT f.flow_id, f.name, f.description, f.version, f.published_version, f.is_sample, f.updated_at, f.folder_id,
                       jsonb_array_length(f.graph->'nodes') AS nodes,
                       (SELECT count(*) FROM jobs j WHERE j.flow_id = f.flow_id) AS runs,
                       (SELECT max(submitted_at) FROM jobs j WHERE j.flow_id = f.flow_id) AS last_run
@@ -367,9 +372,10 @@ def create_app(cfg: Section) -> FastAPI:
     async def create_flow(request: Request) -> Response:
         body = _object(await request.json())
         fid = flows.new_id("flow")
-        await db.execute("INSERT INTO flows (flow_id, name, description, graph) VALUES (%s,%s,%s,%s)",
+        folder = await folder_ref(body.get("folder_id"))
+        await db.execute("INSERT INTO flows (flow_id, name, description, graph, folder_id) VALUES (%s,%s,%s,%s,%s)",
                          (fid, str(body.get("name") or "Untitled flow"), str(body.get("description") or ""),
-                          Jsonb(checked_graph(body.get("graph") or BLANK_GRAPH))))
+                          Jsonb(checked_graph(body.get("graph") or BLANK_GRAPH)), folder))
         return J(await flow_row(fid))
 
     @app.get("/api/flows/{flow_id}")
@@ -422,9 +428,101 @@ def create_app(cfg: Section) -> FastAPI:
     async def duplicate_flow(flow_id: str) -> Response:
         row = await flow_row(flow_id)
         fid = flows.new_id("flow")
-        await db.execute("INSERT INTO flows (flow_id, name, description, graph) VALUES (%s,%s,%s,%s)",
-                         (fid, row["name"] + " (copy)", row["description"], Jsonb(row["graph"])))
+        await db.execute("INSERT INTO flows (flow_id, name, description, graph, folder_id) VALUES (%s,%s,%s,%s,%s)",
+                         (fid, row["name"] + " (copy)", row["description"], Jsonb(row["graph"]), row.get("folder_id")))
         return J(await flow_row(fid))
+
+    # ------------------------------------------------------------ folders
+    # Folders group flows on the Flows screen only. Nothing else reads them: a job, a published flow and the
+    # public API are the same whatever folder a flow is in.
+
+    async def folder_ref(value: Any) -> str | None:
+        """The folder a request names, or None for the top level. A folder that does not exist is refused."""
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str) or not await db.fetchone("SELECT 1 FROM flow_folders WHERE folder_id = %s", (value,)):
+            raise HTTPException(404, "That folder does not exist. It may have been deleted.")
+        return value
+
+    def folder_name(value: Any) -> str:
+        name = " ".join(str(value).split()) if isinstance(value, str) else ""
+        if not name:
+            raise ValueError("Give the folder a name.")
+        if len(name) > MAX_FOLDER_NAME:
+            raise ValueError(f"A folder name can be at most {MAX_FOLDER_NAME} characters.")
+        return name
+
+    async def folder_place(name: str, parent: str | None, moving: str | None = None) -> None:
+        """Refuses a folder named `name` inside `parent`: a second folder of that name there, a place too many
+        folders deep, or (for a folder that is being moved) a place inside the folder itself."""
+        rows = {r["folder_id"]: r for r in await db.fetch("SELECT folder_id, name, parent_id FROM flow_folders")}
+        if any(r["parent_id"] == parent and fid != moving and r["name"].casefold() == name.casefold() for fid, r in rows.items()):
+            raise HTTPException(409, f'A folder named "{name}" is already here. Give this one another name.')
+        above, at = 0, parent
+        while at is not None and above <= len(rows):
+            if at == moving:
+                raise HTTPException(409, "A folder cannot be moved into itself or into a folder inside it.")
+            above, at = above + 1, (rows.get(at) or {}).get("parent_id")
+
+        def below(fid: str) -> int:              # how many levels of folders sit inside this one
+            return 1 + max((below(k) for k, r in rows.items() if r["parent_id"] == fid), default=0)
+        if above + (below(moving) if moving else 1) > MAX_FOLDER_DEPTH:
+            raise HTTPException(409, f"Folders can be at most {MAX_FOLDER_DEPTH} deep.")
+
+    @app.get("/api/folders")
+    async def list_folders() -> Response:
+        return J(await db.fetch("SELECT folder_id, name, parent_id FROM flow_folders ORDER BY lower(name), folder_id"))
+
+    @app.post("/api/folders")
+    async def create_folder(request: Request) -> Response:
+        body = _object(await request.json())
+        name, parent = folder_name(body.get("name")), await folder_ref(body.get("parent_id"))
+        if (await db.fetchone("SELECT count(*) AS n FROM flow_folders"))["n"] >= MAX_FOLDERS:
+            raise HTTPException(409, f"There can be at most {MAX_FOLDERS} folders.")
+        await folder_place(name, parent)
+        fid = flows.new_id("folder")
+        await db.execute("INSERT INTO flow_folders (folder_id, name, parent_id) VALUES (%s,%s,%s)", (fid, name, parent))
+        return J({"folder_id": fid, "name": name, "parent_id": parent})
+
+    @app.put("/api/folders/{folder_id}")
+    async def change_folder(folder_id: str, request: Request) -> Response:
+        """Renames a folder ("name"), moves it ("parent_id", null for the top level), or both."""
+        body = _object(await request.json())
+        row = await db.fetchone("SELECT folder_id, name, parent_id FROM flow_folders WHERE folder_id = %s", (folder_id,))
+        if row is None:
+            raise HTTPException(404, "That folder does not exist. It may have been deleted.")
+        name = folder_name(body["name"]) if "name" in body else row["name"]
+        parent = await folder_ref(body["parent_id"]) if "parent_id" in body else row["parent_id"]
+        await folder_place(name, parent, moving=folder_id)
+        await db.execute("UPDATE flow_folders SET name = %s, parent_id = %s WHERE folder_id = %s", (name, parent, folder_id))
+        return J({"folder_id": folder_id, "name": name, "parent_id": parent})
+
+    @app.delete("/api/folders/{folder_id}")
+    async def delete_folder(folder_id: str) -> Response:
+        # A folder must be empty before it is deleted, so that deleting one never deletes a flow. The count is
+        # for the message; the tables' own rule (ON DELETE RESTRICT) is what holds if something arrives meanwhile.
+        inside = await db.fetchone(
+            "SELECT (SELECT count(*) FROM flows WHERE folder_id = %s) AS flows, "
+            "(SELECT count(*) FROM flow_folders WHERE parent_id = %s) AS folders", (folder_id, folder_id))
+        refusal = "This folder is not empty. Move or delete what is inside it first."
+        if inside["flows"] or inside["folders"]:
+            raise HTTPException(409, refusal)
+        try:
+            await db.execute("DELETE FROM flow_folders WHERE folder_id = %s", (folder_id,))
+        except psycopg.errors.ForeignKeyViolation:
+            raise HTTPException(409, refusal) from None
+        return J({"ok": True})
+
+    @app.put("/api/flows/{flow_id}/folder")
+    async def move_flow(flow_id: str, request: Request) -> Response:
+        """Puts a flow in a folder, or at the top level with "folder_id": null. The draft is not touched, so this
+        does not count as an edit and does not disturb a builder that has the flow open."""
+        body = _object(await request.json())
+        folder = await folder_ref(body.get("folder_id"))
+        done = await db.fetchone("UPDATE flows SET folder_id = %s WHERE flow_id = %s RETURNING flow_id", (folder, flow_id))
+        if done is None:
+            raise HTTPException(404, "flow not found")
+        return J({"flow_id": flow_id, "folder_id": folder})
 
     @app.post("/api/flows/{flow_id}/discard")
     async def discard_draft(flow_id: str, request: Request) -> Response:

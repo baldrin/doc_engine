@@ -13,6 +13,17 @@ CREATE TABLE IF NOT EXISTS flows (
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
 
+-- Folders group flows on the Flows screen and nowhere else: callers reach a flow by its name or id whatever
+-- folder holds it. A folder can sit inside a folder. RESTRICT is the rule that a folder must be empty before it
+-- is deleted, kept by the database too.
+CREATE TABLE IF NOT EXISTS flow_folders (
+    folder_id  text PRIMARY KEY,
+    name       text NOT NULL,
+    parent_id  text REFERENCES flow_folders ON DELETE RESTRICT,   -- NULL: at the top level
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE flows ADD COLUMN IF NOT EXISTS folder_id text REFERENCES flow_folders ON DELETE RESTRICT;   -- NULL: at the top level
+
 CREATE TABLE IF NOT EXISTS flow_versions (
     flow_id    text NOT NULL REFERENCES flows ON DELETE CASCADE,
     version    int  NOT NULL,

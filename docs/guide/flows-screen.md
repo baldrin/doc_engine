@@ -3,7 +3,7 @@
 # The Flows screen
 
 The Flows screen is the first screen of Document Engine. It lists every [flow](../glossary.md#flow), shows at a
-glance how each one has been used, and is where you create, import, copy and delete flows. This page is for anyone who
+glance how each one has been used, and is where you create, import, copy, group and delete flows. This page is for anyone who
 builds or runs flows. It also describes the top bar, which is the same on every screen.
 
 **On this page**
@@ -16,6 +16,7 @@ builds or runs flows. It also describes the top bar, which is the same on every 
 - [Import a flow](#import-a-flow)
 - [Duplicate a flow](#duplicate-a-flow)
 - [Delete a flow](#delete-a-flow)
+- [Folders](#folders)
 - [The sample flows](#the-sample-flows)
 
 > **Screenshot to add:** `images/flows-screen-overview.png`. The Flows screen with the seven sample flows and one flow of your own, in the light theme, top bar visible with the Import and New flow buttons.
@@ -32,7 +33,7 @@ Every screen has the same bar across the top.
 | **Files** | Opens the [Files screen](files-screen.md): every file the engine holds. |
 | **Activity** | Opens the [Activity screen](activity-screen.md): every job and the quota for every model. It stays highlighted while you look at a [run](run-screen.md) or its [results](results-screen.md). |
 | The sun or moon button | Switches the whole site between light and dark. See below. |
-| Buttons at the right | The actions of the current screen. On this screen there are two: **Import** and **New flow**. |
+| Buttons at the right | The actions of the current screen. On this screen there are three: **Import**, **New folder** and **New flow**. |
 
 ## Light and dark
 
@@ -47,11 +48,11 @@ sites to store anything, the choice lasts only until the page is reloaded.
 
 ## The list of flows
 
-Below the heading is one card per flow. The sample flows come first, then your own flows, the most recently
+Below the heading are the [folders](#folders), if there are any, and then one card per flow that is not in a folder. The sample flows come first, then your own flows, the most recently
 edited first.
 
 - While the list loads, the screen says **Loading flows…**.
-- If there are no flows at all, it says **No flows yet.**
+- If there are no flows and no folders, it says **No flows yet.** Inside a folder that holds nothing it says **This folder is empty.**
 
 Select a card anywhere outside its buttons to open that flow in the [builder](builder.md). With the keyboard,
 move to the card with Tab and press Enter.
@@ -71,6 +72,7 @@ move to the card with Tab and press Enter.
 | **12 runs** | How many jobs have been started from this flow, from any screen. Tests of a single step count too. |
 | **Last run 3 h ago** | When the most recent of those jobs was submitted, or **Last run never**. |
 | **Edited 2 d ago** | When the flow was last saved. Saving a version, publishing and unpublishing also count as edits. |
+| **Move** | Puts the flow in a [folder](#folders), or back at the top level. |
 | **Duplicate** | Makes a copy. See below. |
 | **Delete** | Deletes the flow. Not shown on sample flows. See below. |
 
@@ -132,6 +134,35 @@ remain in the [Activity screen](activity-screen.md) and their [results](results-
 because every job keeps its own copy of the flow it ran.
 
 Sample flows have no **Delete** button.
+
+## Folders
+
+Folders group flows on this screen, so that a long list stays easy to read. A folder can hold flows and other
+folders, up to 8 folders deep.
+
+Folders change this screen and nothing else. A flow runs the same way whatever folder holds it, and a caller
+still reaches a published flow by its name or its id. Moving a flow is not an edit: its draft, its versions
+and its **Edited** time stay as they were.
+
+| To do this | Do this |
+|---|---|
+| Make a folder | Choose **New folder** in the top bar and give it a name. It is made in the place you are looking at. |
+| Open a folder | Select its card. The line under the heading shows where you are, for example **Flows › Common flows**. Select a name on that line to go back up. |
+| Put a flow in a folder | Choose **Move** on the flow's card and pick the folder. Pick **Flows (top level)** to take it out of every folder. |
+| Make a flow inside a folder | Open the folder, then choose **New flow** or **Import**. A duplicate lands in the same folder as the flow it was copied from. |
+| Rename a folder | Choose **Rename** on its card. |
+| Move a folder | Choose **Move** on its card. A folder cannot be moved into itself or into a folder inside it. |
+| Delete a folder | Choose **Delete** on its card. |
+
+A folder card shows what it holds, for example **3 flows, 1 folder**, or **Empty**.
+
+**A folder must be empty before it can be deleted.** Deleting a folder never deletes a flow. If the folder holds
+a flow or another folder, the screen says **"Name" is not empty. Move or delete what is inside it first.** and
+nothing is deleted.
+
+Two folders in the same place cannot have the same name. Capital letters do not make a name different, so
+**Extraction** and **extraction** count as the same. A name can be up to 80 characters. The sample flows can be
+moved into folders like any other flow.
 
 ## The sample flows
 

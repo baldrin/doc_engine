@@ -25,7 +25,7 @@ class DatabaseUnavailable(RuntimeError):
 
 log = logging.getLogger("doc_engine.db")
 
-REQUIRED_TABLES = ["flows", "flow_versions", "documents", "jobs", "job_steps", "tasks", "quota",
+REQUIRED_TABLES = ["flows", "flow_folders", "flow_versions", "documents", "jobs", "job_steps", "tasks", "quota",
                    "reservations", "profiles", "calls", "events", "cache_warm", "workers", "quota_minutes"]
 
 __all__ = ["Db", "Jsonb", "sync_models", "apply_schema", "reset_schema", "missing_tables"]

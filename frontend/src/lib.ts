@@ -144,6 +144,7 @@ export interface Flow {
   nodes?: number;
   runs?: number;
   last_run?: string | null;
+  folder_id?: string | null;
 }
 export interface Doc {
   reused?: boolean;          // set by an upload: the same file under the same name was already held
