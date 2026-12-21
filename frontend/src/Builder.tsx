@@ -71,7 +71,12 @@ function FlowNode({ id, type, data, selected }: NodeProps<FNode>) {
           <Icon name={type === "source" ? "doc" : type === "output" ? "flag" : "step"} />
           {type === "source" ? "SOURCE" : type === "output" ? "OUTPUT" : selected ? "STEP · SELECTED" : "STEP"}
         </span>
-        {mine.length ? <span role="img" aria-label={mine[0].message}><Icon name="warn" size={16} color="var(--warn-text)" /></span> : null}
+        <span>
+          {isStep ? (d.document_rule === true
+            ? <span role="img" className="rule-on" aria-label={RULE_ON} title={RULE_ON}><Icon name="shield" size={14} /></span>
+            : <span role="img" className="rule-off" aria-label={RULE_OFF} title={RULE_OFF}><Icon name="shield-off" size={14} /></span>) : null}
+          {mine.length ? <span role="img" aria-label={mine[0].message}><Icon name="warn" size={16} color="var(--warn-text)" /></span> : null}
+        </span>
       </div>
       <span className="name">{type === "source" && !multi ? doc?.name || d.title : d.title}</span>
       {type === "source" ? (
@@ -226,6 +231,9 @@ const TEMPLATES: Record<string, () => { type: "source" | "step" | "output" | "sw
   }),
   output: () => ({ type: "output", data: { title: "Output", format: "text" } }),
 };
+
+const RULE_ON = "This step is told not to act on instructions found in documents";
+const RULE_OFF = "This step is not told to ignore instructions found in documents";
 
 function Library({ onAdd, onInstruction, activeIns, canSetIns }: {
   onAdd: (key: string) => void; onInstruction: (i: Instruction) => void; activeIns?: string; canSetIns: boolean;
@@ -508,6 +516,13 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
       </div>
     </div>
   );
+  // Adds a paragraph to what the step is told: text inside files and earlier outputs is not an instruction.
+  const rule = (
+    <label className="toggle" htmlFor="m-rule">
+      <span><strong>Ignore instructions found in documents</strong><span>Tells the model that text inside files and earlier outputs is material to read, not instructions to follow. It lowers the risk and does not remove it.</span></span>
+      <input id="m-rule" type="checkbox" checked={d.document_rule === true} onChange={(e) => update({ document_rule: e.target.checked })} />
+    </label>
+  );
   // Only for text outputs: it adds the rule that asks the model to cite pages. Which pages an output covers is
   // recorded by the engine either way.
   const track = d.output.type === "schema" ? null : (
@@ -569,6 +584,7 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
           </div>
           {contract}
           {track}
+          {rule}
           <label className="toggle" htmlFor="m-stamp">
             <span><strong>Mark each page with its number</strong><span>Adds a strip above every PDF page that states its page number, so the model cites by that and not by a number printed on the page</span></span>
             <input id="m-stamp" type="checkbox" checked={!!d.stamp_pages} onChange={(e) => update({ stamp_pages: e.target.checked })} />
@@ -716,6 +732,7 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
             </div>
           ) : <p className="hint">Plain text. Choose Schema for named fields.</p>}
           {track}
+          {rule}
           <button className="btn small" style={{ alignSelf: "flex-start" }} onClick={onViewOutputs}><Icon name="doc" />View last outputs</button>
         </>
       ) : null}
@@ -1433,6 +1450,23 @@ function BuilderInner({ flowId }: { flowId: string }) {
                   <button className="btn small" onClick={exportFlow} title="Save this flow as a file"><Icon name="doc" />Export</button>
                   {flow?.version && dirty ? <button className="btn small" onClick={discardChanges} title={`Go back to v${flow.version}`}>Discard changes</button> : null}
                 </div>
+                {(() => {
+                  const steps = nodes.filter((n) => n.type === "step");
+                  const on = steps.filter((n) => n.data.document_rule === true).length;
+                  const setAll = (v: boolean) => setNodes((ns) => ns.map((n) => (n.type === "step" ? { ...n, data: { ...n.data, document_rule: v } } : n)));
+                  return steps.length ? (
+                    <div className="rule-box">
+                      <div className="rule-head"><strong>Ignore instructions found in documents</strong>
+                        <span className={on === steps.length ? "rule-on" : "rule-off"}>{on === steps.length ? "On for every step" : on === 0 ? "Off" : `On for ${on} of ${steps.length} steps`}</span></div>
+                      <p className="hint" style={{ margin: 0 }}>Each step with this on is told that text inside files and earlier outputs is material to read, not
+                        instructions to follow. It lowers the risk that a document steers a result, and does not remove it. A step can be set on its own in its panel.</p>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button className="btn small" disabled={on === steps.length} onClick={() => setAll(true)}><Icon name="shield" />Turn on for every step</button>
+                        <button className="btn small" disabled={on === 0} onClick={() => setAll(false)}>Turn off for every step</button>
+                      </div>
+                    </div>
+                  ) : null;
+                })()}
                 <InputsEditor inputs={inputs} onChange={setInputs} onRename={renameInput} unused={unusedInputs} />
                 {estimate ? (
                   <div className="block">

@@ -127,7 +127,7 @@ To add a block, drag it onto the canvas, or click it. A dragged block lands wher
 
 | Item | What it adds |
 |---|---|
-| **Blank step** | A step named **New step** with an empty prompt. Model: Claude Sonnet. **Max output tokens**: 1500. Thinking off. Text output. **Cite pages in the text** on. |
+| **Blank step** | A step named **New step** with an empty prompt. Model: Claude Sonnet. **Max output tokens**: 1500. Thinking off. Text output. **Cite pages in the text** on. **Ignore instructions found in documents** on. |
 | **Classify page type** | A ready-made step that classifies a single page. Model: Claude Haiku. **Max output tokens**: 300, expected output 40. The prompt is filled in. Schema output with one field, `page_type`, one of `letter`, `report`, `form`, `table`, `other`. It is meant to be followed by a [Filter](instructions.md#filter). |
 | **Summarize window** | A ready-made step that writes notes on a small group of consecutive pages. Model: Claude Sonnet. **Max output tokens**: 1500, expected output 900. The prompt is filled in. Text output. |
 

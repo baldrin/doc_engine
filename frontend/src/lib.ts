@@ -25,6 +25,8 @@ export interface StepData {
   thinking: string;
   output: { type: "text" | "schema"; fields: Field[] };
   track_pages: boolean;
+  /** "Ignore instructions found in documents". Only true is on: a step from before the setting has none and is off. */
+  document_rule?: boolean;
   stamp_pages?: boolean;
 }
 export interface Rule {
@@ -490,7 +492,7 @@ export function windowCount(n: number, size: number, overlap: number): number {
 export function defaultStep(title = "New step"): StepData {
   return {
     title, system: "", instructions: "", model: "sonnet", max_tokens: 1500, thinking: "off",
-    output: { type: "text", fields: [] }, track_pages: true,
+    output: { type: "text", fields: [] }, track_pages: true, document_rule: true,
   };
 }
 export function useInterval(fn: () => void, ms: number | null) {

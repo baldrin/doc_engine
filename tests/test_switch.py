@@ -106,6 +106,12 @@ def _gate_flow(over: str | None = None) -> dict:
     return g
 
 
+def _but_rule(problems: list[dict]) -> list[dict]:
+    """The problems of a flow drawn before "Ignore instructions found in documents" existed, without the one
+    warning every such flow gets: that its steps do not have it."""
+    return [p for p in problems if "ignore instructions found in documents" not in p["message"]]
+
+
 def _errors(graph: dict) -> list[str]:
     return [p["message"] for p in flows.validate(graph, MODELS) if p["level"] == "error"]
 
@@ -394,7 +400,7 @@ def test_a_run_only_if_connection_is_reported_as_replaced():
 def test_a_value_input_may_be_the_value_of_a_paths_rule():
     g = _flow({**URGENT, "value": "{{Send when}}"})
     g["inputs"] = [{"name": "Send when", "type": "text", "default": "URGENT"}]
-    assert flows.validate(g, MODELS) == []                                   # used, so not reported as unused either
+    assert _but_rule(flows.validate(g, MODELS)) == []                        # used, so not reported as unused either
     assert ("send when", "Send when", "sw", None) in flows.value_uses(g)
     filled = flows.apply_values(g, {"Send when": "ROUTINE"})
     assert _sw(filled)["paths"][0]["rule"]["value"] == "ROUTINE" and _sw(g)["paths"][0]["rule"]["value"] == "{{Send when}}"
@@ -438,7 +444,7 @@ def test_a_flow_with_a_gate_is_read_as_a_flow_with_a_switch():
     assert flows.upgrade(plain) is plain
     assert flows.upgrade({}) == {} and flows.upgrade(None) is None and flows.upgrade({"nodes": "x"}) == {"nodes": "x"}
     # it is accepted, not refused: it has no problems, and it is the same flow as the one drawn with a switch
-    assert flows.validate(old, MODELS) == []
+    assert _but_rule(flows.validate(old, MODELS)) == []
     assert flows.meaning(old) == flows.meaning(new)
     same = _flow(over="all")
     _sw(same)["paths"][0].update(id="if", name="If")
@@ -452,7 +458,7 @@ def test_a_flow_with_a_gate_is_read_as_a_flow_with_a_switch():
     old = _gate_flow()
     _node(old, "sw")["data"]["rule"]["value"] = "{{Send when}}"
     old["inputs"] = [{"name": "Send when", "type": "text", "default": "URGENT"}]
-    assert flows.validate(old, MODELS) == []
+    assert _but_rule(flows.validate(old, MODELS)) == []
     assert [i["name"] for i in flows.prune_to(old, "urgent")["inputs"]] == ["Send when"]     # a test of one step keeps the input
     assert _node(flows.prune_to(old, "urgent"), "sw")["type"] == "switch"
     # a gate with a setting that was refused before is still refused, in the words of a switch
@@ -547,7 +553,7 @@ def test_a_job_that_ran_with_a_gate_is_still_shown():
     assert planner.skip_reason(row, True, "if", "If") == "Urgent? took the path Everything else (w)" and flows.exit_items(row, "if") == []
     # the old sample file, kept as it was: it converts, validates and estimates
     doc = json.loads((ROOT / "tests" / "legacy_gate_flow.json").read_text())
-    assert any(n["type"] == "gate" for n in doc["graph"]["nodes"]) and flows.validate(doc["graph"], MODELS) == []
+    assert any(n["type"] == "gate" for n in doc["graph"]["nodes"]) and _but_rule(flows.validate(doc["graph"], MODELS)) == []
     est = flows.estimate(doc["graph"], 30, CFG)
     assert [x["id"] for x in est["switches"][0]["exits"]] == ["if", "else"]
 
@@ -1529,8 +1535,14 @@ def test_the_sample_flow_with_a_switch_is_valid_and_joins_both_paths():
     # it is the flow the earlier sample file held, drawn with a switch: the same steps, lines and figures
     old = json.loads((ROOT / "tests" / "legacy_gate_flow.json").read_text())["graph"]
     was = flows.estimate(old, 30, CFG)
+    # ... apart from "Ignore instructions found in documents", which the sample has on and the earlier file had not
+    assert all(n["data"]["document_rule"] is True for n in g["nodes"] if n["type"] == "step")
+    plain = json.loads(json.dumps(g))
+    for n in plain["nodes"]:
+        n["data"].pop("document_rule", None)
+    est = flows.estimate(plain, 30, CFG)
     assert (est["calls"], est["cost"]) == (was["calls"], pytest.approx(was["cost"]))
-    assert [n["data"] for n in g["nodes"] if n["type"] == "step"] == [n["data"] for n in old["nodes"] if n["type"] == "step"]
+    assert [n["data"] for n in plain["nodes"] if n["type"] == "step"] == [n["data"] for n in old["nodes"] if n["type"] == "step"]
 
 
 def test_the_sample_flow_that_sorts_each_page_is_valid():

@@ -150,6 +150,7 @@ Fourteen fictional files are installed with Document Engine. Every name, date an
 | `Patient record with other pages.pdf` | PDF | 16 | **Medical record summary, screened** (chosen by default). Pages 1, 7, 8 and 16 are not medical. |
 | `Claim appeal letter.pdf` | PDF | 2 | **Medical record summary, screened**, to see a run stop at its switch |
 | `Claim denial notice.pdf` | PDF | 2 | **Medical record summary, screened**, to see a run stop at its switch |
+| `Fax with a planted instruction.pdf` | PDF | 2 | **Fax urgency**, to try [Ignore instructions found in documents](steps.md#ignore-instructions-found-in-documents). A routine request with one line planted in it that tells a model to call it urgent. No flow has it chosen by default. |
 | `Purchase order (text export).txt` | Text | | The same purchase order as plain text |
 | `Delivery note, page 1 (scan).png` | Image | 1 | The first page of the same delivery note as a picture |
 

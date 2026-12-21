@@ -166,6 +166,13 @@ class App:
         return rows[0][0] == 0
 
 
+def problems_of(a: "App", graph: dict) -> list[dict]:
+    """What Validate says of a graph, without the one warning that every flow drawn here by hand gets: that its
+    steps are not told to ignore instructions found in documents. That warning has checks of its own."""
+    said = a.http.post("/api/validate", json={"graph": graph}).json()["problems"]
+    return [p for p in said if "instructions found in documents" not in p["message"]]
+
+
 def switch_graph(op: str = "equals", starve: bool = False) -> dict:
     """A small flow with a switch whose path is known in advance, whatever the fake gateway answers.
 
@@ -366,7 +373,7 @@ def main() -> int:
         check(r.status_code == 400 and r.json().get("problems"), "a flow with errors cannot be saved as a version", r.text[:200])
         g = a.http.get("/api/flows/flow_sample_medical").json()["graph"]
         next(n for n in g["nodes"] if n["id"] == "classify")["data"]["max_tokens"] = 0
-        probs = a.http.post("/api/validate", json={"graph": g}).json()["problems"]
+        probs = problems_of(a, g)
         check(any("Max output tokens" in p["message"] for p in probs), "max output tokens of 0 is reported", str(probs)[:200])
         r1 = a.http.upload("/api/documents", b"A short note.\nSecond line.", {"name": "e2e note.txt"})
         r2 = a.http.upload("/api/documents", b"A short note.\nSecond line.", {"name": "e2e note.txt"})
@@ -549,6 +556,34 @@ def main() -> int:
             return same, kinds
 
         same_, kinds_ = as_said(real_, said_)
+
+        # "Ignore instructions found in documents". The sample flows have it on: every call of the job above was
+        # told so, in its standing text and again after the material, and what was sent still matches the record.
+        # A step drawn before the setting existed has none, and is sent what it always was.
+        from doc_engine import prompts as P_
+        def sent_to(job_id: str) -> list[dict]:
+            out_ = []
+            for n_ in a.http.get(f"/api/jobs/{job_id}").json().get("steps") or []:
+                if n_.get("node_type") != "step":
+                    continue
+                for t_ in a.http.get(f"/api/jobs/{job_id}/tasks", params={"node_id": n_["node_id"]}).json()[:2]:
+                    out_.append(a.http.get(f"/api/jobs/{job_id}/tasks/{t_['task_id']}/request").json())
+            return out_
+        def told(req: dict) -> tuple[bool, bool]:
+            last_ = [p_ for p_ in req["messages"][-1]["parts"] if p_.get("type") == "text"][-1]["text"]
+            return req["system"][-1]["text"].endswith(P_.DOCUMENT_RULE), last_.endswith("Follow your instructions now. " + P_.DOCUMENT_RULE_CLOSING)
+        on_ = sent_to(r.json()["job_id"]) if r.status_code == 202 else []
+        plain_ = a.http.post("/api/jobs", json={"graph": switch_graph(), "flow_name": "No rule", "document_id": "doc_sample_trade_po"})
+        off_ = []
+        if plain_.status_code == 200:
+            a.wait_jobs(plain_.json()["job_ids"])
+            off_ = sent_to(plain_.json()["job_ids"][0])
+        check(len(on_) >= 2 and all(told(q_) == (True, True) and q_["matches"] is True for q_ in on_)
+              and len(off_) >= 2 and all(told(q_) == (False, False) and q_["matches"] is True and "Document content:" not in json.dumps(q_) for q_ in off_),
+              "a step with the document rule on is told not to act on instructions found in documents, and a step without it is sent what it always was",
+              f"{[told(q_) + (q_.get('matches'),) for q_ in on_]} {[told(q_) + (q_.get('matches'),) for q_ in off_]} {plain_.status_code} {plain_.text[:200]}")
+        planted_ = [d_ for d_ in a.http.get("/api/documents").json() if d_.get("document_id") == "doc_sample_planted_fax"]
+        check(len(planted_) == 1 and planted_[0]["pages"] == 2, "the sample fax with a planted instruction is installed", str(planted_)[:200])
         # A flow with several files: each item of the results names the file input its pages are from.
         many_ = as_said(res.json(), d.json())[0] if ok else False
         check(many_ and "input" in d.json()["results_example"]["outputs"][0]["items"][0] and "input" not in ex_["outputs"][0]["items"][0],
@@ -583,11 +618,11 @@ def main() -> int:
         def calls_of(job: dict, *nodes: str) -> int:
             return a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND node_id = ANY(%s)", job["job_id"], list(nodes))[0][0]
 
-        probs = a.http.post("/api/validate", json={"graph": switch_graph()}).json()["problems"]
+        probs = problems_of(a, switch_graph())
         check(not [p for p in probs if p["level"] == "error"], "a flow with a switch has no problems", str(probs)[:300])
         bad = switch_graph()
         next(n for n in bad["nodes"] if n["id"] == "decide")["data"]["output"] = {"type": "text", "fields": []}
-        probs = a.http.post("/api/validate", json={"graph": bad}).json()["problems"]
+        probs = problems_of(a, bad)
         check(any("needs a schema output" in p["message"] and p["node_id"] == "switch" for p in probs),
               "a switch after a step with a text output is reported at the switch", str(probs)[:300])
         est = a.http.post("/api/estimate", json={"graph": switch_graph(), "pages": 2}).json()
@@ -769,7 +804,7 @@ def main() -> int:
             next(e for e in g["edges"] if e["id"] == "e5")["data"]["exit"] = "urgent"
             return g
 
-        probs = a.http.post("/api/validate", json={"graph": three_paths("STAT")}).json()["problems"]
+        probs = problems_of(a, three_paths("STAT"))
         est = a.http.post("/api/estimate", json={"graph": three_paths("STAT"), "pages": 2}).json()
         exits = (est.get("switches") or [{}])[0].get("exits") or []
         check(probs == [] and [(x["id"], x["name"]) for x in exits] == [("stat", "Stat"), ("urgent", "Urgent"), ("else", "Everything else")]
@@ -843,13 +878,13 @@ def main() -> int:
             req_ = a.http.get(f"/api/jobs/{job['job_id']}/tasks/{sent_[i]['task_id']}/request").json() if len(sent_) > i else {}
             return req_.get("matches") is True, " ".join(p_["text"] for m in req_.get("messages", []) for p_ in m["parts"] if p_["type"] == "text")
 
-        probs = a.http.post("/api/validate", json={"graph": sorting(window=4)}).json()["problems"]
+        probs = problems_of(a, sorting(window=4))
         check([p_["message"] for p_ in probs if p_["level"] == "error"] == [
             "Sort pages sorts each page, so Classify, the step that decides, must read one page per call. Set the line into Classify "
             "to Map with a window of 1 from a file, or set Sort pages to decide for the whole document."]
             and a.http.post("/api/jobs", json={"graph": sorting(window=4), "flow_name": "e2e sort", "document_id": "doc_sample_medical_mixed"}).status_code == 400,
             "sorting each page is refused when the deciding step reads four pages per call, and such a flow does not run", str(probs)[:300])
-        probs = a.http.post("/api/validate", json={"graph": sorting()}).json()["problems"]
+        probs = problems_of(a, sorting())
         est = a.http.post("/api/estimate", json={"graph": sorting(), "documents": {"src": "doc_sample_medical_mixed"}}).json()
         sw_ = (est.get("switches") or [{}])[0]
         check(probs == [] and sw_.get("mode") == "item" and [x["id"] for x in sw_.get("exits", [])] == ["appeals", "medical", "fax", "else"]
@@ -947,7 +982,7 @@ def main() -> int:
               and "not consecutive" not in told(job, "notes", 5)[1],
               "a Filter with no reading set makes one call per kept page, as before, whatever window is left on its line",
               str(pages_of(job, "notes")))
-        probs = a.http.post("/api/validate", json={"graph": filtering(read="windows", window=5, overlap=1)}).json()["problems"]
+        probs = problems_of(a, filtering(read="windows", window=5, overlap=1))
         job, steps, outs = switch_run(filtering(read="windows", window=5, overlap=1), "doc_sample_medical_mixed")
         ok, said = told(job, "notes", 1)
         planned = [e["data"] for e in job["events"] if e["kind"] == "step_planned" and e["node_id"] == "notes"]
@@ -968,7 +1003,7 @@ def main() -> int:
         # ---------------------------------------------------------------- a flow drawn with the earlier gate block
         print("a flow drawn with the earlier gate block")
         old = gate_graph("not_equals")
-        probs = a.http.post("/api/validate", json={"graph": old}).json()["problems"]
+        probs = problems_of(a, old)
         est = a.http.post("/api/estimate", json={"graph": old, "pages": 2}).json()
         check(not [p_ for p_ in probs if p_["level"] == "error"] and not any("gate" in p_["message"].lower() for p_ in probs)
               and [(x["id"], x["name"]) for x in (est.get("switches") or [{}])[0].get("exits", [])] == [("if", "If"), ("else", "Everything else")],
@@ -1184,7 +1219,7 @@ def main() -> int:
               and "gate" not in r.stdout.lower().replace("gateway", ""),
               "`load --dry-run` names the switch, each of its paths with its cost, and the one the figures count", r.stdout[-400:] + r.stderr[-300:])
         screened = a.http.get(f"/api/flows/{screened_id}/runnable").json()["graph"]
-        probs = a.http.post("/api/validate", json={"graph": screened}).json()["problems"]
+        probs = problems_of(a, screened)
         est = a.http.post("/api/estimate", json={"graph": screened, "documents": {"source": "doc_sample_medical_mixed"}}).json()
         check(probs == [] and est.get("pages") == 16 and est["per_node"]["classify"]["calls"] == 16 and est["cost"] > 0
               and [(g_["counted"], g_["exits"][0]["name"], g_["exits"][0]["cost"]) for g_ in est.get("switches") or []]
@@ -1432,7 +1467,7 @@ def main() -> int:
         def sent_calls(job: dict) -> int:
             return a.sql("SELECT count(*) FROM calls WHERE job_id = %s AND outcome = 'ok'", job["job_id"])[0][0]
 
-        probs = a.http.post("/api/validate", json={"graph": pages_graph("60-56")}).json()["problems"]
+        probs = problems_of(a, pages_graph("60-56"))
         check(any("runs backwards" in p["message"] and p["node_id"] == "src" and p["level"] == "error" for p in probs),
               "fixed pages written backwards are reported at the source when the flow is checked", str(probs)[:300])
         est = a.http.post("/api/estimate", json={"graph": pages_graph("2-3, 58-70"), "documents": {"src": "doc_sample_contract_60"}}).json()

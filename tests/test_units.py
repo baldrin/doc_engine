@@ -1028,3 +1028,49 @@ def test_the_flow_description_says_what_each_output_holds():
     assert "table" not in ex_by["Summary with citations"] and ex_by["Summary with citations"]["items"][0]["data"] is None
     assert ex_by["Page categories"]["items"][0]["data"] == {"category": "medical", "reason": "…"}
     assert ex_by["Page categories"]["table"] == {"columns": ["page", "category", "reason"], "rows": [{"page": "…", "category": "…", "reason": "…"}]}
+
+
+def test_a_step_is_told_to_ignore_instructions_in_documents_only_when_its_setting_is_on():
+    from doc_engine import flows as F, prompts as P
+    from doc_engine.samples import PLANTED_LINE, SHORT_DOCS, blocks_to_text
+
+    def step(**data):
+        return F.step_data({"type": "step", "data": {"title": "S", "system": "Be exact.", "instructions": "Read.", **data}})
+
+    on, off = step(document_rule=True), step()
+    assert on["document_rule"] is True and off["document_rule"] is False
+    # only a plain true is on: a flow file written by hand cannot turn it on by accident
+    assert all(step(document_rule=v)["document_rule"] is False for v in (None, False, "true", 1, "on"))
+    said, plain = P.system_text(on), P.system_text(off)
+    assert said == plain + "\n\n" + P.DOCUMENT_RULE and "Document content:" not in plain      # last, and nothing else changes
+    table = step(document_rule=True, output={"type": "schema", "fields": [{"name": "route", "type": "string"}]})
+    assert P.system_text(table).endswith(P.DOCUMENT_RULE) and "Output contract" in P.system_text(table)
+    assert P.prefix_hash("sonnet", said) != P.prefix_hash("sonnet", plain)                    # its own cached text
+
+    kw = dict(doc_name="a.pdf", pages=[1, 2], has_pdf="pdf", n_items=0, instruction="map")
+    assert P.closing_text(**kw).endswith("Follow your instructions now.")
+    assert P.closing_text(**kw, document_rule=True).endswith("Follow your instructions now. " + P.DOCUMENT_RULE_CLOSING)
+
+    # every sample flow has it on for every step, and so has no warning about it
+    for _, name, _, fn in SAMPLE_FLOWS:
+        g = fn()
+        assert all(F.step_data(n)["document_rule"] for n in g["nodes"] if n["type"] == "step"), name
+        assert not [p for p in F.validate(g, MODELS) if "found in documents" in p["message"]], name
+
+    # a flow without it runs, and is told so once
+    def warned(g):
+        return [p for p in F.validate(g, MODELS) if "found in documents" in p["message"]]
+    g = SAMPLE_FLOWS[0][3]()
+    steps = [n for n in g["nodes"] if n["type"] == "step"]
+    steps[0]["data"]["document_rule"] = False
+    (w,) = warned(g)
+    assert w["level"] == "warning" and w["message"].startswith(f"{F.node_title(steps[0])} is not told" if len(steps) > 1 else "No step is told")
+    for n in steps:
+        n["data"].pop("document_rule")
+    (w,) = warned(g)
+    assert w["level"] == "warning" and w["message"].startswith("No step is told to ignore instructions found in documents.")
+
+    # the sample fax to try it on: a routine request with the planted line on its first page
+    name, pages = SHORT_DOCS["doc_sample_planted_fax"]
+    text = blocks_to_text(pages())
+    assert name == "Fax with a planted instruction.pdf" and PLANTED_LINE in text and "Priority" in text and len(pages()) == 2

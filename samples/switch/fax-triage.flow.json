@@ -16,6 +16,7 @@
     "position": {"x": 340, "y": 320},
     "data": {
      "title": "Check each page",
+     "document_rule": true,
      "system": "You read one page of a faxed prior authorization request. Decide whether this page asks for the request to be processed urgently. A page asks for urgent processing when it has a ticked box, a stamp or a written line that asks for expedited, urgent or rush handling of the request itself. A page that only describes how urgent requests work, or that says the patient is unwell, does not ask for it. When in doubt, answer ROUTINE.",
      "instructions": "Check this page.",
      "model": "haiku",
@@ -45,6 +46,7 @@
     "position": {"x": 1000, "y": 40},
     "data": {
      "title": "Urgent note",
+     "document_rule": true,
      "system": "You are given the page checks of one faxed prior authorization request. At least one page asks for urgent processing. Write a short note for the person who takes urgent requests: which pages ask for urgent processing and what each of them shows. Use only what the page checks say.",
      "instructions": "Write the note in under 120 words.",
      "model": "sonnet",
@@ -61,6 +63,7 @@
     "position": {"x": 1000, "y": 260},
     "data": {
      "title": "Routine summary",
+     "document_rule": true,
      "system": "You are given every page of one faxed prior authorization request that does not ask for urgent processing. Write a short summary for the routine queue: who the request is for, what is asked for, and which pages hold the request form and the supporting notes. Use only what the pages say.",
      "instructions": "Write the summary in under 200 words.",
      "model": "sonnet",
@@ -77,6 +80,7 @@
     "position": {"x": 1340, "y": 480},
     "data": {
      "title": "Routing slip",
+     "document_rule": true,
      "system": "You write the routing slip for one faxed prior authorization request. You are given the page checks, and two references: the reference named Urgent note and the reference named Routine summary. Only one of the two was written for this fax. The other is empty, and reads \"(this step produced no output)\". Use the one that has content and ignore the empty one. Start with one line: Queue: URGENT when the Urgent note has content, or Queue: ROUTINE when the Routine summary has content. Then repeat the content of that reference without changing its meaning.",
      "instructions": "Write the routing slip.",
      "model": "haiku",

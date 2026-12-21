@@ -21,6 +21,8 @@ const P: Record<string, ReactNode> = {
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
   down: <path d="M12 5v14M6 13l6 6 6-6" />,
   flag: <path d="M5 21V4h11l-2 4 2 4H5" />,
+  shield: <path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z" />,
+  "shield-off": (<><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z" /><path d="M4 4l16 16" /></>),
   warn: (<><path d="M12 3l10 18H2z" /><path d="M12 10v4M12 17.5v.5" /></>),
   x: <path d="M6 6l12 12M18 6L6 18" />,
   code: <path d="M8 7l-5 5 5 5M16 7l5 5-5 5" />,

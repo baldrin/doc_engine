@@ -234,6 +234,7 @@ against the [fake gateway](fake-gateway.md), which shows that the code runs and 
 | Area | Status |
 |---|---|
 | `ledger.capacity_mode: duration` | Never run on the real gateway. |
+| [Ignore instructions found in documents](../guide/steps.md#ignore-instructions-found-in-documents) | Never run on the real gateway. Whether it changes a result on `Fax with a planted instruction.pdf`, and whether it shifts the results of ordinary files, is not known. It lowers a risk and guarantees nothing. |
 | `worker.warmup_settle_s` and `worker.first_wave_size` | Never tried on the real gateway. The first-wave cache misses they address were seen in early runs on the real gateway, on Sonnet 5.5: in 2 of 4 single-job runs, the first 19 to 29 calls after the warm-up did not read the cache. The cause is not known. |
 | Recovery after a worker process is killed | Tested against the fake gateway only. |
 | Several hosted instances sharing one database under load | Not run. |

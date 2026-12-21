@@ -54,7 +54,8 @@
                 "description": "One short sentence naming what the page is"
               }
             ]
-          }
+          },
+          "document_rule": true
         }
       },
       {
@@ -108,7 +109,8 @@
             "type": "text",
             "fields": []
           },
-          "track_pages": true
+          "track_pages": true,
+          "document_rule": true
         }
       },
       {
@@ -130,7 +132,8 @@
             "type": "text",
             "fields": []
           },
-          "track_pages": true
+          "track_pages": true,
+          "document_rule": true
         }
       },
       {
@@ -152,7 +155,8 @@
             "type": "text",
             "fields": []
           },
-          "track_pages": true
+          "track_pages": true,
+          "document_rule": true
         }
       },
       {
