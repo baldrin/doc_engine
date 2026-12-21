@@ -315,7 +315,7 @@ A `switch_decided` event holds what a [switch](../guide/switches.md) decided. It
 | `taken` | The path taken, as `{id, name}`. `null` for a switch that sorts each page. |
 | `why` | The reason in words: the rule and how many results met it. `null` for a switch that sorts each page. |
 | `results` | How many results were tested |
-| `paths` | Every path in order, with **Everything else** last: `{id, name, items, pages, matched}`. `items` is how many items went down the path, `pages` their page numbers, and `matched` how many results met the path's rule. |
+| `paths` | Every path in order, with **Everything else** last: `{id, name, items, pages, matched}`. `items` is how many items went down the path and `pages` their page numbers. `matched`, how many results met the path's rule, is present only when the switch decides for the whole document, and is empty for **Everything else** and for a path that was not tested. |
 
 A `step_skipped` event holds the reason a step, an output or a switch did not run: a switch took another path
 or sent no pages down this one, or a Filter kept nothing (the event then has `"filter": true`). A

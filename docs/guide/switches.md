@@ -244,7 +244,8 @@ An earlier version had a block named gate, with two exits named If and Otherwise
 - The gate is read as a switch set to **whole document**.
 - It has one path, named **If**, with the gate's rule and its any or all setting.
 - Its Otherwise exit is **Everything else**.
-- Nothing stored is rewritten. A finished job from before is still shown: where it said Otherwise, it now reads **Everything else**.
+- Nothing stored is rewritten. A finished job from before is still shown, and its decision now reads **Everything else** where it said Otherwise. The reasons its steps and outputs kept are shown as they were written, for example "took its Otherwise exit".
+- A gate that still had the name **Gate** is named **Switch**. A name you typed is kept.
 
 ## A flow to study
 

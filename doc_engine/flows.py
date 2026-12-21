@@ -171,6 +171,10 @@ def upgrade(graph: Any) -> Any:
             if d.get("over") is not None:
                 path["over"] = d["over"]
             d.pop("over", None)
+            # The earlier builder named every new gate "Gate". One that was never renamed takes the new default,
+            # so the old word reaches no screen and no reason of a new run. A name someone typed is kept.
+            if not str(d.get("title") or "").strip() or str(d.get("title")).strip() == "Gate":
+                d["title"] = "Switch"
             n = {**n, "type": "switch", "data": {**d, "mode": "document", "paths": [path]}}
         nodes.append(n)
     edges = []
@@ -252,7 +256,7 @@ def reads_one_page(graph: dict, step_id: str, nodes: dict[str, dict] | None = No
     ed = edge_data(e, "source")
     try:
         return ed["instruction"] == "map" and int(ed["window"]) == 1
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
 
 
@@ -923,6 +927,7 @@ MAX_NODES, MAX_EDGES = 500, 2000
 # a ceiling a mistyped value was accepted and failed later, after earlier steps had been paid for.
 MAX_OUTPUT_TOKENS = 128_000
 MAX_STEP_TEXT = 1_000_000      # characters in one System or Task box; the longest real prompt seen is about 150,000
+MAX_PATH_TEXT = 200            # a switch path's name, and its id
 MAX_FIELDS = 300               # schema fields of a step, columns of a table field, allowed values of a field
 
 
@@ -941,6 +946,16 @@ def size_problem(graph: Any) -> str | None:
         for key in ("system", "instructions"):
             if isinstance(d.get(key), str) and len(d[key]) > MAX_STEP_TEXT:
                 return f"A step's text is {len(d[key]):,} characters long. The most one box can hold is {MAX_STEP_TEXT:,}."
+        paths = d.get("paths") if isinstance(n, dict) and n.get("type") == "switch" else None
+        if isinstance(paths, list):
+            # Every result is tested against every path, so a switch's paths are counted as a step's fields are.
+            if len(paths) > MAX_FIELDS:
+                return f"A switch has {len(paths)} paths. The most a switch can have is {MAX_FIELDS}."
+            for p in paths:
+                for key in ("id", "name"):
+                    if isinstance(p, dict) and isinstance(p.get(key), str) and len(p[key]) > MAX_PATH_TEXT:
+                        return (f"A path of a switch has a name or an id {len(p[key]):,} characters long. "
+                                f"The most either can be is {MAX_PATH_TEXT}.")
         out = d.get("output")
         fields = out.get("fields") if isinstance(out, dict) else None
         if isinstance(fields, list):
@@ -978,6 +993,8 @@ def rule_problems(subject: str, rule: Any, src: dict | None, table_ok: bool = Fa
         out.append(f"{subject} needs {sd['title']} to have a schema output.")
     elif not field:
         out.append(f"{subject} needs a rule.")
+    elif not isinstance(field, str):
+        out.append(f"{subject} has a rule whose field is not a field name.")
     elif field not in fields:
         out.append(f"{subject} uses a field {sd['title']} does not output ({field}).")
     elif fields[field].get("type") == "table" and not table_ok:
@@ -1224,9 +1241,14 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
         elif ins not in INSTRUCTIONS:
             out.append(problem(f"Unknown instruction on the connection into {title}.", n["id"], e["id"]))
         if ins == "map":
-            if int(ed["window"]) < 1:
+            try:
+                mw, mo = int(ed["window"]), int(ed["overlap"])
+            except (TypeError, ValueError, OverflowError):
+                mw = mo = None
+                out.append(problem(f"The window and the overlap into {title} must be whole numbers.", n["id"], e["id"]))
+            if mw is not None and mw < 1:
                 out.append(problem(f"The window into {title} must be at least 1.", n["id"], e["id"]))
-            if int(ed["overlap"]) >= int(ed["window"]):
+            if mw is not None and mo >= mw:
                 out.append(problem(f"The overlap into {title} must be smaller than the window.", n["id"], e["id"]))
         if ins == "filter":
             out += [problem(m, n["id"], e["id"]) for m in rule_problems(f"The filter into {title}", ed.get("rule"), src,
@@ -1239,7 +1261,7 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
                 def whole(v: Any) -> int | None:
                     try:
                         return int(v)
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         return None
                 w, o = whole(ed["window"]), whole(ed["overlap"])
                 if w is None or w < 1:

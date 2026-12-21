@@ -403,7 +403,8 @@ def test_a_value_input_may_be_the_value_of_a_paths_rule():
 
 
 def test_nothing_a_person_reads_says_gate():
-    """Every message validation can give about these flows, and every reason a run can give."""
+    """The validation messages of these graphs, and what a switch records when it decides. The reasons a run
+    gives are checked word for word by the planner tests below."""
     graphs = [_flow(), _three("item", decide_window=4), _gate_flow()]
     broken = _flow()
     broken["edges"] = [e for e in broken["edges"] if e["id"] != "e2"] + [
@@ -1544,3 +1545,42 @@ def test_the_sample_flow_that_sorts_each_page_is_valid():
     assert (on["medical"]["data"]["instruction"], on["medical"]["data"]["window"]) == ("map", 4)
     assert on["appeal"]["data"]["instruction"] == "reduce"
     assert flows.estimate(g, 16, CFG)["switches"][0]["mode"] == "item"
+
+
+# ------------------------------------------------------------ the review of 21 December
+
+def test_a_gate_nobody_renamed_becomes_a_switch_named_switch():
+    for title, want in (("Gate", "Switch"), ("", "Switch"), (None, "Switch"), ("  Gate ", "Switch"), ("Urgent?", "Urgent?"), ("Gate 2", "Gate 2")):
+        g = {"nodes": [{"id": "g", "type": "gate", "data": {"title": title, "rule": {"field": "a", "op": "equals", "value": "1"}}}], "edges": []}
+        once = flows.upgrade(g)
+        assert once["nodes"][0]["data"]["title"] == want and flows.upgrade(once) == once
+    sw = {"nodes": [{"id": "s", "type": "switch", "data": {"title": "Gate", "paths": []}}], "edges": []}
+    assert flows.upgrade(sw) is sw                                           # a switch someone named Gate is left alone
+
+
+def test_odd_numbers_and_odd_fields_are_reported_not_raised():
+    inf = float("inf")
+    g = _flow()
+    for e in g["edges"]:
+        if e["source"] == "sw":
+            e["data"].update({"instruction": "map", "window": inf, "overlap": 0})
+    assert any("whole numbers" in m for m in _errors(g))
+    g = _flow()
+    for e in g["edges"]:
+        if e["source"] == "sw":
+            e["data"].update({"instruction": "filter", "read": "windows", "window": inf, "overlap": inf,
+                              "rule": {"field": "route", "op": "equals", "value": "x"}})
+    assert _errors(g)                                                        # a list of problems, no exception
+    g = _flow()
+    _sw(g)["paths"][0]["rule"] = {"field": ["route"], "op": "equals", "value": "x"}
+    assert any("not a field name" in m for m in _errors(g))
+
+
+def test_a_switch_with_too_many_paths_or_a_very_long_name_is_too_large():
+    g = _flow()
+    _sw(g)["paths"] = [{"id": f"p{i}", "name": f"P{i}", "rule": {}} for i in range(flows.MAX_FIELDS + 1)]
+    assert "paths" in (flows.size_problem(g) or "")
+    g = _flow()
+    _sw(g)["paths"][0]["name"] = "x" * (flows.MAX_PATH_TEXT + 1)
+    assert "characters long" in (flows.size_problem(g) or "")
+    assert flows.size_problem(_flow()) is None

@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { navigate, pageCount, pageRanges, setTheme, usePath, useTheme } from "./lib";
 
 const P: Record<string, ReactNode> = {
@@ -101,13 +101,19 @@ export function Modal({ title, children, onClose, wide, aside }: {
   /** aside: sits in the lower left corner and leaves the screen behind it visible and usable. */
   title: string; children: ReactNode; onClose: () => void; wide?: boolean; aside?: boolean;
 }) {
+  const scrim = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Two windows can be open at once (a corner window and one over it): Escape closes only the one on top.
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const open = Array.from(document.querySelectorAll(".scrim"));
+      if (open[open.length - 1] === scrim.current) onClose();
+    };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return (
-    <div className={"scrim" + (aside ? " aside" : "")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={scrim} className={"scrim" + (aside ? " aside" : "")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={"modal" + (wide ? " wide" : "")} role="dialog" aria-modal={aside ? undefined : "true"} aria-label={title}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <h2>{title}</h2>
