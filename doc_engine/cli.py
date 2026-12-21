@@ -208,7 +208,7 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
             return 1
         if not args.dry_run:                  # a dry run reads only
             await sync_models(db, cfg, prune=False)
-        flow = await db.fetchone("SELECT * FROM flows WHERE flow_id = %s", (args.flow,))
+        flow = flows.stored(await db.fetchone("SELECT * FROM flows WHERE flow_id = %s", (args.flow,)))
         if not flow:
             print("flow not found. Run `python -m doc_engine samples` and use the ids it prints.")
             return 1
@@ -281,10 +281,11 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
         print(f"per job: {est['calls']} calls, about {est['output_tokens']:,.0f} output tokens, about ${est['cost']:.2f}")
         print(f"total:   {est['calls'] * total_jobs} calls, about {est['output_tokens'] * total_jobs:,.0f} output tokens, "
               f"about ${est['cost'] * total_jobs:.2f}")
-        for g in est.get("gates") or []:
-            # One branch of a gate runs. The figures above count the dearer one.
-            print(f"gate {g['title']}: one exit runs. Counted: {flows.EXIT_LABEL[g['counted']]} "
-                  f"(If about ${g['if']:.2f}, Otherwise about ${g['otherwise']:.2f}).")
+        for g in est.get("switches") or []:
+            # Which path of a switch a run takes is not known yet. The figures above count the dearest one.
+            name = next((x["name"] for x in g["exits"] if x["counted"]), g["counted"])
+            print(f"switch {g['title']}: the figures count its dearest path, {name} ("
+                  + ", ".join(f"{x['name']} about ${x['cost']:.2f}" for x in g["exits"]) + ").")
         if args.dry_run:
             return 0
         if total_jobs >= int(cfg.server.get("saturating_jobs", 4)) and not args.confirm_saturation:

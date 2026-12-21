@@ -9,10 +9,12 @@ Vocabulary (kept from the brief):
                 map     one call per window of items
                 reduce  one call over all the items
                 filter  keep the items whose earlier output matches a rule, then one call per kept item
+                        (or, by the line's "read": one call per window of the kept items, or one over all)
                 fold    designed, not built
   flow        a versioned graph of steps
-  gate        a block that makes no call: it tests one rule on the result of the step before it and
-              hands that step's data on, unchanged, by one of two exits, "if" or "otherwise"
+  switch      a block that makes no call: it tests the rules of its paths, top to bottom, on the results of
+              the step before it and hands that step's data on, unchanged, by the first path whose rule is
+              met, or by its last path, "Everything else"
   job         one execution of one flow against one document per source
   task        one model call within a job; what the scheduler schedules
 
@@ -24,18 +26,34 @@ A step has exactly one *material* connection, which it works through by its inst
 number of *reference* connections. A reference hands the step something whole on every call: the
 finished outputs of another step, or a complete source document. A step waits for its references.
 
-A gate has exactly one line in, from a step with a schema output, and holds one rule with the parts of a
-filter's rule. A line that leaves a gate names its exit and is otherwise an ordinary line to a step: it
-carries its own instruction and settings, and the step receives the data of the step before the gate as if
-the line had been drawn from that step. Exactly one exit runs whenever the rule could be tested; the steps
-behind the other one are skipped.
+A switch has exactly one line in, from a step with a schema output, and holds one or more paths. Each path
+has a name and one rule with the parts of a filter's rule. The paths are tested top to bottom and the first
+one whose rule is met wins; when none is, the data leaves by the last path, "Everything else", which every
+switch has. A line that leaves a switch names its path ("exit": a path id, or "else") and is otherwise an
+ordinary line to a step: it carries its own instruction and settings, and the step receives the data of the
+step before the switch as if the line had been drawn from that step.
+
+A switch decides in one of two ways (its "mode"):
+  document  one decision for the run. Each path's rule is tested over all the results of the step before
+            (its "over": any = at least one result matches, all = every result does). All the data goes
+            down the path taken, and the steps behind every other path are skipped.
+  item      every result is tested by itself and goes down the first path whose rule it meets, or down
+            "Everything else". Each path's lines receive only that path's items, in their original order.
+            A path that received nothing is skipped. The step before the switch must read one page per call.
+
+A flow drawn with the earlier "gate" block is read as a switch (see upgrade): one path, "If", in document
+mode, and its Otherwise exit is "Everything else". Nothing stored is rewritten: every place that reads a graph
+column from the database (a flow's draft, a saved version, a job's own copy) passes the row through `stored`.
 
 Graph shape (the same JSON the canvas edits):
-  {"nodes": [{"id", "type": "source"|"step"|"output"|"gate", "position": {"x","y"}, "data": {...}}],
+  {"nodes": [{"id", "type": "source"|"step"|"output"|"switch", "position": {"x","y"}, "data": {...}}],
              (a source's data: {"title", "pages": "1-5, 9", "pages_caller": true|false})
+             (a switch's data: {"title", "mode": "document"|"item",
+                                "paths": [{"id", "name", "rule": {"field","op","value"}, "over": "any"|"all"}]})
    "edges": [{"id", "source", "target", "data": {"role": "material"|"reference",
                                                   "instruction", "window", "overlap", "consume", "rule",
-                                                  "exit": "if"|"otherwise" (a line leaving a gate)}}],
+                                                  "read": "each"|"windows"|"all" (how a filter reads what it kept),
+                                                  "exit": a path id | "else" (a line leaving a switch)}}],
    "inputs": [{"name", "type": "text"|"number"|"choice"|"yesno"|"json", "choices": [...], "default", "description"}]}
 
 Value inputs are the small values a caller sends with the documents. A step's prompt and a filter's
@@ -65,9 +83,14 @@ VALUE_TYPES = ("text", "number", "choice", "yesno", "json")
 VALUE_TYPE_LABEL = {"text": "text", "number": "a number", "choice": "one of the listed choices",
                     "yesno": "yes or no", "json": "JSON"}
 RULE_OPS = ("equals", "not_equals", "in", "contains", "is_true", "is_false", "greater_than", "less_than")
-# A gate's exits, by the name a line leaving it carries. Otherwise is always the opposite of If.
-GATE_EXITS = ("if", "otherwise")
-EXIT_LABEL = {"if": "If", "otherwise": "Otherwise"}
+# A switch's last path. Every switch has it, it has no rule, and a line that leaves by it carries this id.
+ELSE = "else"
+ELSE_NAME = "Everything else"
+SWITCH_MODES = ("document", "item")
+MODE_LABEL = {"document": "whole document", "item": "each page"}
+# How a filter reads the items it kept: one call for each (as it always did), one call per window of them
+# (the line's window and overlap), or one call over all of them.
+FILTER_READS = ("each", "windows", "all")
 
 
 def new_id(prefix: str) -> str:
@@ -90,12 +113,15 @@ def outgoing(graph: dict, node_id: str) -> list[dict]:
 
 def edge_data(edge: dict, source_type: str) -> dict:
     """Edge settings with defaults filled in. `source_type` is the type of the block the data comes from:
-    for a line that leaves a gate, the step before the gate (see feeder)."""
+    for a line that leaves a switch, the step before the switch (see feeder)."""
     d = dict(edge.get("data") or {})
     d["role"] = "reference" if d.get("role") == "reference" else "material"
     d.setdefault("instruction", "map")
     d.setdefault("window", 1)
     d.setdefault("overlap", 0)
+    # A filter line with no "read" makes one call per kept item, whatever window is left on it: the builder
+    # keeps a line's window and overlap when a Map line is turned into a Filter.
+    d["read"] = d.get("read") if d.get("read") in FILTER_READS else "each"
     if not d.get("consume"):
         d["consume"] = "pages" if (source_type == "source" or d["instruction"] == "filter") else "outputs"
     if source_type == "source":
@@ -114,73 +140,246 @@ def material_edges(graph: dict, node_id: str) -> list[dict]:
 
 def material_edge(graph: dict, node_id: str) -> dict | None:
     """The one connection a step works through (None when it has none, or more than one).
-    For a gate it is its one line in."""
+    For a switch it is its one line in."""
     m = material_edges(graph, node_id)
     return m[0] if len(m) == 1 else None
 
 
-# ---------------------------------------------------------------- gates
+# ---------------------------------------------------------------- switches
 
-def is_gate(node: dict | None) -> bool:
-    return bool(node) and node.get("type") == "gate"
+def is_switch(node: dict | None) -> bool:
+    return bool(node) and node.get("type") == "switch"
 
 
-def gate_data(node: dict) -> dict:
-    """Gate settings with defaults filled in: {"title", "rule": {"field", "op", "value"}, "over": "any" | "all"}.
+def upgrade(graph: Any) -> Any:
+    """A graph as this version reads it. The one place where a flow drawn with the earlier "gate" block becomes
+    a flow with a switch, so nothing else in the engine meets a gate.
 
-    The rule is kept under one key and the exits are named on the lines that leave, so a rule of several parts,
-    or a third exit, can be added later without redrawing a flow."""
+    A gate {"title", "rule", "over"} becomes a switch in document mode with one path, {"id": "if", "name": "If",
+    rule, over}, and a line that left it by "otherwise" leaves by "else". The path id is fixed, so converting
+    the same graph twice gives the same graph. A graph with no gate is returned as it is, untouched."""
+    if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list):
+        return graph
+    gates = {n.get("id") for n in graph["nodes"] if isinstance(n, dict) and n.get("type") == "gate"}
+    if not gates:
+        return graph
+    nodes = []
+    for n in graph["nodes"]:
+        if isinstance(n, dict) and n.get("type") == "gate":
+            d = dict(n.get("data") or {}) if isinstance(n.get("data") or {}, dict) else {}
+            path = {"id": "if", "name": "If", "rule": d.pop("rule", None) or {}}
+            if d.get("over") is not None:
+                path["over"] = d["over"]
+            d.pop("over", None)
+            n = {**n, "type": "switch", "data": {**d, "mode": "document", "paths": [path]}}
+        nodes.append(n)
+    edges = []
+    for e in graph.get("edges") if isinstance(graph.get("edges"), list) else []:
+        if (isinstance(e, dict) and e.get("source") in gates and isinstance(e.get("data"), dict)
+                and e["data"].get("exit") == "otherwise"):
+            e = {**e, "data": {**e["data"], "exit": ELSE}}
+        edges.append(e)
+    return {**graph, "nodes": nodes, "edges": edges}
+
+
+def stored(row: Any, key: str = "graph") -> Any:
+    """A row read from the database, with the graph it holds brought up to date (see upgrade). Every read of a
+    graph column goes through here: flows.graph, flow_versions.graph and jobs.graph. The column is named by the
+    caller and nothing else in the row is looked at, so a step's result or a value input that merely looks like
+    a graph (a table named "nodes" with a column "type") is never touched. A missing row (None) stays None."""
+    if isinstance(row, dict) and key in row:
+        row[key] = upgrade(row[key])
+    return row
+
+
+def switch_data(node: dict) -> dict:
+    """Switch settings with defaults filled in:
+    {"title", "mode": "document" | "item", "paths": [{"id", "name", "rule": {"field", "op", "value"}, "over"}]}.
+
+    The paths are in the order they are tested. "Everything else" is not among them: every switch has it, after
+    the last path (see switch_exits)."""
     d = dict(node.get("data") or {})
-    d.setdefault("title", "Gate")
-    rule = d.get("rule") if isinstance(d.get("rule"), dict) else {}
-    d["rule"] = {"field": str(rule.get("field") or "").strip(), "op": rule.get("op") or "equals", "value": rule.get("value")}
-    d["over"] = "all" if d.get("over") == "all" else "any"
+    d.setdefault("title", "Switch")
+    d["mode"] = "item" if d.get("mode") == "item" else "document"
+    paths = []
+    for p in d.get("paths") if isinstance(d.get("paths"), list) else []:
+        if not isinstance(p, dict):
+            continue
+        rule = p.get("rule") if isinstance(p.get("rule"), dict) else {}
+        paths.append({"id": str(p.get("id") or "").strip(), "name": " ".join(str(p.get("name") or "").split()),
+                      "rule": {"field": str(rule.get("field") or "").strip(), "op": rule.get("op") or "equals",
+                               "value": rule.get("value")},
+                      "over": "all" if p.get("over") == "all" else "any"})
+    d["paths"] = paths
     return d
 
 
-def edge_exit(edge: dict) -> str | None:
-    """The exit a line leaves its gate by, or None when it names none the engine knows."""
+def switch_exits(node: dict) -> list[dict]:
+    """Every way out of a switch, in order: [{"id", "name"}] for each path, then "Everything else"."""
+    return [{"id": p["id"], "name": p["name"]} for p in switch_data(node)["paths"]] + [{"id": ELSE, "name": ELSE_NAME}]
+
+
+def exit_name(node: dict, exit_id: str | None) -> str:
+    """The name a person sees for one exit of a switch."""
+    return next((x["name"] for x in switch_exits(node) if x["id"] == exit_id), "") or str(exit_id or "")
+
+
+def edge_exit(edge: dict, switch: dict | None) -> str | None:
+    """The exit a line leaves its switch by, or None when it names none that switch has."""
     x = (edge.get("data") or {}).get("exit")
-    return x if x in GATE_EXITS else None
+    return x if switch is not None and any(x == k["id"] for k in switch_exits(switch)) else None
 
 
 def feeder(graph: dict, edge: dict, nodes: dict[str, dict] | None = None) -> dict | None:
-    """The block whose data a connection carries: the block it comes from, or, for a line that leaves a gate,
-    the step before the gate. A gate hands on what it was given and adds nothing of its own."""
+    """The block whose data a connection carries: the block it comes from, or, for a line that leaves a switch,
+    the step before the switch. A switch hands on what it was given and adds nothing of its own."""
     nodes = nodes if nodes is not None else nodes_by_id(graph)
     src = nodes.get(edge["source"])
-    if is_gate(src):
+    if is_switch(src):
         e = material_edge(graph, src["id"])
         return nodes.get(e["source"]) if e else None
     return src
 
 
-def gate_outcome(gate: dict, results: list[Any], tested: str) -> dict:
-    """Which exit a gate takes, given the structured results of the step before it (named `tested`):
-    {"exit": "if" | "otherwise" | None, "why": the reason in words, "results": how many, "matched": how many}.
+def reads_one_page(graph: dict, step_id: str, nodes: dict[str, dict] | None = None) -> bool:
+    """True when a step makes one call per page of a file: its line is a Map with a window of 1 from a source.
+    Only then is each of its results the answer for one page, which sorting page by page needs."""
+    nodes = nodes if nodes is not None else nodes_by_id(graph)
+    e = material_edge(graph, step_id)
+    src = nodes.get(e["source"]) if e else None
+    if src is None or src.get("type") != "source":
+        return False
+    ed = edge_data(e, "source")
+    try:
+        return ed["instruction"] == "map" and int(ed["window"]) == 1
+    except (TypeError, ValueError):
+        return False
 
-    With several results (the step read the file a few pages at a time) the rule is met when any of them
-    matches, or, with over "all", when every one does. Otherwise is the exact opposite of If. With no result
-    at all the rule cannot be tested and neither exit is taken."""
-    g = gate_data({"data": gate})
-    said = describe_rule(g["rule"])
-    hits = [rule_matches(g["rule"], r) for r in results]
-    n, k = len(hits), sum(hits)
-    if not hits:
-        return {"exit": None, "why": f"{tested} produced no result to test", "results": 0, "matched": 0}
-    met = all(hits) if g["over"] == "all" else any(hits)
-    if n == 1:
-        why = f"{tested}: {said} was {'so' if met else 'not so'}"
+
+def switch_outcome(switch: dict, results: list[Any], tested: str) -> dict:
+    """Which path a switch takes for the whole document, given the structured results of the step before it
+    (named `tested`): {"exit": a path id | "else" | None, "name", "why": the reason in words, "results": how
+    many, "matched": {path id: how many results met its rule, for each path that was tested}}.
+
+    The paths are tested top to bottom and the first whose rule is met is taken. With several results (the step
+    read the file a few pages at a time) a rule is met when any of them matches, or, with over "all", when every
+    one does. When no path's rule is met the exit is "else". With no result at all nothing can be tested and no
+    path is taken."""
+    g = switch_data({"data": switch})
+    n = len(results)
+    if n == 0:
+        return {"exit": None, "name": None, "why": f"{tested} produced no result to test", "results": 0, "matched": {}}
+    matched: dict[str, int] = {}
+    lines: list[tuple[str, str]] = []
+    for p in g["paths"]:
+        hits = [rule_matches(p["rule"], r) for r in results]
+        k = matched[p["id"]] = sum(hits)
+        met = all(hits) if p["over"] == "all" else any(hits)
+        said = describe_rule(p["rule"])
+        if n == 1:
+            line = f"{said} was {'so' if met else 'not so'}"
+        else:
+            need = "every one" if p["over"] == "all" else "at least one"
+            line = f"{said} was so for {k} of {n} results, and the rule needs {need}"
+        if met:
+            return {"exit": p["id"], "name": p["name"], "why": f"{tested}: {line}", "results": n, "matched": matched}
+        lines.append((p["name"], line))
+    if len(lines) == 1:
+        why = f"{tested}: {lines[0][1]}"
     else:
-        need = "every one" if g["over"] == "all" else "at least one"
-        why = f"{tested}: {said} was so for {k} of {n} results, and the rule needs {need}"
-    return {"exit": "if" if met else "otherwise", "why": why, "results": n, "matched": k}
+        why = f"{tested}: no path's rule was met (" + "; ".join(f"{name}: {line}" for name, line in lines) + ")"
+    return {"exit": ELSE, "name": ELSE_NAME, "why": why, "results": n, "matched": matched}
 
 
-def describe_gate(gate: dict, tested: str) -> str:
-    """A gate's rule in words: "Decide: route is URGENT", or "every result of Decide: route is URGENT"."""
-    g = gate_data({"data": gate})
-    return f"{'every result of ' if g['over'] == 'all' else ''}{tested}: {describe_rule(g['rule'])}"
+def switch_sort(switch: dict, results: list[Any]) -> list[str]:
+    """Where each result goes when a switch sorts item by item: for every result, the id of the first path whose
+    rule it meets, or "else". One exit per result, in the order given, so no item is in two paths."""
+    paths = switch_data({"data": switch})["paths"]
+    return [next((p["id"] for p in paths if rule_matches(p["rule"], r)), ELSE) for r in results]
+
+
+def switch_record(switch: dict, items: list[dict], outcome: dict | None = None, exits: list[str] | None = None) -> dict:
+    """What a run keeps of a switch that decided, and what the screens and the API are given:
+
+      {"mode": "document" | "item",
+       "taken": {"id", "name"} | None,      the path all the data went down (document mode)
+       "why": text | None,                  why that path (document mode)
+       "results": how many results were tested,
+       "paths": [{"id", "name", "items": how many items went there, "pages": their page numbers in order,
+                  "matched": how many results met the rule (document mode; None for a path not tested)}]}
+
+    "paths" lists every path in order, and "Everything else" last. Give `outcome` (switch_outcome) for document
+    mode, or `exits` (switch_sort: one exit per item) for item mode."""
+    node = {"data": switch}
+    by_item = bool(exits is not None)
+    taken = None if by_item else (outcome or {}).get("exit")
+    paths = []
+    for x in switch_exits(node):
+        if by_item:
+            mine = [it for it, where in zip(items, exits or []) if where == x["id"]]
+        else:
+            mine = list(items) if x["id"] == taken else []
+        # Each page once, in the order of the items: two windows that overlap share a page.
+        entry = {"id": x["id"], "name": x["name"], "items": len(mine),
+                 "pages": list(dict.fromkeys(p for it in mine for p in it.get("pages") or []))}
+        if not by_item:
+            entry["matched"] = ((outcome or {}).get("matched") or {}).get(x["id"])
+        paths.append(entry)
+    return {"mode": "item" if by_item else "document",
+            "taken": None if by_item else {"id": taken, "name": exit_name(node, taken)},
+            "why": None if by_item else (outcome or {}).get("why"),
+            "results": len(items) if by_item else (outcome or {}).get("results"),
+            "paths": paths}
+
+
+def switch_result(row: dict | None) -> dict | None:
+    """The record of a switch (see switch_record) from its row in job_steps, or None when it has not decided.
+
+    A job from before the switch block kept only the exit its gate took, "if" or "otherwise", and why. It is
+    read as a switch in document mode that took "If" or "Everything else"; how many items went there is then
+    not known (None)."""
+    row = row or {}
+    rec = row.get("switch_result")
+    if isinstance(rec, dict) and rec.get("mode"):
+        return rec
+    x = row.get("gate_exit")
+    if not x:
+        return None
+    taken = ELSE if x in ("otherwise", ELSE) else str(x)
+    names = {"if": "If", ELSE: ELSE_NAME}
+    return {"mode": "document", "taken": {"id": taken, "name": names.get(taken, taken)}, "why": row.get("gate_why"),
+            "results": None,
+            "paths": [{"id": k, "name": names.get(k, k), "items": None, "pages": None, "matched": None}
+                      for k in dict.fromkeys(["if", taken, ELSE])]}
+
+
+def upgrade_event(event: dict) -> dict:
+    """An event as this version writes it. A job that ran with the earlier gate block left events in its words:
+    "gate_decided" with the exit "if" or "otherwise", and a "gate" flag on a block that did not run. They are
+    given as a switch's events, so one that reads events meets one form only. Any other event is returned as
+    it is."""
+    kind, data = event.get("kind"), event.get("data")
+    if not isinstance(data, dict):
+        return event
+    if kind == "gate_decided":
+        rec = switch_result({"gate_exit": data.get("exit"), "gate_why": data.get("why")}) or {}
+        return {**event, "kind": "switch_decided", "data": {**rec, "results": data.get("results")}}
+    if kind in ("step_skipped", "step_failed") and "gate" in data and "switch" not in data:
+        return {**event, "data": {**{k: v for k, v in data.items() if k != "gate"}, "switch": data["gate"]}}
+    return event
+
+
+def exit_items(row: dict, exit_id: str | None) -> list[dict]:
+    """The items a line that leaves a switch by `exit_id` carries, given the switch's row in job_steps: all of
+    them when the whole document took that path, the ones sorted there when the switch sorts item by item, and
+    none otherwise. In their original order, and as the step before the switch made them."""
+    rec = switch_result(row)
+    items = list(row.get("items") or [])
+    if rec is None or exit_id is None:
+        return []
+    if rec["mode"] == "item":
+        return [{k: v for k, v in it.items() if k != "exit"} for it in items if it.get("exit") == exit_id]
+    return [{k: v for k, v in it.items() if k != "exit"} for it in items] if exit_id == (rec.get("taken") or {}).get("id") else []
 
 
 def reference_edges(graph: dict, node_id: str) -> list[dict]:
@@ -321,7 +520,7 @@ def profile_key(flow_id: str | None, node_id: str, model: str, thinking: str) ->
 def meaning(graph: dict | None) -> dict:
     """A graph without its layout: what runs, not where the blocks sit. Two graphs with the same meaning
     behave the same, so moving a block does not make a draft differ from a saved version."""
-    g = graph or {}
+    g = upgrade(graph or {})
     return {
         "nodes": sorted(({"id": n.get("id"), "type": n.get("type"), "data": n.get("data") or {}}
                          for n in g.get("nodes") or []), key=lambda n: str(n["id"])),
@@ -524,15 +723,17 @@ def value_uses(graph: dict) -> list[tuple[str, str, str | None, str | None]]:
     """Every {{Name}} in the flow: (key, name as written, node id, edge id)."""
     out = []
     for n in graph.get("nodes", []):
-        if n["type"] not in ("step", "gate"):
+        if n["type"] not in ("step", "switch"):
             continue
         d = n.get("data") or {}
         if n["type"] == "step":
             for text in (d.get("system"), d.get("instructions")):
                 out += [(value_key(p), p, n["id"], None) for p in placeholders(text)]
-        if n["type"] == "gate":
-            for text in _rule_texts(d.get("rule") if isinstance(d.get("rule"), dict) else None):
-                out += [(value_key(p), p, n["id"], None) for p in placeholders(text)]
+        if n["type"] == "switch":
+            for path in d.get("paths") if isinstance(d.get("paths"), list) else []:
+                rule = path.get("rule") if isinstance(path, dict) else None
+                for text in _rule_texts(rule if isinstance(rule, dict) else None):
+                    out += [(value_key(p), p, n["id"], None) for p in placeholders(text)]
     for e in graph.get("edges", []):
         if (e.get("data") or {}).get("instruction") != "filter":
             continue          # a rule left behind on a connection that is no longer a filter is not used
@@ -669,8 +870,10 @@ def apply_values(graph: dict, values: dict[str, Any]) -> dict:
             for f in ("system", "instructions"):
                 if f in d:
                     d[f] = fill(d[f])
-        elif n["type"] == "gate":
-            fill_rule((n.get("data") or {}).get("rule"))
+        elif n["type"] == "switch":
+            for path in (n.get("data") or {}).get("paths") or []:
+                if isinstance(path, dict):
+                    fill_rule(path.get("rule"))
     for e in g.get("edges", []):
         fill_rule((e.get("data") or {}).get("rule"))
     return g
@@ -756,10 +959,10 @@ def problem(message: str, node_id: str | None = None, edge_id: str | None = None
 
 
 def rule_problems(subject: str, rule: Any, src: dict | None, table_ok: bool = False) -> list[str]:
-    """What is wrong with a rule that reads a field of `src`'s result. One check for a filter's rule and a gate's.
-    `subject` starts each message: "The filter into Extract", or a gate's name.
+    """What is wrong with a rule that reads a field of `src`'s result. One check for a filter's rule and the rule
+    of a switch's path. `subject` starts each message: "The filter into Extract", or "The path Urgent of Sort".
 
-    A rule on a table field never matches. A gate refuses one. A filter keeps accepting one (`table_ok`), so a
+    A rule on a table field never matches. A switch refuses one. A filter keeps accepting one (`table_ok`), so a
     flow published before this check still runs."""
     rule = rule if isinstance(rule, dict) else {}
     out: list[str] = []
@@ -784,46 +987,87 @@ def rule_problems(subject: str, rule: Any, src: dict | None, table_ok: bool = Fa
     return out
 
 
-def _validate_gate(graph: dict, nodes: dict[str, dict], n: dict, inc: list[dict]) -> list[dict]:
-    """A gate: one line in, from a step with a schema output; one rule; lines out that each name an exit and
-    each lead to a step."""
+def _validate_switch(graph: dict, nodes: dict[str, dict], n: dict, inc: list[dict]) -> list[dict]:
+    """A switch: one line in, from a step with a schema output; at least one path, each with a name of its own
+    and a rule; lines out that each name a path and each lead to a step."""
     out: list[dict] = []
     title = node_title(n)
     raw = n.get("data") or {}
-    if raw.get("over") not in (None, "", "any", "all"):
-        out.append(problem(f"{title}: its \"over\" setting is {raw.get('over')!r}; it must be any or all.", n["id"]))
+    sw = switch_data(n)
+    if raw.get("mode") not in (None, "", *SWITCH_MODES):
+        out.append(problem(f"{title}: its \"mode\" setting is {raw.get('mode')!r}; it must be document or item.", n["id"]))
+    raw_paths = raw.get("paths") if isinstance(raw.get("paths"), list) else []
+    if not sw["paths"]:
+        out.append(problem(f"{title} needs at least one path. Add a path with a name and a rule.", n["id"]))
+    seen_ids: set[str] = set()
+    seen_names: set[str] = set()
+    for i, p in enumerate(sw["paths"]):
+        called = p["name"] or f"path {i + 1}"
+        if not p["id"]:
+            out.append(problem(f"{title}: the path {called} has no id. Each path needs an id of its own.", n["id"]))
+        elif p["id"] == ELSE:
+            out.append(problem(f"{title}: the path {called} has the id \"{ELSE}\", which is kept for {ELSE_NAME}. "
+                               f"Give it another id.", n["id"]))
+        elif p["id"] in seen_ids:
+            out.append(problem(f"{title}: two paths have the same id ({p['id']}). Each needs its own.", n["id"]))
+        seen_ids.add(p["id"])
+        if not p["name"]:
+            out.append(problem(f"{title}: path {i + 1} has no name. Give each path a name.", n["id"]))
+        elif value_key(p["name"]) == value_key(ELSE_NAME):
+            out.append(problem(f"{title}: a path cannot be named {ELSE_NAME}. That is the name of the last path, "
+                               f"which every switch has.", n["id"]))
+        elif value_key(p["name"]) in seen_names:
+            out.append(problem(f"{title}: two paths are both named {p['name']}. Give each its own name.", n["id"]))
+        seen_names.add(value_key(p["name"]))
+    for i, p in enumerate(raw_paths):
+        if not isinstance(p, dict):
+            # switch_data leaves such an entry out, so it is said here and not passed over in silence.
+            out.append(problem(f"{title}: entry {i + 1} of its \"paths\" is not a path. Each path is an object with an id, "
+                               f"a name and a rule.", n["id"]))
+        elif p.get("over") not in (None, "", "any", "all"):
+            out.append(problem(f"{title}: the \"over\" setting of a path is {p.get('over')!r}; it must be any or all.", n["id"]))
     if len(inc) == 0:
         out.append(problem(f"{title} has no line in. Connect the step whose result it tests.", n["id"]))
     elif len(inc) > 1:
-        out.append(problem(f"{title} has {len(inc)} lines in. A gate takes one, from the step whose result it tests. "
+        out.append(problem(f"{title} has {len(inc)} lines in. A switch takes one, from the step whose result it tests. "
                            f"Remove the others.", n["id"], inc[1]["id"]))
     else:
         e = inc[0]
         src = nodes[e["source"]]
         if is_reference(e):
-            out.append(problem(f"The line into {title} is a reference. A gate takes one ordinary line, from the step "
+            out.append(problem(f"The line into {title} is a reference. A switch takes one ordinary line, from the step "
                                f"whose result it tests.", n["id"], e["id"]))
         elif src["type"] != "step":
-            what = {"source": "a file", "gate": "another gate", "output": "an output"}.get(src["type"], "not a step")
-            out.append(problem(f"{title} must come after a step with a schema output, because its rule tests a field "
+            what = {"source": "a file", "switch": "another switch", "output": "an output"}.get(src["type"], "not a step")
+            out.append(problem(f"{title} must come after a step with a schema output, because its rules test a field "
                                f"of that step's result. {node_title(src)} is {what}.", n["id"], e["id"]))
         elif step_data(src)["output"]["type"] != "schema":
             out.append(problem(f"{title} tests a field, so the step before it needs a schema output. "
-                               f"{node_title(src)} has a text output. Give it a schema output, or move the gate.",
+                               f"{node_title(src)} has a text output. Give it a schema output, or move the switch.",
                                n["id"], e["id"]))
         else:
-            out += [problem(m, n["id"]) for m in rule_problems(title, raw.get("rule"), src)]
+            for i, p in enumerate(raw_paths):
+                if not isinstance(p, dict):
+                    continue
+                called = " ".join(str(p.get("name") or "").split()) or str(i + 1)
+                out += [problem(m, n["id"]) for m in rule_problems(f"The path {called} of {title}", p.get("rule"), src)]
+            if sw["mode"] == "item" and not reads_one_page(graph, src["id"], nodes):
+                # A step that reads a window of pages gives one answer for the window, so its pages could not
+                # be sorted one by one.
+                out.append(problem(f"{title} sorts each page, so {node_title(src)}, the step that decides, must read one "
+                                   f"page per call. Set the line into {node_title(src)} to Map with a window of 1 from a "
+                                   f"file, or set {title} to decide for the whole document.", n["id"], e["id"]))
     leaving = [e for e in outgoing(graph, n["id"]) if e["target"] in nodes]
     if not leaving:
-        out.append(problem(f"{title} goes nowhere. Connect a step to its If exit, its Otherwise exit, or both.",
-                           n["id"], level="warning"))
+        out.append(problem(f"{title} goes nowhere. Connect a step to one of its paths.", n["id"], level="warning"))
     for e in leaving:
         tgt = nodes[e["target"]]
         if is_reference(e) or tgt["type"] != "step":
             continue                # said at the block the line ends at
-        if edge_exit(e) is None:
-            out.append(problem(f"The line from {title} to {node_title(tgt)} does not say which exit it leaves by. "
-                               f"It must be If or Otherwise.", n["id"], e["id"]))
+        if edge_exit(e, n) is None:
+            names = ", ".join(x["name"] or x["id"] for x in switch_exits(n))
+            out.append(problem(f"The line from {title} to {node_title(tgt)} does not say which path it leaves by. "
+                               f"It must be one of: {names}.", n["id"], e["id"]))
     return out
 
 
@@ -833,6 +1077,7 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
     too_big = size_problem(graph)
     if too_big:
         return [problem(too_big)]
+    graph = upgrade(graph)
     nodes = nodes_by_id(graph)
     if not nodes:
         return [problem("The flow is empty. Add a source, a step and an output.")]
@@ -847,10 +1092,10 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
         if ed.get("consume") not in (None, "", "pages", "outputs", "both"):
             out.append(problem(f"A connection's \"consume\" setting is {ed.get('consume')!r}; it must be pages, outputs or both.", edge_id=e.get("id")))
         if ed.get("role") == "condition":
-            # Drawn before the gate block existed. It cannot be turned into a gate as it stands: a gate hands on
-            # the data of the step it tests, and this connection handed on nothing.
-            out.append(problem("This flow has a \"Run only if\" connection, which the gate block has replaced. "
-                               "Delete the connection, then add a gate after the step whose result decides.",
+            # Drawn before the switch block existed. It cannot be turned into a switch as it stands: a switch
+            # hands on the data of the step it tests, and this connection handed on nothing.
+            out.append(problem("This flow has a \"Run only if\" connection, which the Switch block has replaced. "
+                               "Delete the connection, then add a Switch after the step whose result decides.",
                                e.get("target") if e.get("target") in nodes else None, e.get("id")))
     sources = [n for n in nodes.values() if n["type"] == "source"]
     outputs = [n for n in nodes.values() if n["type"] == "output"]
@@ -887,8 +1132,8 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
             if wrong:
                 out.append(problem(f"{title}: its pages cannot be used. {wrong}", n["id"]))
             continue
-        if n["type"] == "gate":
-            out += _validate_gate(graph, nodes, n, inc)
+        if n["type"] == "switch":
+            out += _validate_switch(graph, nodes, n, inc)
             continue
         if n["type"] not in ("step", "output"):
             out.append(problem(f"{title} is a kind of block this version does not know ({n['type']}). Remove it.", n["id"]))
@@ -901,9 +1146,9 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
         if n["type"] == "output":
             if len(inc) > 1 or refs:
                 out.append(problem(f"{title} has {len(inc)} inputs. An output takes one, from a step.", n["id"]))
-            elif nodes[inc[0]["source"]]["type"] == "gate":
-                out.append(problem(f"{title} is fed by a gate. A gate's exit leads to a step: put a step on the exit and "
-                                   f"connect that step to {title}.", n["id"], inc[0]["id"]))
+            elif nodes[inc[0]["source"]]["type"] == "switch":
+                out.append(problem(f"{title} is fed by a switch. A switch's path leads to a step: put a step on the path "
+                                   f"and connect that step to {title}.", n["id"], inc[0]["id"]))
             elif nodes[inc[0]["source"]]["type"] != "step":
                 out.append(problem(f"{title} must be fed by a step.", n["id"]))
             continue
@@ -922,18 +1167,18 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
         for r in refs:
             if nodes[r["source"]]["type"] == "output":
                 out.append(problem(f"{title} cannot use an output block as a reference.", n["id"], r["id"]))
-            elif nodes[r["source"]]["type"] == "gate":
-                out.append(problem(f"{title} cannot use a gate as a reference. A gate has no output of its own: "
-                                   f"reference the step before it, or a step on one of its exits.", n["id"], r["id"]))
+            elif nodes[r["source"]]["type"] == "switch":
+                out.append(problem(f"{title} cannot use a switch as a reference. A switch has no output of its own: "
+                                   f"reference the step before it, or a step on one of its paths.", n["id"], r["id"]))
         e = mats[0]
         src = nodes[e["source"]]
         if src["type"] == "output":
             out.append(problem(f"{title} is fed by an output block. Connect it to the step before that output.",
                                n["id"], e["id"]))
             continue
-        if src["type"] == "gate":
-            # The line is an ordinary one: its settings are checked against the step before the gate, whose data
-            # it carries. A gate with no such step is reported at the gate.
+        if src["type"] == "switch":
+            # The line is an ordinary one: its settings are checked against the step before the switch, whose
+            # data it carries. A switch with no such step is reported at the switch.
             src = feeder(graph, e, nodes)
             if src is None or src["type"] != "step":
                 continue
@@ -986,6 +1231,26 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
         if ins == "filter":
             out += [problem(m, n["id"], e["id"]) for m in rule_problems(f"The filter into {title}", ed.get("rule"), src,
                                                                         table_ok=True)]
+            raw_read = (e.get("data") or {}).get("read")
+            if raw_read not in (None, "", *FILTER_READS):
+                out.append(problem(f"The filter into {title} has a \"read\" setting of {raw_read!r}; it must be each, "
+                                   f"windows or all.", n["id"], e["id"]))
+            if ed["read"] == "windows":
+                def whole(v: Any) -> int | None:
+                    try:
+                        return int(v)
+                    except (TypeError, ValueError):
+                        return None
+                w, o = whole(ed["window"]), whole(ed["overlap"])
+                if w is None or w < 1:
+                    out.append(problem(f"The window of the filter into {title} must be at least 1.", n["id"], e["id"]))
+                # Each setting is reported for itself: an overlap that is not a number is not a window problem.
+                if o is None:
+                    out.append(problem(f"The overlap of the filter into {title} must be a whole number, 0 or more.",
+                                       n["id"], e["id"]))
+                elif o < 0 or (w is not None and w >= 1 and o >= w):
+                    out.append(problem(f"The overlap of the filter into {title} must be smaller than its window.",
+                                       n["id"], e["id"]))
         if ed["consume"] in ("outputs", "both") and src["type"] == "source":
             out.append(problem(f"{title} reads earlier outputs, but it is connected to the source.", n["id"], e["id"]))
 
@@ -1036,6 +1301,7 @@ def topo_order(graph: dict) -> list[str]:
 
 def prune_to(graph: dict, node_id: str) -> dict:
     """The part of the flow needed to run one step: the step, everything before it, and an output for it."""
+    graph = upgrade(graph)
     nodes = nodes_by_id(graph)
     if node_id not in nodes:
         raise ValueError("that step is not in the flow")
@@ -1081,11 +1347,17 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
     the one in `selections` ({source node id: selection}) when a run is about to supply another. `kinds` says
     which sources hold a file that is not a PDF ({source node id: "image" | "text"}); those are not selected from.
 
-    A gate runs one of its two branches, and which one is not known before the run. The totals count
-    everything before the gate and the dearer branch, so they are the most a run should cost. "gates" lists
-    each gate with the cost of both branches and the one counted; a step on the branch that is not counted
-    still has its own figures in "per_node", marked "counted": False.
+    A filter that reads what it kept in windows, or all at once ("read" on its line), keeps the same share and
+    makes fewer calls: one per window of the kept items, or one.
+
+    Which path of a switch a run takes is not known before the run. The totals count everything before the
+    switch and its dearest path, so they are the most a run should cost. A switch that sorts item by item is
+    counted the same way: as if every item went down the dearest path. "switches" lists each switch with
+    every exit, its cost and the one counted:
+      [{"node_id", "title", "mode", "counted": exit id, "exits": [{"id", "name", "cost", "counted": bool}]}]
+    A step on a path that is not counted still has its own figures in "per_node", marked "counted": False.
     """
+    graph = upgrade(graph)
     page_tokens = page_tokens or {}
     src_of: dict[str, str] = {}             # the source each node's material comes from
     profiles = profiles or {}
@@ -1128,16 +1400,16 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         if e is None or e["source"] not in items:
             continue
         parent[nid] = e
-        # A line that leaves a gate carries the data of the step before the gate.
+        # A line that leaves a switch carries the data of the step before the switch.
         src = feeder(graph, e, nodes)
         n_in = items[e["source"]]
         doc_pages = src_pages[nid] = src_pages.get(e["source"], default_pages)
         src_of[nid] = src_of.get(e["source"], "")
-        if n["type"] in ("output", "gate"):         # neither makes a call: what arrives is handed on
+        if n["type"] in ("output", "switch"):       # neither makes a call: what arrives is handed on
             items[nid] = n_in
             per_node[nid] = {"items_in": n_in, "items_out": n_in}
-            if n["type"] == "gate":
-                per_node[nid]["gate"] = True
+            if n["type"] == "switch":
+                per_node[nid]["switch"] = True
             continue
         if n["type"] != "step" or src is None:
             continue
@@ -1145,6 +1417,7 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         ed = edge_data(e, src["type"])
         ins = ed["instruction"]
         kept = n_in
+        group = 1                           # how many kept items one call of a filter reads
         if ins == "reduce":
             calls = 1 if n_in > 0 else 0
         elif ins == "filter":
@@ -1153,7 +1426,12 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
                 ratio = 0.25
                 assumed = True
             kept = max(1, round(n_in * ratio)) if n_in else 0
-            calls = kept
+            if ed["read"] == "all":
+                calls, group = (1 if kept else 0), kept
+            elif ed["read"] == "windows":
+                calls, group = window_count(kept, ed["window"], ed["overlap"]), min(max(1, int(ed["window"])), max(1, kept))
+            else:
+                calls = kept
         else:
             calls = window_count(n_in, ed["window"], ed["overlap"])
         m = cfg.models.get(d["model"]) or next(iter(cfg.models.values()))
@@ -1167,14 +1445,14 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         static_tokens = text_tokens(system) + 150
         if ed["consume"] in ("pages", "both"):
             # A filter passes on whole items: each call covers the pages of one upstream item.
-            pages_per = (doc_pages / max(1, calls) if ins == "reduce" else doc_pages / max(1, n_in) if ins == "filter"
+            pages_per = (doc_pages / max(1, calls) if ins == "reduce" else group * doc_pages / max(1, n_in) if ins == "filter"
                          else min(int(ed["window"]), max(1, n_in)))
             dyn = pages_per * per_page
         else:
             dyn = 0.0
         if ed["consume"] in ("outputs", "both") and src["type"] == "step":
             up = per_node.get(src["id"], {}).get("out_per", 800)
-            per_call_items = n_in if ins == "reduce" else (1 if ins == "filter" else min(int(ed["window"]), max(1, n_in)))
+            per_call_items = n_in if ins == "reduce" else (group if ins == "filter" else min(int(ed["window"]), max(1, n_in)))
             dyn += per_call_items * up
         ref_tokens = 0.0                     # sent whole with every call of this step
         for r in reference_edges(graph, nid):
@@ -1203,13 +1481,14 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
                          "items_out": items[nid], "out_per": out_per, "output_tokens": out_tokens, "cost": cost,
                          "model": d["model"], "learned": learned, "instruction": ins,
                          "window": ed["window"], "overlap": ed["overlap"],
+                         **({"read": ed["read"]} if ins == "filter" else {}),
                          "reference_tokens": ref_tokens, "input_per_call": static_tokens + dyn, "warmup": warmup}
         # warm-ups are counted apart: they do no work of the flow
         own[nid] = {"calls": calls, "warmups": warmup, "output_tokens": out_tokens,
                     "input_tokens": calls * (static_tokens + dyn), "cached_tokens": cached, "cost": cost}
 
     # Totals. Every block works through one connection, so the blocks form a tree under each source. A block's
-    # figure is its own plus those of what works through it; a gate's is that of its dearer exit.
+    # figure is its own plus those of what works through it; a switch's is that of its dearest exit.
     def add(a: dict, b: dict) -> None:
         for k in keys:
             a[k] += b[k]
@@ -1217,37 +1496,46 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
     zero = lambda: dict.fromkeys(keys, 0.0) | {"calls": 0, "warmups": 0}       # noqa: E731
     order = topo_order(graph)
     below = {nid: zero() for nid in order}                                     # a block with all that follows it
-    exits = {nid: {x: zero() for x in GATE_EXITS} for nid in order if nodes[nid]["type"] == "gate"}
+    ways = {nid: switch_exits(nodes[nid]) for nid in order if nodes[nid]["type"] == "switch"}
+    exits = {nid: {x["id"]: zero() for x in ways[nid]} for nid in ways}
+
+    def exit_of(e: dict) -> str:
+        """The exit a line is counted under. One that names no exit of its switch is counted under the first."""
+        return edge_exit(e, nodes[e["source"]]) or ways[e["source"]][0]["id"]
+
     counted_exit: dict[str, str] = {}
-    gates: list[dict] = []
+    switches: list[dict] = []
     total = zero()
     for nid in reversed(order):                 # what works through a block comes before the block
         if nid in exits:
             sides = exits[nid]
-            pick = "otherwise" if sides["otherwise"]["cost"] > sides["if"]["cost"] else "if"
+            pick = max(sides, key=lambda x: sides[x]["cost"])           # the first of equals, in the order tested
             counted_exit[nid] = pick
             add(below[nid], sides[pick])
-            gates.append({"node_id": nid, "title": node_title(nodes[nid]), "counted": pick,
-                          "if": sides["if"]["cost"], "otherwise": sides["otherwise"]["cost"]})
-            # A gate with no usable line in was not sized above: nothing works through it, and both exits cost nothing.
-            per_node.setdefault(nid, {"gate": True}).update(counted_exit=pick, exit_cost={x: sides[x]["cost"] for x in GATE_EXITS})
+            switches.append({"node_id": nid, "title": node_title(nodes[nid]), "mode": switch_data(nodes[nid])["mode"],
+                             "counted": pick,
+                             "exits": [{"id": x["id"], "name": x["name"], "cost": sides[x["id"]]["cost"],
+                                        "counted": x["id"] == pick} for x in ways[nid]]})
+            # A switch with no usable line in was not sized above: nothing works through it, and every exit costs nothing.
+            per_node.setdefault(nid, {"switch": True}).update(
+                mode=switch_data(nodes[nid])["mode"], counted_exit=pick, exit_cost={x: sides[x]["cost"] for x in sides})
         else:
             add(below[nid], own.get(nid) or zero())
         e = parent.get(nid)
         if e is None:
             add(total, below[nid])
         elif e["source"] in exits:
-            add(exits[e["source"]][edge_exit(e) or "if"], below[nid])
+            add(exits[e["source"]][exit_of(e)], below[nid])
         else:
             add(below[e["source"]], below[nid])
     on_counted: dict[str, bool] = {}
-    for nid in order:                           # a block is counted when all the gates before it lead to it
+    for nid in order:                           # a block is counted when all the switches before it lead to it
         e = parent.get(nid)
         on_counted[nid] = e is None or (on_counted.get(e["source"], True)
-                                        and (e["source"] not in exits or (edge_exit(e) or "if") == counted_exit[e["source"]]))
+                                        and (e["source"] not in exits or exit_of(e) == counted_exit[e["source"]]))
         if nid in per_node and nodes[nid]["type"] != "source":
             per_node[nid]["counted"] = on_counted[nid]
-    total["gates"] = gates[::-1]                # in the order they run
+    total["switches"] = switches[::-1]          # in the order they run
     total["per_node"] = per_node
     total["pages"] = sum(v for k, v in items.items() if nodes[k]["type"] == "source")
     total["assumed_filter_ratio"] = assumed

@@ -202,7 +202,7 @@ def summarize(cfg: Section, graph: dict, calls: list[dict], planned: dict[str, d
 
 async def job_cache(db: Db, cfg: Section, job_id: str) -> dict | None:
     """The cache table of a job, or None when there is no such job."""
-    job = await db.fetchone("SELECT job_id, state, graph FROM jobs WHERE job_id = %s", (job_id,))
+    job = flows.stored(await db.fetchone("SELECT job_id, state, graph FROM jobs WHERE job_id = %s", (job_id,)))
     if job is None:
         return None
     calls = await db.fetch(CALLS_SQL, (job_id,))

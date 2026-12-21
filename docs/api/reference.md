@@ -254,7 +254,7 @@ The fields of `progress`:
 | `steps_done` | number | Steps of the flow whose status is `done` or `skipped` |
 | `steps_total` | number | Steps the job has |
 | `steps` | array | One entry per step, in the order the steps run. See below. |
-| `gates` | array | One entry per [gate](../guide/gates.md) of the flow, in the order they are reached. Empty when the flow has none. See below. |
+| `switches` | array | One entry per [switch](../guide/switches.md) of the flow, in the order they are reached. Empty when the flow has none. See below. |
 
 Each entry of `progress.steps`:
 
@@ -265,9 +265,9 @@ Each entry of `progress.steps`:
 | `status` | string | `waiting`, `running`, `done`, `skipped`, `failed` or `cancelled` |
 | `calls_done` | number | Calls of this step that have finished |
 | `calls_planned` | number | Calls of this step planned so far |
-| `reason` | string or null | For a `skipped` step: why it did not run, in words. For a `failed` step behind a gate that could not decide: the step that failed, and its error. Otherwise `null`. |
+| `reason` | string or null | For a `skipped` step: why it did not run, in words. For a `failed` step behind a switch that could not decide: the step that failed, and its error. Otherwise `null`. |
 
-A step is `skipped` when it is behind the exit a gate did not take, when the Filter into it kept none of the
+A step is `skipped` when it is behind a path that a switch did not take or sent no pages down, when the Filter into it kept none of the
 results, or when the step it works through did not run. It made no calls. A job with skipped steps still ends
 as `done`.
 
@@ -276,28 +276,52 @@ For a Filter that kept nothing, the `reason` gives the rule and the count:
 that step has a `reason` such as
 `Summarize page did not run, because no results matched category is medical (0 of 16)`.
 
-A job that failed before a gate could decide ends as `failed`. That gate and the steps behind both of its exits
+A job that failed before a switch could decide ends as `failed`. That switch and the steps behind its paths
 are `failed` too, not `skipped`, and each has a `reason` that names the step that failed, such as
 `Did not run, because Classify page failed: Invalid reply: the reply did not match the output schema`.
 
-Each entry of `progress.gates`:
+Each entry of `progress.switches`:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `gate` | string | The gate's title |
-| `status` | string | `waiting` until the step before the gate has finished; `done` when the gate took an exit; `skipped` when it took neither, because the step before it produced no result or did not run; `failed` when the job failed before the gate could decide; `cancelled` when the job was cancelled first |
-| `exit` | string or null | `if` or `otherwise`: the exit the gate took. `null` when it has not decided, or took neither exit. |
-| `reason` | string or null | Why, in words: the rule and how many results met it. For a `skipped` gate, why its rule could not be tested. For a `failed` gate, the step that failed and its error. |
+| `switch` | string | The switch's title |
+| `status` | string | `waiting` until the step before the switch has finished; `done` when the switch has decided; `skipped` when it took no path, because the step before it produced no result or did not run; `failed` when the job failed before the switch could decide; `cancelled` when the job was cancelled first |
+| `mode` | string or null | `document` for a switch that decides for the whole document, `item` for one that sorts each page. `null` until it has decided. |
+| `exit` | string or null | The id of the path the switch took; `else` for **Everything else**. `null` for a switch that sorts each page, and when it has not decided or took no path. |
+| `path` | string or null | The name of that path, or `null`. |
+| `reason` | string or null | For a switch that decides for the whole document: why it took that path, in words, with the rule and how many results met it. For a `skipped` switch, why its rules could not be tested. For a `failed` switch, the step that failed and its error. `null` for a switch that sorts each page. |
+| `paths` | array | Every path in order, with **Everything else** last. Each entry has `id`, `name`, `items` (how many items went down the path) and `pages` (their page numbers, in order). Empty until the switch has decided. For a job from before the Switch block, `items` and `pages` are `null`. |
+
+A switch that decided for the whole document:
 
 ```json
-"gates": [
-  { "gate": "Any page urgent?", "status": "done", "exit": "if",
-    "reason": "Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one" }
+"switches": [
+  { "switch": "Appeal or denial?", "status": "done", "mode": "document", "exit": "stop",
+    "path": "Appeal or denial found",
+    "reason": "Classify page: category is one of claim_appeal, claim_denial was so for 2 of 2 results, and the rule needs at least one",
+    "paths": [ { "id": "stop", "name": "Appeal or denial found", "items": 2, "pages": [1, 2] },
+               { "id": "else", "name": "Everything else", "items": 0, "pages": [] } ] }
 ]
 ```
 
-> **Not yet confirmed:** gates, and so the `skipped` status and `progress.gates`, have been tested against the
-> fake gateway only.
+A switch that sorted each page:
+
+```json
+"switches": [
+  { "switch": "Sort pages", "status": "done", "mode": "item", "exit": null, "path": null, "reason": null,
+    "paths": [ { "id": "appeals", "name": "Appeals", "items": 0, "pages": [] },
+               { "id": "medical", "name": "Medical", "items": 12, "pages": [2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15] },
+               { "id": "else", "name": "Everything else", "items": 2, "pages": [7, 8] } ] }
+]
+```
+
+> **Note:** an earlier version named this list `gates`. Each entry then had the key `gate`, and `exit` was `if`
+> or `otherwise`. The list is now `switches`, the key is `switch`, and `exit` holds the id of a path, or `else`.
+> A job that ran with the earlier gate block is given in the new form: its exit `otherwise` reads `else`, and
+> its one path has the id `if` and the name **If**.
+
+> **Not yet confirmed:** switches, and so the `skipped` status and `progress.switches`, have been tested against
+> the fake gateway only.
 
 ```json
 "progress": {
@@ -315,8 +339,8 @@ Each entry of `progress.gates`:
 because a filter decides how many items the next step receives. Treat the call counts as a sign of life, not as a
 percentage. The number of steps is fixed from the start, so `steps_done` of `steps_total` is the figure to show
 as progress. When a job fails or is cancelled, its steps that were not yet `done` take the status `failed` or
-`cancelled`. When a job fails before a [gate](../guide/gates.md) has decided, the gate and the steps behind
-both of its exits are `failed` like the rest, and each also has a `reason` that names the step that failed, such
+`cancelled`. When a job fails before a [switch](../guide/switches.md) has decided, the switch and the steps behind
+its paths are `failed` like the rest, and each also has a `reason` that names the step that failed, such
 as `Did not run, because Decide failed: Gateway error (HTTP 503)`. See
 [Jobs and tasks](../how-it-works/jobs-and-tasks.md).
 
@@ -340,7 +364,7 @@ Returns the outputs of a job whose status is `done`.
 |---|---|---|
 | `job_id`, `status`, `flow`, `flow_version`, `finished_at`, `files`, `values` | | As in the status reply |
 | `outputs` | array | One entry per Output block of the flow, in the order they are drawn from top to bottom. Every output of the flow is always here, also one that was not written. |
-| `gates` | array | As `progress.gates` in the status reply: the exit each gate took, and why |
+| `switches` | array | As `progress.switches` in the status reply: what each switch decided, and why |
 
 Each entry of `outputs`:
 
@@ -352,14 +376,14 @@ Each entry of `outputs`:
 | `items` | array | The individual results that reached the output. See below. |
 | `table` | object | Present when the feeding step has a schema: `{ "columns": [...], "rows": [ {...} ] }` |
 | `skipped` | boolean | `true` when the output was not written because the step that feeds it did not run. Its `text` is empty and it has no items. |
-| `reason` | string | Present when `skipped` is `true`: why, in words, naming the gate and the exit it took, or the Filter's rule and how many results it looked at |
+| `reason` | string | Present when `skipped` is `true`: why, in words, naming the switch and the path it took or the path no pages went to, or the Filter's rule and how many results it looked at |
 
-A flow with a [gate](../guide/gates.md) runs one of two branches. An output on the other branch is returned with
-`"skipped": true`:
+A flow with a [switch](../guide/switches.md) does not always run every path. An output behind a path that did not
+run is returned with `"skipped": true`:
 
 ```json
 { "name": "Routine summary", "format": "text", "text": "", "items": [], "skipped": true,
-  "reason": "Routine summary did not run, because Any page urgent? took its If exit (Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one)" }
+  "reason": "Routine summary did not run, because Any page urgent? took the path Urgent (Check each page: urgency is URGENT was so for 2 of 30 results, and the rule needs at least one)" }
 ```
 
 An output behind a [Filter](../guide/instructions.md#when-a-filter-keeps-nothing) that kept nothing is returned

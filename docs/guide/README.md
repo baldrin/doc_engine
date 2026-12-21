@@ -38,7 +38,7 @@ If you are new, read [Concepts](../start/concepts.md) first, then follow [Build 
 | [Steps](steps.md) | Everything about a step: prompt blocks, model, output limits, thinking, the output contract, page tracking and page-number strips. |
 | [Several files in one flow](several-files.md) | Several named sources, the one input a step works through, and references that are sent whole with every call. |
 | [Page selection](page-selection.md) | Sending only some pages of a file: the three settings of a source, how pages are written, what is trimmed and what is refused, and how a run supplies its own pages. |
-| [Gates](gates.md) | The gate block: one rule on an earlier step's result, an **If** exit and an **Otherwise** exit; stopping, redirecting and joining a flow again; what a run and its results look like for the branch that did not run. |
+| [Switches](switches.md) | The Switch block: one line in, and paths that each have a name and a rule, with **Everything else** last; deciding for the whole document or sorting each page; stopping, redirecting and joining a flow again; what a run and its results show for a path that did not run. |
 | [Value inputs](value-inputs.md) | Small values sent with each run, such as a number or a choice, and how to use them in prompts and filter rules. |
 | [File types](file-types.md) | PDFs, images and text files: how each is recognised, split into pages and sent, and what is refused. |
 

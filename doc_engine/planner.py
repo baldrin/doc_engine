@@ -1,8 +1,9 @@
 """Jobs and planning: turns a flow and a document into tasks, one step at a time.
 
 Tasks for a step are created when the step before it finishes, because a filter's result is not
-known in advance. A step that does not run is settled here too, with the reason in words: it is behind the
-exit a gate did not take, its Filter kept none of the results, or what it works through did not run.
+known in advance. A step that does not run is settled here too, with the reason in words: it is behind a
+path its switch did not take, or one no page was sorted to, its Filter kept none of the results, or what it
+works through did not run.
 
 Every function here takes an open connection and runs inside the caller's transaction, with the job row
 locked, so two completions of one job cannot plan the same step twice.
@@ -103,6 +104,19 @@ def sent_pages(doc: dict) -> list[int]:
     return list(range(1, int(doc["pages"]) + 1))
 
 
+def pages_apart(pages: list[int], sent: list[int] | None) -> bool:
+    """True when the pages of one call are not neighbours among the pages their source sent (`sent`, in order):
+    a page the source sent lies between two of them and is not in the call. A switch that sorts pages, or a
+    Filter, leaves such pages, at the step behind it and at every step after that one. Without `sent` (a call
+    whose pages are not all from one source) the page numbers themselves are compared."""
+    if len(pages) < 2:
+        return False
+    at = {p: i for i, p in enumerate(sent or [])}
+    if any(p not in at for p in pages):
+        return not page_selection.consecutive(sorted(pages))
+    return not page_selection.consecutive(sorted(at[p] for p in pages))
+
+
 def sent_count(doc: dict) -> int:
     return int(doc["selected"]) if doc.get("selection") else int(doc["pages"])
 
@@ -120,13 +134,13 @@ async def runnable(db: Db, flow_id: str) -> dict | None:
     """What runs when a flow is started without a graph of its own: the published version, or the latest
     saved version when none is published, or the draft when no version has been saved.
     Returns {flow_id, name, version (None for the draft), published, graph}."""
-    flow = await db.fetchone("SELECT flow_id, name, graph, version, published_version FROM flows WHERE flow_id = %s",
-                             (flow_id,))
+    flow = flows.stored(await db.fetchone(
+        "SELECT flow_id, name, graph, version, published_version FROM flows WHERE flow_id = %s", (flow_id,)))
     if flow is None:
         return None
     v = flow["published_version"] or flow["version"]
-    row = await db.fetchone("SELECT name, graph FROM flow_versions WHERE flow_id = %s AND version = %s",
-                            (flow_id, v)) if v else None
+    row = flows.stored(await db.fetchone("SELECT name, graph FROM flow_versions WHERE flow_id = %s AND version = %s",
+                                         (flow_id, v))) if v else None
     if row is None:
         return {"flow_id": flow_id, "name": flow["name"], "version": None, "published": False, "graph": flow["graph"]}
     return {"flow_id": flow_id, "name": row["name"], "version": v, "published": bool(flow["published_version"]),
@@ -141,6 +155,8 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
     `values` holds the flow's value inputs by name; an input left out takes its default.
     `pages` is the page selection the run supplies, for the sources whose author lets a run choose:
     {source node id or input name: "1-5, 9"}, or the selection alone for a flow with one source."""
+    # A flow drawn with the earlier gate block runs as a flow with a switch. The job keeps the converted graph.
+    graph = flows.upgrade(graph)
     problems = [p for p in flows.validate(graph, list(cfg.models), int(cfg.worker.get("max_value_chars", 20000))) if p["level"] == "error"]
     if problems:
         raise ValueError("this flow cannot run yet: " + "; ".join(p["message"] for p in problems))
@@ -233,7 +249,7 @@ async def plan_from(conn: psycopg.AsyncConnection, cfg: Section, job: dict, node
     graph = job["graph"]
     nodes = flows.nodes_by_id(graph)
     seen: set[str] = set()
-    # What comes after it by a connection: what works through it, what references it, and a gate that tests it.
+    # What comes after it by a connection: what works through it, what references it, and a switch that tests it.
     for target in [e["target"] for e in flows.outgoing(graph, node_id)]:
         if target in nodes and target not in seen:
             seen.add(target)
@@ -242,7 +258,8 @@ async def plan_from(conn: psycopg.AsyncConnection, cfg: Section, job: dict, node
 
 async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, target: dict) -> None:
     """Plans `target` once: when the node it works through and every node it references are done.
-    A gate is decided here, and a step behind the exit a gate did not take is marked as not run."""
+    A switch is decided here, and a step behind a path that was not taken, or that no item was sorted to, is
+    marked as not run."""
     graph = job["graph"]
     job_id = job["job_id"]
     edge = flows.material_edge(graph, target["id"])
@@ -250,7 +267,7 @@ async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, targe
         return
     needed = [edge["source"]] + [r["source"] for r in flows.reference_edges(graph, target["id"])]
     cur = await conn.execute(
-        "SELECT node_id, state, planned, items, title, skip_reason, gate_exit, gate_why FROM job_steps "
+        "SELECT node_id, state, planned, items, title, skip_reason, gate_exit, gate_why, switch_result FROM job_steps "
         "WHERE job_id = %s AND node_id = ANY(%s)", (job_id, needed + [target["id"]]))
     rows = {r["node_id"]: r for r in await cur.fetchall()}
     mine = rows.get(target["id"])
@@ -260,76 +277,135 @@ async def try_plan(conn: psycopg.AsyncConnection, cfg: Section, job: dict, targe
     await conn.execute("UPDATE job_steps SET planned = true WHERE job_id = %s AND node_id = %s", (job_id, target["id"]))
     nodes = flows.nodes_by_id(graph)
     src_row = rows[edge["source"]]
-    why = skip_reason(src_row, flows.is_gate(nodes[edge["source"]]), flows.edge_exit(edge))
+    before = nodes[edge["source"]]
+    after_switch = flows.is_switch(before)
+    exit_ = flows.edge_exit(edge, before) if after_switch else None
+    why = skip_reason(src_row, after_switch, exit_, flows.exit_name(before, exit_) if after_switch else "")
     if why is not None:
         await conn.execute(
             "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items = '[]'::jsonb, started_at = clock_timestamp(), "
             "finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s", (why, job_id, target["id"]))
         await emit(conn, "step_skipped", job_id=job_id, node_id=target["id"],
-                   data={"reason": why, "output": target["type"] == "output", "gate": target["type"] == "gate"})
+                   data={"reason": why, "output": target["type"] == "output", "switch": target["type"] == "switch"})
         await plan_from(conn, cfg, job, target["id"])
         return
-    items = list(src_row["items"] or [])
-    if target["type"] == "gate":
-        await decide_gate(conn, cfg, job, target, src_row, items)
+    if target["type"] == "switch":
+        await decide_switch(conn, cfg, job, target, src_row, list(src_row["items"] or []))
         return
-    # A line that leaves a gate is an ordinary line from the step before the gate: the gate's items are that
-    # step's items, handed on unchanged.
-    await plan_target(conn, cfg, job, flows.feeder(graph, edge, nodes), edge, target, items,
-                      {n: list(rows[n]["items"] or []) for n in needed[1:]})
+    refs = {n: list(rows[n]["items"] or []) for n in needed[1:]}
+    if after_switch:
+        # A line that leaves a switch is an ordinary line from the step before the switch. It carries that step's
+        # items, unchanged: all of them when the whole document took its path, or the ones sorted to its path.
+        # Sorted items need not be neighbours in the file, and a call that holds several of them says so
+        # (plan_target, "gaps").
+        await plan_target(conn, cfg, job, flows.feeder(graph, edge, nodes), edge, target,
+                          flows.exit_items(src_row, exit_), refs)
+        return
+    await plan_target(conn, cfg, job, before, edge, target, list(src_row["items"] or []), refs)
 
 
-def skip_reason(before: dict, is_gate: bool, exit_: str | None) -> str | None:
+def skip_reason(before: dict, is_switch: bool, exit_: str | None, exit_name: str = "") -> str | None:
     """Why a block does not run, given the row of the block it works through, or None when it runs.
 
-    It does not run when what it works through did not run; when it is behind the exit its gate did not take;
-    or when its gate took neither exit. A reference that did not run does not stop a step: the step is handed
-    an empty reference and says so. `exit_` is the exit the connection leaves a gate by."""
+    It does not run when what it works through did not run; when it is behind a path its switch did not take;
+    when its switch sorts item by item and nothing went to its path; or when its switch took no path at all. A
+    reference that did not run does not stop a step: the step is handed an empty reference and says so.
+    `exit_` is the exit the connection leaves a switch by, and `exit_name` the name of that path."""
 
     def because(row: dict) -> str:
-        """Why a step before this one did not run, traced to the gate, or the Filter, that started it."""
+        """Why a step before this one did not run, traced to the switch, or the Filter, that started it."""
         r = row.get("skip_reason") or ""
         kept = flows.nothing_kept_cause(r, row.get("title") or "")
         if kept is not None:
             return kept
+        if r.startswith(NO_PAGES):
+            return "n" + r[1:]
         return r.split(", because ", 1)[1] if ", because " in r else r
 
-    if before["state"] == "skipped" and is_gate:
-        return f"{before['title']} took neither exit, because {before.get('skip_reason') or 'its rule could not be tested'}"
+    if before["state"] == "skipped" and is_switch:
+        return f"{before['title']} took no path, because {before.get('skip_reason') or 'its rules could not be tested'}"
     if before["state"] == "skipped":
         return f"{before['title']} did not run" + (f", because {because(before)}" if because(before) else "")
-    if is_gate and exit_ != before.get("gate_exit"):
-        took = flows.EXIT_LABEL.get(before.get("gate_exit") or "", "other")
-        return f"{before['title']} took its {took} exit ({before.get('gate_why') or 'its rule decided'})"
+    if is_switch:
+        rec = flows.switch_result(before) or {}
+        if rec.get("mode") == "item":
+            went = next((p.get("items") for p in rec.get("paths") or [] if p.get("id") == exit_), 0)
+            if exit_ is None or not went:
+                return f"{NO_PAGES}{exit_name or 'this path'} at {before['title']}"
+        elif exit_ is None or exit_ != (rec.get("taken") or {}).get("id"):
+            took = (rec.get("taken") or {}).get("name") or "another path"
+            return f"{before['title']} took the path {took} ({rec.get('why') or 'its rules decided'})"
     return None
 
 
-async def decide_gate(conn: psycopg.AsyncConnection, cfg: Section, job: dict, gate: dict, tested: dict,
-                      items: list[dict]) -> None:
-    """The step before a gate has finished: test the rule on its results and take one exit. No call is made.
+# The switches of a job, as its status and its results list them. 'gate' is what a job from before the switch
+# block called the block.
+SWITCH_ROWS_SQL = ("SELECT node_id, title, state, skip_reason, gate_exit, gate_why, switch_result FROM job_steps "
+                   "WHERE job_id = %s AND node_type IN ('switch', 'gate')")
 
-    With no result to test, neither exit is taken: the gate is marked as not run, and so is every step behind
-    both exits. It is not sent down Otherwise, which would say the rule was tested and not met."""
-    job_id, nid = job["job_id"], gate["id"]
+
+def switch_summary(row: dict) -> dict:
+    """What a switch decided, from its row in job_steps, as the results and the public API give it:
+
+      {"mode": "document" | "item" | None,   None until it has decided
+       "exit": id of the path taken | None,  "else" for Everything else; None when it sorts item by item
+       "path": name of the path taken | None,
+       "reason": why that path, or why the switch did not run,
+       "paths": [{"id", "name", "items", "pages"}]}   every path and what went down it; [] until it has decided"""
+    rec = flows.switch_result(row)
+    taken = (rec or {}).get("taken") or {}
+    return {"mode": (rec or {}).get("mode"), "exit": taken.get("id"), "path": taken.get("name"),
+            "reason": (rec or {}).get("why") or row.get("skip_reason"),
+            "paths": [{k: p.get(k) for k in ("id", "name", "items", "pages")} for p in (rec or {}).get("paths") or []]}
+
+
+# How the reason starts for a step behind a path that no page was sorted to: "No pages went to Appeals at Sort".
+NO_PAGES = "No pages went to "
+
+
+async def decide_switch(conn: psycopg.AsyncConnection, cfg: Section, job: dict, switch: dict, tested: dict,
+                        items: list[dict]) -> None:
+    """The step before a switch has finished: test the paths' rules on its results. No call is made.
+
+    Deciding for the whole document, one path is taken and all the items go down it. Sorting item by item, each
+    item is given the first path whose rule its own result meets, or "Everything else": the switch's items then
+    carry their "exit", and a line that leaves by a path is handed the items with that exit (flows.exit_items).
+
+    With no result to test, no path is taken: the switch is marked as not run, and so is every step behind
+    every path. It is not sent down Everything else, which would say the rules were tested and not met."""
+    job_id, nid = job["job_id"], switch["id"]
+    data = switch.get("data") or {}
     ids = [it["task_id"] for it in items if it.get("task_id")]
-    results: list[Any] = []
+    by_task: dict[int, Any] = {}
     if ids:
-        cur = await conn.execute("SELECT output_data FROM tasks WHERE task_id = ANY(%s) ORDER BY seq", (ids,))
-        results = [r["output_data"] for r in await cur.fetchall()]
-    out = flows.gate_outcome(gate.get("data") or {}, results, tested["title"])
+        cur = await conn.execute("SELECT task_id, output_data FROM tasks WHERE task_id = ANY(%s)", (ids,))
+        by_task = {r["task_id"]: r["output_data"] for r in await cur.fetchall()}
+    tested_items = [it for it in items if it.get("task_id") in by_task]      # every item, in the step's own order
+    results = [by_task[it["task_id"]] for it in tested_items]
+    out = flows.switch_outcome(data, results, tested["title"])
     if out["exit"] is None:
         await conn.execute(
             "UPDATE job_steps SET state = 'skipped', skip_reason = %s, items_in = 0, items = '[]'::jsonb, "
             "started_at = clock_timestamp(), finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s",
             (out["why"], job_id, nid))
-        await emit(conn, "step_skipped", job_id=job_id, node_id=nid, data={"reason": out["why"], "output": False, "gate": True})
+        await emit(conn, "step_skipped", job_id=job_id, node_id=nid, data={"reason": out["why"], "output": False, "switch": True})
+        await plan_from(conn, cfg, job, nid)
+        return
+    if flows.switch_data(switch)["mode"] == "item":
+        where = flows.switch_sort(data, results)
+        record = flows.switch_record(data, tested_items, exits=where)
+        kept = [{**it, "exit": x} for it, x in zip(tested_items, where)]
+        taken = why = None
     else:
-        await conn.execute(
-            "UPDATE job_steps SET state = 'done', gate_exit = %s, gate_why = %s, items_in = %s, items = %s, "
-            "started_at = clock_timestamp(), finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s",
-            (out["exit"], out["why"], len(items), Jsonb(items), job_id, nid))
-        await emit(conn, "gate_decided", job_id=job_id, node_id=nid,
-                   data={"exit": out["exit"], "why": out["why"], "results": out["results"], "matched": out["matched"]})
+        record = flows.switch_record(data, items, outcome=out)
+        kept, taken, why = items, out["exit"], out["why"]
+    # gate_exit and gate_why are the columns the earlier gate block wrote: the path taken and why, when one
+    # path is taken for the whole document. switch_result holds the full record for both modes.
+    await conn.execute(
+        "UPDATE job_steps SET state = 'done', gate_exit = %s, gate_why = %s, switch_result = %s, items_in = %s, items = %s, "
+        "started_at = clock_timestamp(), finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s",
+        (taken, why, Jsonb(record), len(items), Jsonb(kept), job_id, nid))
+    await emit(conn, "switch_decided", job_id=job_id, node_id=nid, data=record)
     await plan_from(conn, cfg, job, nid)
 
 
@@ -356,6 +432,10 @@ def forwarded_tokens(chars: int | None, billed: int | None) -> float:
 
 async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, src: dict, edge: dict, target: dict,
                       items: list[dict], ref_items: dict[str, list[dict]]) -> None:
+    """A call that carries pages which are not neighbours among the pages its source sent is marked ("gaps" in
+    its payload), and is then told which pages of the file lie between them and are not in the request. It is
+    decided for each call from its own pages, so it holds wherever the pages were thinned out: at the step behind
+    a switch that sorts or behind a Filter, and at every step after that one."""
     job_id = job["job_id"]
     nid = target["id"]
     if target["type"] == "output":
@@ -385,7 +465,14 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
             data_by_task = {r["task_id"]: r["output_data"] for r in await cur.fetchall()}
         items = [it for it in items if flows.rule_matches(ed.get("rule") or {}, data_by_task.get(it.get("task_id")))]
         kept = len(items)
-        groups = [[i] for i in range(len(items))]
+        # What was kept is read one item per call, in windows of the kept items, or all in one call. Kept items
+        # are not always neighbours, so a call that holds several is told (see "gaps" below).
+        if ed["read"] == "all":
+            groups = [list(range(len(items)))] if items else []
+        elif ed["read"] == "windows":
+            groups = flows.windows(len(items), ed["window"], ed["overlap"])
+        else:
+            groups = [[i] for i in range(len(items))]
     elif ins == "reduce":
         groups = [list(range(len(items)))] if items else []
     else:
@@ -393,7 +480,7 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
 
     if not groups and ins == "filter":
         # The Filter kept none of the results. The step is not done with nothing: it did not run, and it says
-        # why, as a step behind the exit a gate did not take does. Everything that works only through it is then
+        # why, as a step behind a path its switch did not take does. Everything that works only through it is then
         # marked the same way (try_plan), and an output behind it is returned as not written with the reason.
         # No call is made and the job still finishes as done.
         why = flows.nothing_kept(ed.get("rule"), n_in, flows.node_title(target))
@@ -405,7 +492,7 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
         await emit(conn, "filter_applied", job_id=job_id, node_id=nid,
                    data={"kept": 0, "of": n_in, "rule": flows.describe_rule(ed.get("rule"))})
         await emit(conn, "step_skipped", job_id=job_id, node_id=nid,
-                   data={"reason": why, "output": False, "gate": False, "filter": True})
+                   data={"reason": why, "output": False, "switch": False, "filter": True})
         await plan_from(conn, cfg, job, nid)
         return
     if not groups:
@@ -501,12 +588,17 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
     seq0 = await _take_seq(conn, job_id, n)
     stream = n <= 2
     rows = []
+    carries_pages = ed["consume"] in ("pages", "both")
+    sent_by_src: dict[str, list[int]] = {}       # the pages each source sent: every page, or the ones it selects
     for i, g in enumerate(groups):
         members = [items[j] for j in g]
         pages = sorted({p for it in members for p in it.get("pages", [])})
         sources = [it["task_id"] for it in members if it.get("task_id")]
         srcs = {it.get("src") for it in members if it.get("src")}
         src_id = next(iter(srcs)) if len(srcs) == 1 else None
+        if src_id in documents and src_id not in sent_by_src:
+            sent_by_src[src_id] = sent_pages(documents[src_id])
+        gaps = carries_pages and pages_apart(pages, sent_by_src.get(src_id))
         est = 150.0 + (0.0 if cacheable else static_tokens) + ref_tokens
         if ed["consume"] in ("pages", "both"):      # a PDF page costs the model's figure; images and text carry their own
             est += len(pages) * float((documents.get(src_id) or {}).get("page_tokens") or per_page)
@@ -515,7 +607,9 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
         rows.append((job_id, nid, seq0 + i, "waiting" if gate_id else "ready", model, job["priority_rank"],
                      job["submitted_at"], gate_id, pages,
                      Jsonb({"consume": ed["consume"], "sources": sources, "instruction": ins, "stream": stream,
-                            "prefix_hash": h, "src": src_id, "refs": refs}),
+                            "prefix_hash": h, "src": src_id, "refs": refs,
+                            # Only where it applies, so every other call is stored exactly as it always was.
+                            **({"gaps": True} if gaps else {})}),
                      step["max_tokens"], step["expected_output"], est, pkey))
     # A call above the model's input limit per minute would be rejected every time it was sent. Refuse it here.
     itpm = float(mcfg.get("itpm") or 0)
@@ -542,7 +636,8 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
                      # Why a step has no warm-up of its own, for the cache table of the Results screen
                      # (cache_use.py): its prompt is too short to cache, or the entry was warm already.
                      "cacheable": cacheable, "found_warm": found_warm,
-                     "window": ed["window"], "overlap": ed["overlap"], "references": [r["label"] for r in refs]})
+                     "window": ed["window"], "overlap": ed["overlap"], "references": [r["label"] for r in refs],
+                     **({"read": ed["read"]} if ins == "filter" else {})})
 
 
 async def warm_lock(conn: psycopg.AsyncConnection, model: str, prefix_hash: str | None) -> None:
@@ -645,26 +740,26 @@ async def fail_job(conn: psycopg.AsyncConnection, job_id: str, error: str, state
         "UPDATE tasks SET state = 'ready', gate_task_id = NULL WHERE state = 'waiting' AND job_id <> %s AND gate_task_id IN "
         "(SELECT task_id FROM tasks WHERE job_id = %s AND state = 'cancelled')", (job_id, job_id))
     if state != "cancelled":
-        await fail_behind_gates(conn, job_id, error)
+        await fail_behind_switches(conn, job_id, error)
     await conn.execute(
         "UPDATE job_steps SET state = %s, finished_at = clock_timestamp() WHERE job_id = %s AND state NOT IN ('done', 'skipped')",
         ("cancelled" if state == "cancelled" else "failed", job_id))
     await emit(conn, "job_cancelled" if state == "cancelled" else "job_failed", job_id=job_id, data={"error": error})
 
 
-async def fail_behind_gates(conn: psycopg.AsyncConnection, job_id: str, error: str) -> None:
-    """A job is failing. A gate that has not decided cannot test its rule any more: the step before it failed, or
-    did not finish because the job failed. The gate and every block behind both its exits are marked failed,
+async def fail_behind_switches(conn: psycopg.AsyncConnection, job_id: str, error: str) -> None:
+    """A job is failing. A switch that has not decided cannot test its rules any more: the step before it failed,
+    or did not finish because the job failed. The switch and every block behind all its paths are marked failed,
     like every other block that did not finish in a failed job, and each is given a reason that names the step
     that really failed and its error, so a person can trace it upstream:
-    "Did not run, because Classify page failed: Invalid reply: ...". The gate is not sent down Otherwise, and it
-    is not shown as having taken neither exit: nothing was decided. Every other block that did not finish is
-    marked failed by the caller, with no reason of its own."""
+    "Did not run, because Classify page failed: Invalid reply: ...". The switch is not sent down Everything
+    else, and it is not shown as having taken no path: nothing was decided. Every other block that did not
+    finish is marked failed by the caller, with no reason of its own."""
     cur = await conn.execute("SELECT graph FROM jobs WHERE job_id = %s", (job_id,))
-    job = await cur.fetchone()
+    job = flows.stored(await cur.fetchone())
     graph = (job or {}).get("graph") or {}
     nodes = flows.nodes_by_id(graph) if graph.get("nodes") else {}
-    if not any(flows.is_gate(n) for n in nodes.values()):
+    if not any(flows.is_switch(n) for n in nodes.values()):
         return
     cur = await conn.execute(
         "SELECT node_id, state, title, skip_reason, gate_exit, gate_why FROM job_steps WHERE job_id = %s", (job_id,))
@@ -682,16 +777,16 @@ async def fail_behind_gates(conn: psycopg.AsyncConnection, job_id: str, error: s
         row, edge = rows.get(nid), flows.material_edge(graph, nid)
         if row is None or edge is None or row["state"] in settled or edge["source"] not in rows:
             continue
-        # A gate that is not settled has not decided, whatever stopped it: the step before it failed, was still
+        # A switch that is not settled has not decided, whatever stopped it: the step before it failed, was still
         # at work, or had finished in the very transaction that failed the job.
-        if not flows.is_gate(nodes[nid]) and edge["source"] not in behind:
+        if not flows.is_switch(nodes[nid]) and edge["source"] not in behind:
             continue
         behind.add(nid)
         await conn.execute(
             "UPDATE job_steps SET state = 'failed', skip_reason = %s, items = '[]'::jsonb, planned = true, "
             "finished_at = clock_timestamp() WHERE job_id = %s AND node_id = %s", (why, job_id, nid))
         await emit(conn, "step_failed", job_id=job_id, node_id=nid,
-                   data={"reason": why, "output": nodes[nid]["type"] == "output", "gate": nodes[nid]["type"] == "gate"})
+                   data={"reason": why, "output": nodes[nid]["type"] == "output", "switch": nodes[nid]["type"] == "switch"})
 
 
 def failed_reason(step: str | None, step_error: str | None, job_error: str) -> str:

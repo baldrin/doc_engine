@@ -68,7 +68,7 @@ Three properties follow from "whole, on every call":
 - **Size is limited.** A source used as a reference may have at most 100 pages (the setting `worker.max_reference_pages`). See [Limits](#limits).
 - **Selected pages only.** A source that [selects pages](page-selection.md) is attached as those pages only, and the limit counts those pages. The call names the pages that are attached.
 
-A referenced step may not have run, because it is behind the exit a [gate](gates.md) did not take. The step that references it still runs. That reference is then sent empty, with the text `(this step produced no output)`. This is how the two branches of a gate join again: a later step references both, and its prompt says what to do with the empty one. A gate itself cannot be a reference.
+A referenced step may not have run, because it is behind a path that a [switch](switches.md) did not take or sent no pages down. The step that references it still runs. That reference is then sent empty, with the text `(this step produced no output)`. This is how the paths of a switch join again: a later step references the steps on them, and its prompt says what to do with an empty one. A switch itself cannot be a reference.
 
 When a file is long, do not attach it as a reference. Read it once in a step of its own, and use that step as the reference. The sample flow **Check an invoice against its order** does this: one step records what was ordered, another what was delivered, and the checking step references those two short records, not the two files.
 

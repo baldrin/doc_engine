@@ -357,14 +357,15 @@ class _Db:
                         "submitted_at": None}
             return _Cursor([self.job])
         if sql.startswith("INSERT INTO job_steps"):
-            self.steps[params[1]] = {"node_id": params[1], "title": params[3], "state": params[6], "items_in": params[7],
-                                     "planned": params[8], "items": None, "skip_reason": None, "gate_exit": None, "gate_why": None}
+            self.steps[params[1]] = {"node_id": params[1], "node_type": params[2], "title": params[3], "state": params[6], "items_in": params[7],
+                                     "planned": params[8], "items": None, "skip_reason": None, "gate_exit": None, "gate_why": None,
+                                     "switch_result": None}
         elif sql.startswith("INSERT INTO events"):
             self.events.append((params[0], params[5].obj))
             self.by_block.append((params[0], params[2], params[5].obj))
         elif sql.startswith("UPDATE job_steps SET items = %s, finished_at"):
             self.steps[params[2]]["items"] = params[0].obj
-        elif sql.startswith("SELECT node_id, state, planned, items, title, skip_reason, gate_exit, gate_why FROM job_steps"):
+        elif sql.startswith("SELECT node_id, state, planned, items, title, skip_reason, gate_exit, gate_why, switch_result FROM job_steps"):
             return _Cursor([dict(self.steps[n]) for n in params[1] if n in self.steps])
         elif sql.startswith("UPDATE job_steps SET planned = true"):
             self.steps[params[1]]["planned"] = True

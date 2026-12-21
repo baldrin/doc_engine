@@ -62,7 +62,8 @@ def _object(body: Any) -> dict:
 
 def checked_graph(graph: Any) -> dict:
     """A graph in the shape the rest of the code relies on, or ValueError. Stored graphs are read by every
-    screen, so one in the wrong shape must not get in."""
+    screen, so one in the wrong shape must not get in. A graph drawn with the earlier gate block is accepted
+    and becomes a graph with a switch here (flows.upgrade)."""
     if not isinstance(graph, dict):
         raise ValueError("The flow's graph must be an object.")
     nodes, edges, inputs = graph.get("nodes", []), graph.get("edges", []), graph.get("inputs", [])
@@ -79,7 +80,7 @@ def checked_graph(graph: Any) -> dict:
         if not (isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("id", "source", "target"))
                 and isinstance(e.get("data") or {}, dict)):
             raise ValueError("Every connection of a flow needs an id, a source and a target.")
-    return {**graph, "nodes": nodes, "edges": edges, "inputs": inputs}
+    return flows.upgrade({**graph, "nodes": nodes, "edges": edges, "inputs": inputs})
 
 
 def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
@@ -206,7 +207,7 @@ class EventHub:
                     self.seen.append(eid)
                     self.seen_set.add(eid)
                     self.last_id = max(self.last_id, eid)
-                    self._push("event", r, r["job_id"])
+                    self._push("event", flows.upgrade_event(r), r["job_id"])
                 if time.monotonic() - last_quota >= 1.0:
                     last_quota = time.monotonic()
                     self._push("quota", await self.quota())
@@ -339,14 +340,14 @@ def create_app(cfg: Section) -> FastAPI:
     # ------------------------------------------------------------ flows
 
     async def flow_row(flow_id: str) -> dict:
-        row = await db.fetchone("SELECT * FROM flows WHERE flow_id = %s", (flow_id,))
+        row = flows.stored(await db.fetchone("SELECT * FROM flows WHERE flow_id = %s", (flow_id,)))
         if row is None:
             raise HTTPException(404, "flow not found")
         # Whether the draft has changed since the latest saved version.
         row["draft_differs"] = False
         if row["version"]:
-            v = await db.fetchone("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
-                                  (flow_id, row["version"]))
+            v = flows.stored(await db.fetchone(
+                "SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s", (flow_id, row["version"])))
             row["draft_differs"] = (v is None or v["name"] != row["name"]
                                     or (v["description"] is not None and v["description"] != (row["description"] or ""))
                                     or flows.meaning(v["graph"]) != flows.meaning(row["graph"]))
@@ -433,8 +434,9 @@ def create_app(cfg: Section) -> FastAPI:
             body = await request.json()
         except Exception:
             body = {}
-        v = await db.fetchone("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
-                              (flow_id, row["version"])) if row["version"] else None
+        v = flows.stored(await db.fetchone(
+            "SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
+            (flow_id, row["version"]))) if row["version"] else None
         if v is None:
             return J({"error": "This flow has no saved version to go back to."}, 400)
         sql = ("UPDATE flows SET name = %s, description = %s, graph = %s, updated_at = now(), revision = revision + 1 "
@@ -513,7 +515,7 @@ def create_app(cfg: Section) -> FastAPI:
                 # that version is the one asked for; otherwise this draft becomes the version after it.
                 cur = await conn.execute("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
                                          (flow_id, top))
-                last = await cur.fetchone()
+                last = flows.stored(await cur.fetchone())
                 if (last and last["name"] == row["name"] and (last["description"] or "") == (row["description"] or "")
                         and flows.meaning(last["graph"]) == flows.meaning(row["graph"])):
                     await conn.execute(
@@ -532,8 +534,8 @@ def create_app(cfg: Section) -> FastAPI:
         """True when the draft says the same as the latest saved version, under the same name."""
         if not row["version"]:
             return False
-        latest = await db.fetchone("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
-                                   (row["flow_id"], row["version"]))
+        latest = flows.stored(await db.fetchone(
+            "SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s", (row["flow_id"], row["version"])))
         return (bool(latest) and latest["name"] == row["name"]
                 and (latest["description"] is None or latest["description"] == (row["description"] or ""))
                 and flows.meaning(latest["graph"]) == flows.meaning(row["graph"]))
@@ -548,7 +550,7 @@ def create_app(cfg: Section) -> FastAPI:
     @app.post("/api/validate")
     async def validate(request: Request) -> Response:
         body = _object(await request.json())
-        graph = body.get("graph") or {}
+        graph = flows.upgrade(body.get("graph") or {})       # a graph drawn with the earlier gate block is checked as a switch
         # Which steps have a static prompt long enough to be cached, by the rule the planner uses.
         cacheable: dict[str, bool] = {}
         try:
@@ -568,6 +570,7 @@ def create_app(cfg: Section) -> FastAPI:
         graph = body.get("graph") or {}
         if flows.size_problem(graph):
             raise ValueError(flows.size_problem(graph))
+        graph = flows.upgrade(graph)
         flow_id = body.get("flow_id")
         # "pages" is one page count for every source, or {source node id: pages}.
         pages = body.get("pages") or 150
@@ -681,13 +684,13 @@ def create_app(cfg: Section) -> FastAPI:
         # With a graph (the builder's test run): that graph runs, labelled with a version only when it is
         # exactly that saved version. Without one (Activity): the published version runs, or the latest saved
         # version when the flow is not published, or the draft when no version has been saved.
-        flow = await db.fetchone("SELECT * FROM flows WHERE flow_id = %s", (body.get("flow_id"),)) if body.get("flow_id") else None
+        flow = flows.stored(await db.fetchone("SELECT * FROM flows WHERE flow_id = %s", (body.get("flow_id"),))) if body.get("flow_id") else None
         graph = body.get("graph")
         flow_name = flow["name"] if flow else body.get("flow_name") or "Unsaved flow"
         flow_version = None
         if graph and flow and flow["version"]:
-            latest = await db.fetchone("SELECT graph FROM flow_versions WHERE flow_id = %s AND version = %s",
-                                       (flow["flow_id"], flow["version"]))
+            latest = flows.stored(await db.fetchone("SELECT graph FROM flow_versions WHERE flow_id = %s AND version = %s",
+                                                    (flow["flow_id"], flow["version"])))
             if latest and flows.meaning(latest["graph"]) == flows.meaning(graph):
                 flow_version = flow["version"]
         elif not graph and flow:
@@ -758,17 +761,34 @@ def create_app(cfg: Section) -> FastAPI:
         job = await db.fetchone(JOB_LIST_SQL + " WHERE j.job_id = %s", (job_id,))
         if job is None:
             raise HTTPException(404, "job not found")
-        g = await db.fetchone("SELECT graph FROM jobs WHERE job_id = %s", (job_id,))
+        g = flows.stored(await db.fetchone("SELECT graph FROM jobs WHERE job_id = %s", (job_id,)))
         job["graph"] = g["graph"]
-        job["steps"] = await db.fetch(
+        job["steps"] = [switch_step(s) for s in await db.fetch(
             "SELECT node_id, node_type, title, instruction, model, state, items_in, items_kept, tasks_total, tasks_done, "
-            "started_at, finished_at, skip_reason, gate_exit, gate_why FROM job_steps WHERE job_id = %s", (job_id,))
+            "started_at, finished_at, skip_reason, gate_exit, gate_why, switch_result FROM job_steps WHERE job_id = %s",
+            (job_id,))]
         job["cost"] = await _job_cost(job_id)
         if events:
-            job["events"] = await db.fetch(
+            # A job from before the switch block wrote its events in the gate's words: they are given as a switch's.
+            job["events"] = [flows.upgrade_event(e) for e in await db.fetch(
                 "SELECT event_id, ts, kind, job_id, node_id, task_id, model, data FROM events WHERE job_id = %s "
-                "ORDER BY event_id LIMIT 30000", (job_id,))
+                "ORDER BY event_id LIMIT 30000", (job_id,))]
         return J(job)
+
+    def switch_step(row: dict) -> dict:
+        """A row of job_steps as the Run and Results screens are given it. A switch carries "switch": what it
+        decided (flows.switch_record: mode, the path taken and why, and every path with how many items went
+        there and their pages), or null while it has not decided. A step of a job from before the switch block
+        is given the same way: its type is "switch" and its exit "otherwise" is "else"."""
+        row = dict(row)
+        is_switch = row.get("node_type") in ("switch", "gate")
+        rec = flows.switch_result(row) if is_switch else None
+        for k in ("gate_exit", "gate_why", "switch_result"):
+            row.pop(k, None)
+        if is_switch:
+            row["node_type"] = "switch"
+            row["switch"] = rec
+        return row
 
     async def _job_cost(job_id: str) -> float:
         return (await _job_costs([job_id])).get(job_id, 0.0)
@@ -812,8 +832,8 @@ def create_app(cfg: Section) -> FastAPI:
         return J(data)
 
     async def job_outputs(job_id: str) -> dict | None:
-        job = await db.fetchone("SELECT graph, document_id, document_name, pages, documents, input_values, state FROM jobs "
-                                "WHERE job_id = %s", (job_id,))
+        job = flows.stored(await db.fetchone(
+            "SELECT graph, document_id, document_name, pages, documents, input_values, state FROM jobs WHERE job_id = %s", (job_id,)))
         if job is None:
             return None
         nodes = flows.nodes_by_id(job["graph"])
@@ -835,9 +855,9 @@ def create_app(cfg: Section) -> FastAPI:
             for t in tasks:
                 t["input"] = label.get(t["src"]) if multi else None
             entry: dict[str, Any] = {"node_id": st["node_id"], "title": st["title"], "state": st["state"],
-                                     # An output whose step did not run is still listed, with the reason: a gate
-                                     # took another exit, or a Filter kept nothing. In a job that failed before a
-                                     # gate could decide, "skip_reason" names the step that failed.
+                                     # An output whose step did not run is still listed, with the reason: a switch
+                                     # took another path, or a Filter kept nothing. In a job that failed before a
+                                     # switch could decide, "skip_reason" names the step that failed.
                                      "skipped": st["state"] == "skipped", "skip_reason": st.get("skip_reason"),
                                      "format": (node.get("data") or {}).get("format", "text"),
                                      "items": [{"pages": t["pages"], "text": t["output_text"], "data": t["output_data"],
@@ -848,17 +868,16 @@ def create_app(cfg: Section) -> FastAPI:
         # "inputs": the documents of this job by input name, in the order the sources are drawn.
         inputs = [{"node_id": n["id"], "input": label[n["id"]], **documents[n["id"]]}
                   for n in flows.sources(job["graph"]) if n["id"] in documents]
-        # "gates": each gate of the flow, the exit it took and why. "exit" is None for one that took neither
-        # (state "skipped"), that was not reached, or that could not decide because the job failed (state
-        # "failed": the reason then names the step that failed).
+        # "switches": each switch of the flow and what it decided (planner.switch_summary). "exit" and "path" are
+        # None for one that sorts item by item, that took no path (state "skipped"), that was not reached, or
+        # that could not decide because the job failed (state "failed": the reason then names the step that failed).
         order = {nid: i for i, nid in enumerate(flows.topo_order(job["graph"]))}
-        gates = await db.fetch("SELECT node_id, title, state, gate_exit, gate_why, skip_reason FROM job_steps "
-                               "WHERE job_id = %s AND node_type = 'gate'", (job_id,))
-        gates.sort(key=lambda r: order.get(r["node_id"], 0))
+        switches = await db.fetch(planner.SWITCH_ROWS_SQL, (job_id,))
+        switches.sort(key=lambda r: order.get(r["node_id"], 0))
         return {"document_id": job["document_id"], "document_name": job["document_name"], "state": job["state"],
                 "multi": multi, "inputs": inputs, "outputs": out,
-                "gates": [{"node_id": g["node_id"], "title": g["title"], "state": g["state"], "exit": g["gate_exit"],
-                           "reason": g["gate_why"] or g["skip_reason"]} for g in gates],
+                "switches": [{"node_id": g["node_id"], "title": g["title"], "state": g["state"],
+                              **planner.switch_summary(g)} for g in switches],
                 "values": [{"name": k, "value": v, "text": flows.render_value(v)}
                            for k, v in (job["input_values"] or {}).items()]}
 
@@ -1029,7 +1048,7 @@ def create_app(cfg: Section) -> FastAPI:
                             "SELECT event_id, ts, kind, job_id, node_id, task_id, model, data FROM events "
                             "WHERE job_id = %s AND event_id > %s ORDER BY event_id LIMIT 30000", (job_id, after)):
                         sent.add(r["event_id"])
-                        yield frame("event", r)
+                        yield frame("event", flows.upgrade_event(r))
                 yield frame("quota", await hub.quota())
                 last = time.monotonic()
                 while True:

@@ -89,7 +89,7 @@ The figures for each step are in the panel on the right when no block is selecte
 
 The estimate is worked out from each step's settings, and from real calls once a step has run: after a step has made three real calls, its measured output size replaces the **Expected output tokens per call** setting. A Filter is assumed to keep a quarter of its items until the flow has run once. The **calls** figure counts the calls that do the flow's work. Small warm-up calls, which store a long prompt for reuse, are not in that figure; their cost is in the cost figure, and the flow panel shows their number. [Estimates](../how-it-works/estimates.md) explains the calculation.
 
-When the flow has a [gate](gates.md), only one of the gate's two branches runs, and which one is not known before the run. The estimate then counts everything before the gate and the dearer branch. The line reads `at most about $0.30 · 1 gate, dearer branch counted · …`, and the flow panel says what each exit would cost.
+When the flow has a [switch](switches.md), which of its paths a run takes is not known before the run. The estimate then counts everything before the switch and its dearest path. For a switch set to **whole document** one path runs, so the cost reads **at most about $0.30**, followed by **depending on the path taken**. When any switch of the flow is set to **each page**, several paths can run, so the cost is not given as at most: it reads **about $0.30**, followed by **if every page takes the dearest path**. The flow panel says what each path would cost.
 
 The estimate is recalculated a moment after anything that changes the flow's meaning. Moving blocks does not change it.
 
@@ -142,7 +142,7 @@ The instructions are not blocks. An instruction belongs to the connection into a
 | **Map** | Run over windows of items | One call per window of consecutive items. |
 | **Fold** | Each call gets the last output | Marked **Soon**. Fold is designed but not available yet, and cannot be chosen. |
 | **Reduce** | Many in, exactly one out | One call that receives every item. |
-| **Filter** | Keep items that match a rule | Keeps the items whose earlier output matches a rule, then one call per kept item. Not possible on a connection that comes from a source: the builder answers **A filter reads a field from an earlier step.** |
+| **Filter** | Keep items that match a rule | Keeps the items whose earlier output matches a rule. The step then reads what is kept: one call per kept item unless the line's **Read what is kept** setting says otherwise. Not possible on a connection that comes from a source: the builder answers **A filter reads a field from an earlier step.** |
 
 Applying an instruction from the library resets **What each call receives** to the default for that instruction. [Instructions](instructions.md) explains each one.
 
@@ -150,7 +150,7 @@ Applying an instruction from the library resets **What each call receives** to t
 
 | Item | What it adds |
 |---|---|
-| **Gate: If / Otherwise** | A gate block named **Gate**, with an empty rule and **Any result**. A gate tests one rule on the result of the step before it and sends the flow out by its **If** exit or its **Otherwise** exit. See [Gates](gates.md). |
+| **Switch: one of several paths** | A switch block. It starts with one path, named **Path 1**, and set to **whole document**. A switch tests the rules of its paths on the result of the step before it. It sends the data down the first path whose rule is met, or down its last path, **Everything else**. It decides for the **whole document**, or for **each page**. See [Switches](switches.md). |
 
 ### Output
 
@@ -164,18 +164,18 @@ Applying an instruction from the library resets **What each call receives** to t
 
 ### Blocks
 
-Each block shows its kind in small capitals (**SOURCE**, **STEP**, **OUTPUT**, **GATE**; a selected step reads **STEP · SELECTED**), its name, and a row of chips:
+Each block shows its kind in small capitals (for example **SOURCE**, **STEP** or **OUTPUT**; a selected step reads **STEP · SELECTED**; a switch reads **SWITCH**), its name, and a row of chips:
 
 | Block | Chips |
 |---|---|
 | Source | The number of pages, or **No file**; then **PDF**, **Image** or **Text**; then, when the source [selects pages](page-selection.md), **Pages 1-5, 9** for fixed pages, and **Pages: the run's choice** or **Pages 1-5, or the run's** when the run may choose. When the flow has one source, the block is headed by the file's name. When it has several, it is headed by the source's own name, and the file's name is the first chip. |
 | Step | The model; **Text out** or **Schema:** followed by the first field's name; and **Thinking low**, **medium** or **high** when thinking is on. |
 | Output | **Text** or **Table**. |
-| Gate | No chips. Under the name it shows its rule in words, for example `urgency is URGENT`, with `every result:` before it when the gate is set to **Every result**. |
+| Switch | A chip says how it decides: **Whole document** or **Each page**. Under it, down the right side, are the names of its paths in the order they are tested, with **Everything else** last. Each name has its own connection dot beside it. A name too long for the block is cut short; hover over it to read the whole name and the path's rule. |
 
-A block with a problem carries a warning sign. A step or a gate with a problem shows the problem in place of its chips or its rule, for example **Needs a prompt**.
+A block with a problem carries a warning sign. A step with a problem shows the problem in place of its chips, for example **Needs a prompt**.
 
-Blocks have connection dots: a source has one on its right, a step has one on each side, an output has one on its left. A gate has one on its left and two on its right, labelled **IF** and **OTHERWISE**.
+Blocks have connection dots: a source has one on its right, a step has one on each side, an output has one on its left. A switch has one on its left, and one on its right for each of its paths, **Everything else** included.
 
 ### Moving around
 
@@ -196,8 +196,8 @@ What the new connection becomes depends on the two blocks:
 | Step | Step with no input yet | **Reduce**. |
 | Source or step | Step that already has an input | A [reference](several-files.md#references). The builder confirms: *name* **added as a reference for** *step*. |
 | Step | Output | A plain connection. An output has no instruction. |
-| Step | Gate with no line in yet | A plain connection. The gate tests that step's result. If the step has a text output, the builder says that it needs a schema output for the gate's rule to read. |
-| A gate's **IF** or **OTHERWISE** dot | Step with no input yet | **Reduce**, leaving the gate by that exit. The line is an ordinary one: change its instruction on the step's **Input** tab. |
+| Step | Switch with no line in yet | A plain connection. The switch tests that step's result. The step needs a schema output for the switch's rules to read. |
+| A path of a switch | Step with no input yet | An ordinary line that leaves the switch by that path. Its instruction is set on the step's **Input** tab, as for any other line. |
 
 Connections that are not allowed are refused with a short message:
 
@@ -208,10 +208,13 @@ Connections that are not allowed are refused with a short message:
 | **An output takes one input. Remove it first.** | An output collects from exactly one step. |
 | **An output is fed by a step.** | A source cannot be connected straight to an output. |
 | **An output is the end of a flow.** | Nothing can be connected from an output. |
-| **A gate takes one line in. Remove it first.** | A gate tests the result of exactly one step. |
-| **A gate comes after a step with a schema output: its rule tests a field of that step's result.** | A source or another gate cannot be connected to a gate. |
-| **A gate's exit leads to a step. Put a step on the exit, then connect that step onward.** | An exit cannot be connected straight to an output or to another gate. |
-| *Step* **already has an input. A step on a gate's exit works through the gate, so remove its input first.** | A gate cannot be a reference: it has no output of its own. |
+
+Connections to and from a switch are refused in these cases:
+
+- The switch already has a line in. A switch tests the result of exactly one step.
+- The line into the switch would come from a source or from another switch. A switch comes after a step with a schema output, because its rules test a field of that step's result.
+- A path would be connected straight to an output or to another switch. A path leads to a step: put a step on the path, then connect that step onward.
+- The step already has an input. A switch cannot be a reference, because it has no output of its own.
 
 ### How connections look
 
@@ -221,11 +224,11 @@ Every connection into a step has a label, and the label is a button: click it to
 |---|---|---|---|
 | Map | Solid, blue | **Map 4 / 1** (window size / overlap) | Items in and calls out for the chosen file, for example `24 → 8 items` |
 | Reduce | Solid, green | **Reduce** | For example `8 → 1 item` |
-| Filter | Dashed, orange | **Filter** | The value the rule compares with, then items in and items kept, for example `report · 24 → ~6`. The `~` means the share kept is still an assumption. |
+| Filter | Dashed, orange | **Filter** | The value the rule compares with, then items in and items kept, for example `report · 24 → ~6`. The `~` means the share kept is still an assumption. When the line reads what it kept in windows or all at once, that follows: `· windows of 4` or `· all at once`. |
 | Reference | Dotted, grey | **Reference** | `whole, on every call` |
 | Into an output | Solid, grey | None | A small note with the number of items, for example `1 item` |
-| Into a gate | Solid, grey | None | A small note with the number of items |
-| Out of a gate | As its instruction | The exit, then the instruction, for example **If · Reduce** or **Otherwise · Map 4 / 1** | As its instruction |
+
+A line into a switch carries no instruction. A line out of a switch is drawn as its instruction is, and its label starts with the name of the path it leaves by, for example **Urgent · Reduce**.
 
 ### Selecting
 
@@ -254,11 +257,10 @@ Right-clicking a connection opens a menu headed **Connection**.
 | Item | Shown when | What it does |
 |---|---|---|
 | **Use as the step's input** | The connection is a reference into a step | Makes this connection the one the step works through. The step's previous input becomes a reference. |
-| **Use as a reference** | The connection is the input of a step, and does not come from a gate | Turns the connection into a reference. The step then has nothing to work through until another connection is made its input. |
-| **Move to the Otherwise exit**, or **Move to the If exit** | The connection leaves a gate | Moves the line to the gate's other exit. Its instruction and settings stay. |
+| **Use as a reference** | The connection is the input of a step, and does not come from a switch | Turns the connection into a reference. The step then has nothing to work through until another connection is made its input. |
 | **Delete connection** (Del) | Always | Removes the connection. |
 
-A line that leaves a gate cannot become a reference. When another connection is made the input of a step that was on a gate's exit, the line from the gate is removed.
+A line that leaves a switch cannot become a reference. The path it leaves by is a setting of the line. When another connection is made the input of a step that was on a switch's path, the line from the switch is removed.
 
 A connection that becomes a reference keeps its instruction, window, overlap and rule aside, and gets them back when it is made the input again. A reference that has never been the input starts as Map with window 1 and overlap 0 when it comes from a source, and as Reduce when it comes from a step. [Several files in one flow](several-files.md) explains inputs and references.
 
@@ -277,7 +279,7 @@ The shortcuts work when the cursor is not in a text field and no dialog is open.
 
 ### Quick add
 
-Pressing `/` opens the dialog **Add a block**, with the six blocks of the library: **Blank step**, **Classify page type**, **Summarize window**, **Gate: If / Otherwise**, **Output** and **File: PDF, image or text**. Click one to add it, placed as a clicked library item would be.
+Pressing `/` opens the dialog **Add a block**, with the six blocks of the library: **Blank step**, **Classify page type**, **Summarize window**, **Switch: one of several paths**, **Output** and **File: PDF, image or text**. Click one to add it, placed as a clicked library item would be.
 
 ### The empty canvas
 
@@ -296,7 +298,7 @@ The panel is headed **Flow**, with the flow's name and the line **Select a block
 - **Description**, then **Export** and, when the draft differs from the latest version, **Discard changes**. See [the next section](#the-flows-description-export-and-discard-changes).
 - **Inputs**: the editor for the flow's [value inputs](value-inputs.md), under the line **Sent with each run. Use as `{{Name}}` in a prompt or a filter rule.** Each input has a name, a **Type** (**Text**, **Number**, **Choice**, **Yes / no**, **JSON**), a **Default** and a description. A choice input also has its list of choices. **Add an input** adds one; the cross beside a name removes it. The note under each input says whether a run must supply it (**No default: every run must supply it.**) or not (**Used when a run does not supply it.**), and warns when it is **Not used by any step yet.**
 - **Estimate by step**: one row per step, with its number of calls and its estimated cost for the chosen files. The heading shows the number of pages the estimate is for, and the number of files when the flow has several sources. Click a row to select that step. The table appears once every source has a file.
-- When the flow has a [gate](gates.md), one line per gate, for example: **Gate Any page urgent?: one exit runs. If would cost about $0.01, Otherwise about $0.16. The estimate counts Otherwise, the dearer one.** In the table, a step on the branch that is not counted is shown faded and marked **(not counted)**.
+- When the flow has a [switch](switches.md), one line per switch, for example **Switch Any page urgent?: one path runs. Urgent under $0.01, Everything else about $0.11. The estimate counts Everything else, the dearest.** For a switch set to **each page** the line says that several paths can run and that each is priced as if every page went down it. In the table, a step on a path that is not counted is marked as not counted.
 - When the flow has a Filter that has not run yet: **Filters are estimated at 25% until the flow has run.**
 - When a run would send warm-up calls, a line under the table, for example: **Plus 2 cache warm-up calls.** A warm-up call is a small call that stores a long prompt for reuse. Warm-up calls are not in the calls figure; their cost is included. See [Estimates](../how-it-works/estimates.md#cost).
 - The line **Right-click a block for actions.** Its tooltip names three shortcuts: `Del` removes the selection, `F2` renames, and `⌘ D` on a Mac or `Ctrl D` elsewhere duplicates.
@@ -327,7 +329,7 @@ The file chosen here is used for the estimate and for test runs only; a publishe
 
 ### A step selected
 
-The panel is headed **Step**. Under the name, one line says what the step receives, for example **Receives windows of 4 pages through Map**, **Receives all outputs through Reduce**, **Receives the items that pass the filter**, or **Not connected yet**.
+The panel is headed **Step**. Under the name, one line says what the step receives, for example **Receives windows of 4 pages through Map**, **Receives all outputs through Reduce**, **Receives the items that pass the filter (about 12), one at a time**, or **Not connected yet**.
 
 The settings are on four tabs. [Steps](steps.md) explains each setting in depth; this is the map.
 
@@ -346,11 +348,12 @@ When the step has no input, the tab says how to connect one. Otherwise it shows:
 
 | Control | What it does |
 |---|---|
-| First row | The name of the block the step works through, with the note **Works through this**. For a step on a gate's exit it is the step before the gate, with the note **Works through this, by way of the gate**. |
-| **Leaves** *gate* **by** | Shown for a step on a gate's exit. **If** or **Otherwise**: the exit the line leaves by. The step runs only when the gate takes that exit. |
-| **Instruction** | **Map**, **Reduce** or **Filter**. **Filter** is unavailable when the input comes straight from a source; its tooltip then reads **A filter reads a field from an earlier step**. A line under the control says what the chosen instruction does: **One call per window of consecutive items.**, **One call that receives every item at once.**, or **Keeps the items whose earlier output matches the rule, then makes one call per kept item.** |
+| First row | The name of the block the step works through, with the note **Works through this**. For a step on a switch's path it is the step before the switch, and the note says that the step works through it by way of the switch. |
+| **Leaves** *switch* **by the path** | Shown for a step on a switch's path: a list of the switch's paths, **Everything else** included, with the path the line leaves by chosen. Choose another to move the line to that path. For a switch set to **whole document**, the step runs only when the switch takes that path. For a switch set to **each page**, it runs when at least one page went down that path. |
+| **Instruction** | **Map**, **Reduce** or **Filter**. **Filter** is unavailable when the input comes straight from a source; its tooltip then reads **A filter reads a field from an earlier step**. A line under the control says what the chosen instruction does: **One call per window of consecutive items.**, **One call that receives every item at once.**, or **Keeps the items whose earlier output matches the rule. The step then reads what is kept.** |
 | **Window size**, **Overlap** | Map only. How many consecutive items each call receives, and how many of them are shared with the next call. **Overlap** stays below **Window size**: it cannot be typed higher, and lowering **Window size** lowers it too when needed. When the chosen file fits in one window, a line reads **This file fits in one call. These settings apply to longer files.** See [Map](instructions.md#map). |
 | **Keep items where** | Filter only. The rule: a field of the earlier step's schema output, a comparison, and a value. Under it, **Or compare with a flow input:** offers a button for each value input. When the earlier step has no schema output, a warning says that it needs one for a filter to read. See [Filter](instructions.md#filter). |
+| **Read what is kept** | Filter only. **One at a time**: one call for each kept item. This is how a Filter starts. **In windows**: one call for each window of kept items, in the file's order. **Window size** and **Overlap** appear under the control; the window starts at 4, or at the line's own window when it had one above 1. **All at once**: one call that receives every kept item. The Filter keeps the same items in all three. See [How the kept items are read](instructions.md#how-the-kept-items-are-read). |
 | **What each call receives** | Shown when the input comes from another step. **Earlier outputs**: what that step produced. **Their pages**: the pages of the file that those outputs cover. **Both**. When the input is a source, the control is not shown: the step reads pages straight from the file. |
 | **For this file:** | Items in, calls and approximate output tokens for the chosen file. |
 | **References** | One row per reference, with **Make input** (work through this instead; the current input becomes a reference) and a cross that removes the reference. With no references, a line explains how to add one: connect a second block to the step. With references, a line says that a reference is sent whole with every call and that the step waits for it, shows how to name it in the prompt, and gives the references' approximate input tokens per call when the estimate is available. |
@@ -364,26 +367,31 @@ The panel is headed **Output**. Under the name, one line reads **Collects what**
 | Name | The name of this output. Results are listed under it. |
 | **Show as** | **Text** shows each item as text. **Table** shows the items as rows. The note under it reads **A table needs the step before it to have a schema output.** |
 
-### A gate selected
+### A switch selected
 
-The panel is headed **Gate**. Under the name, one line reads **Tests the result of** *step***, then hands its data on by one exit**, or **Not connected yet**. [Gates](gates.md) explains each setting.
+The panel shows the switch's settings. [Switches](switches.md) explains each one.
 
-| Control | What it does |
+| Setting | What it does |
 |---|---|
-| Name | The name of this gate. Reasons on the Run and Results screens use it. |
-| **Take the If exit when** | The rule: a field of the schema of the step before the gate, a comparison, and a value. It is the same editor as a Filter's **Keep items where**, with **Or compare with a flow input:** under it. Table fields are not offered. When the step before the gate has no schema output, a warning says so. |
-| **When** *step* **gave several results** | **Any result**: **If** is taken when at least one result matches. **Every result**: only when all of them match. |
-| **Exits** | One row for **If** and one for **Otherwise**, each naming the steps on it, or **No step: nothing runs on this side**. |
-| The estimate line | For the chosen file: what each exit would cost, and which one the flow's estimate counts. |
+| Name | The name of this switch. Reasons on the Run and Results screens use it. |
+| **Decides for** | **Whole document**: one decision for the run, and all the data goes down one path. **Each page**: every page is tested by itself and goes down its own path. For **Each page**, the step before the switch must read one page per call. |
+| **Paths** | One card for each path, numbered in the order they are tested. Each has a name that you type, and a rule: a field of the schema of the step before the switch, a comparison, and a value, as in a Filter's **Keep items where**. The value can be a [value input](value-inputs.md). Table fields cannot be used. For **Whole document**, each path also has **Any result** or **Every result**; for **Each page** that control is not shown. A line under the rule says which steps the path leads to, or **No step on this path: nothing runs behind it.** With a file chosen, it also says what the path would cost, and marks the one the estimate counts. |
+| The arrows on a path | Move the path up or down in the order. The lines that leave by the path move with it. |
+| The bin on a path | Deletes the path. The lines that leave by it are removed with it, and a message says how many. |
+| **+ Add path** | Adds a path at the end, named **Path 2**, **Path 3** and so on. |
+| **Everything else** | The last card. It is always there, it has no rule, and it cannot be renamed, moved or deleted. It says where it leads, as the other paths do. |
+| The estimate | Under the paths: which path the flow's estimate counts, the dearest one. |
 
-A gate has no **Test this step**. At the bottom is **Done**.
+Renaming a path changes its name everywhere at once. The lines that leave by it are not affected.
+
+A switch makes no call, so it cannot be tested by itself as a step can.
 
 ### A connection selected
 
 Selecting a connection shows the block the connection goes into:
 
 - a connection into a step shows that step's panel on the **Input** tab, where the instruction and its settings are;
-- a connection into a gate shows the gate's panel;
+- a connection into a switch shows the switch's panel;
 - a connection into an output shows the output's panel.
 
 While a connection into a step is selected, the instructions in the library apply to that step's input.

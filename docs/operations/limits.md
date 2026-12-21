@@ -42,9 +42,10 @@ given use.
 | Blocks in one flow | 500 | Fixed in the code | The flow is not saved, estimated or run: `The flow has N blocks and M connections. The most a flow can have is 500 blocks and 2000 connections.` |
 | Connections in one flow | 2,000 | Fixed in the code | The same message. |
 | **Max output tokens** of a step | 128,000 | Fixed in the code | The flow cannot be saved as a version, published or run: `<step> has Max output tokens above 128,000, the most a step can ask for.` |
-| Lines into a [gate](../guide/gates.md) | One, from a step with a schema output | Fixed in the code | The flow cannot be saved as a version, published or run: `<gate> has 2 lines in. A gate takes one, from the step whose result it tests.` |
-| Exits of a gate | Two: **If** and **Otherwise** | Fixed in the code | A line that names any other exit is reported: `The line from <gate> to <step> does not say which exit it leaves by.` |
-| Rules in a gate | One | Fixed in the code | See [What is not built](#what-is-not-built). |
+| Lines into a [switch](../guide/switches.md) | One, from a step with a schema output | Fixed in the code | The flow cannot be saved as a version, published or run: `<switch> has 2 lines in. A switch takes one, from the step whose result it tests. Remove the others.` |
+| Paths of a switch | At least one named path, and as many as are needed. Every switch also has a last path, **Everything else** | Fixed in the code | A switch with no path is reported: `<switch> needs at least one path. Add a path with a name and a rule.` A line that names no path of the switch is reported: `The line from <switch> to <step> does not say which path it leaves by. It must be one of: <the path names>.` |
+| Rules in a path of a switch | One | Fixed in the code | See [What is not built](#what-is-not-built). |
+| Pages per call of the step before a switch set to **each page** | One | Fixed in the code | The flow cannot be saved as a version, published or run: `<switch> sorts each page, so <step>, the step that decides, must read one page per call.` |
 | Length of the pages written for a source, or sent with a run ([page selection](../guide/page-selection.md)) | 2,000 characters | Fixed in the code | The pages are refused: `The pages are N characters long. The most that can be written is 2,000.` |
 | File types that pages are selected from | PDF | Fixed in the code | For an image or a text file the pages are not applied. All of the file is sent, and the run says so. |
 
@@ -95,10 +96,12 @@ still make a request larger than 16 MB if its pages are heavy, and the job then 
 - **Fold**. The instructions are Map, Reduce and Filter. A flow that uses Fold is refused:
   `Fold is not available yet. Use Map or Reduce.`
 - Adaptive reduce.
-- More in a [gate](../guide/gates.md) than one rule and two exits: rules joined by "and" or "or", a third exit, a
-  rule that tests a value input by itself, a gate on a reference line, and several lines into one gate.
-- The **Run only if** connection. The gate block replaced it. A flow that still holds one is refused:
-  `This flow has a "Run only if" connection, which the gate block has replaced.`
+- More in a [switch](../guide/switches.md) than one line in and one rule for each path: rules joined by "and"
+  or "or" in one path, a rule that tests a value input by itself, a switch on a reference line, several lines
+  into one switch, and a step fed by two paths. Paths join again by reference. A switch set to **each page**
+  after a step that reads several pages per call is not built either.
+- The **Run only if** connection. The Switch block replaced it. A flow that still holds one is refused:
+  `This flow has a "Run only if" connection, which the Switch block has replaced.`
 - More in [page selection](../guide/page-selection.md) than page numbers: selecting pages by what they hold,
   selecting from an image or a text file, a word for "all", pages counted from the end of the file, and
   sending pages in another order or more than once.
@@ -131,8 +134,16 @@ Access therefore has to be controlled around the application, by whatever serves
 On one machine `serve` accepts connections from that machine only. On Databricks Apps and inside a container
 it listens on every network interface; see [Commands](commands.md#serve).
 
-> **Not yet confirmed:** what access control Databricks Apps puts in front of the hosted application, for the
-> screens and for the public endpoint.
+On Databricks Apps, access is controlled by Databricks, as the owner reports from the staging installation:
+
+- The screens are behind the company's single sign-on (SSO). A person signs in to Databricks before the
+  application opens.
+- A program that calls the hosted application's addresses, the public endpoint included, has to send a
+  Databricks OAuth token. A call without one is answered with HTTP 401 before it reaches the application.
+  See [Clients against the hosted app](../../client/README.md).
+
+This decides who can reach the application. It does not change what they can do once inside: the application
+still records no owner for a job, and everyone who gets in sees everything.
 
 ## Files and results are kept until removed
 
@@ -229,14 +240,14 @@ against the [fake gateway](fake-gateway.md), which shows that the code runs and 
 | Opus under heavy load | Its bucket was measured; no heavy run has used it. |
 | Lakebase waking after it has scaled to zero | The staging database scales to zero after 30 minutes idle. The time it takes to wake has not been measured. |
 | Text files as sources | Pass against the fake gateway. No result on the real gateway is recorded. |
-| [Gates](../guide/gates.md): the exit taken, steps that do not run, outputs not written, a gate of a job that fails, and the estimate with a gate. Also a [Filter that keeps nothing](../guide/instructions.md#when-a-filter-keeps-nothing) | Pass against the fake gateway. Not run on the real gateway. |
+| [Switches](../guide/switches.md): the path taken, pages sorted to each path, steps that do not run, outputs not written, a switch of a job that fails, a flow drawn with the earlier gate block, and the estimate with a switch. Also a [Filter that keeps nothing](../guide/instructions.md#when-a-filter-keeps-nothing) | Pass against the fake gateway. Not run on the real gateway. |
 | The sample flow [**Medical record summary, screened**](../guide/flows-screen.md#medical-record-summary-screened) | Passes against the fake gateway, which is told the category of each page of its sample files and classifies nothing. Not run on the real gateway. How often Claude Haiku wrongly drops a medical page, or wrongly stops a file as an appeal or a denial, has not been measured. The other six sample flows have run on the real gateway. |
 | [Page selection](../guide/page-selection.md): fixed pages and pages a run supplies, trimming, refusals, windows with a gap and the sentence that tells the model so, and the estimate | Pass against the fake gateway. Not run on the real gateway, so how a model reads a window with a gap has not been seen. |
 | **Cache use** on the [Results screen](../guide/results-screen.md#cache-use): the cache table and its notes | Pass as unit tests and against the fake gateway. Not looked at on a run on the real gateway. |
 | `LISTEN/NOTIFY` on Lakebase | No result is recorded. The engine works without it, on timed checks. |
 | Uploads of large files through Databricks Apps | No result is recorded. The [check application](databricks.md#the-check-application) tests 10, 50 and 200 MB. |
 | The status codes the gateway returns for a wrong token, address or model name | Not observed. |
-| Access control in front of a hosted app, for the screens and the public endpoint | Not looked at. See [No sign-in and no job owners](#no-sign-in-and-no-job-owners). |
+| Access control in front of a hosted app, for the screens and the public endpoint | Reported by the owner from staging: single sign-on for the screens, a Databricks OAuth token for calls. Not tested here. See [No sign-in and no job owners](#no-sign-in-and-no-job-owners). |
 
 > **Not yet confirmed:** every row of this table.
 

@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from "react";
-import { navigate, setTheme, usePath, useTheme } from "./lib";
+import { navigate, pageCount, pageRanges, setTheme, usePath, useTheme } from "./lib";
 
 const P: Record<string, ReactNode> = {
   logo: (<><circle cx="5" cy="12" r="2.5" /><circle cx="19" cy="6" r="2.5" /><circle cx="19" cy="18" r="2.5" /><path d="M7.5 12h4l5-6M11.5 12l5 6" /></>),
@@ -16,7 +16,9 @@ const P: Record<string, ReactNode> = {
   fold: (<><path d="M4 12a8 8 0 1 0 3-6.2" /><path d="M4 4v4h4" /></>),
   reduce: <path d="M4 5l8 7-8 7M12 12h8" />,
   filter: <path d="M3 5h18l-7 8v6l-4-2v-4z" />,
-  gate: <path d="M3 12h7M10 12l5-6h6M10 12l5 6h6" />,
+  switch: <path d="M3 12h7M10 12l5-6h6M10 12l5 6h6" />,
+  up: <path d="M12 19V5M6 11l6-6 6 6" />,
+  down: <path d="M12 5v14M6 13l6 6 6-6" />,
   flag: <path d="M5 21V4h11l-2 4 2 4H5" />,
   warn: (<><path d="M12 3l10 18H2z" /><path d="M12 10v4M12 17.5v.5" /></>),
   x: <path d="M6 6l12 12M18 6L6 18" />,
@@ -38,6 +40,18 @@ export function Icon({ name, size = 14, color = "currentColor", width = 2 }: { n
       strokeLinecap="round" strokeLinejoin="round" style={{ flex: "0 0 auto", color }}>
       {P[name]}
     </svg>
+  );
+}
+
+/** Where a switch that sorts each page sent the pages: every path, how many pages went there, and which.
+ *  `note` adds a few words to a path, for example that nothing is connected to it. */
+export function PathPages({ paths, note }: { paths: { id: string; name: string; items: number | null; pages: number[] | null }[]; note?: (id: string, items: number) => string }) {
+  return (
+    <ul>
+      {paths.map((x) => (
+        <li key={x.id}><b>{x.name}</b>: {pageCount(x.items || 0)}{x.pages?.length ? <> (<span className="pg">{pageRanges(x.pages)}</span>)</> : null}{note?.(x.id, x.items || 0) || ""}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -83,8 +97,9 @@ export function TopBar({ crumbs, title, badge, children, middle, pinned }: {
   );
 }
 
-export function Modal({ title, children, onClose, wide }: {
-  title: string; children: ReactNode; onClose: () => void; wide?: boolean;
+export function Modal({ title, children, onClose, wide, aside }: {
+  /** aside: sits in the lower left corner and leaves the screen behind it visible and usable. */
+  title: string; children: ReactNode; onClose: () => void; wide?: boolean; aside?: boolean;
 }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -92,8 +107,8 @@ export function Modal({ title, children, onClose, wide }: {
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={"modal" + (wide ? " wide" : "")} role="dialog" aria-modal="true" aria-label={title}>
+    <div className={"scrim" + (aside ? " aside" : "")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={"modal" + (wide ? " wide" : "")} role="dialog" aria-modal={aside ? undefined : "true"} aria-label={title}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <h2>{title}</h2>
           <button className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button>

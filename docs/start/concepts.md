@@ -15,7 +15,7 @@ word up.
 - [Items](#items)
 - [Instruction](#instruction)
 - [Reference](#reference)
-- [Gate](#gate)
+- [Switch](#switch)
 - [Value input](#value-input)
 - [Output](#output)
 - [Versions and publishing](#versions-and-publishing)
@@ -78,13 +78,14 @@ A step that checks each invoice page against the purchase order has the invoice 
 a reference.
 More: [Several files in one flow](../guide/several-files.md).
 
-## Gate
+## Switch
 
-A **gate** is a block that sends a flow one of two ways. It tests one rule on the result of the step before
-it, for example "urgency equals URGENT". When the rule is met, the steps on its **If** exit run. When it is not,
-the steps on its **Otherwise** exit run. A gate makes no model call, and the steps on the exit not taken make
-none either.
-More: [Gates](../guide/gates.md).
+A **switch** is a block that sends data down one of several paths. Each path has a name and one rule, for
+example "urgency equals URGENT". The paths are tested in order and the first whose rule is met wins. What
+meets no rule goes down the last path, **Everything else**. A switch decides once for the whole file, or it
+sorts each page by itself. It makes no model call, and the steps on a path that received nothing make none
+either.
+More: [Switches](../guide/switches.md).
 
 ## Value input
 

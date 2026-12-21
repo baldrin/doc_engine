@@ -32,7 +32,7 @@ For people who build and run flows in the browser.
   [Results](guide/results-screen.md)
 - **Building blocks:** [Instructions: Map, Reduce, Filter](guide/instructions.md) · [Steps](guide/steps.md) ·
   [Several files in one flow](guide/several-files.md) · [Page selection](guide/page-selection.md) ·
-  [Gates](guide/gates.md) ·
+  [Switches](guide/switches.md) ·
   [Value inputs](guide/value-inputs.md) ·
   [File types](guide/file-types.md)
 - **Running and sharing:** [Test runs](guide/test-runs.md) · [Publishing a flow](guide/publishing.md)

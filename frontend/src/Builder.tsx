@@ -2,12 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   Background, BackgroundVariant, BaseEdge, Connection, Edge, EdgeLabelRenderer, EdgeProps, getBezierPath, Handle,
   MarkerType, MiniMap, Node, NodeProps, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState,
-  useReactFlow, useViewport,
+  useReactFlow, useUpdateNodeInternals, useViewport,
 } from "@xyflow/react";
 import {
-  api, ApiError, AppConfig, defaultStep, Doc, EdgeData, Estimate, EXIT_LABEL, EXIT_TOP, Field, Flow, fmtCost, fmtInt, fmtK, GATE_EXITS,
-  GateData, GateExit, Graph, INSTRUCTION_COLOR, Instruction, isRef, modelLabel, navigate, Problem, Rule, ruleText, ruleValues,
-  StepData, uid, useConfig, docSize, UPLOAD_ACCEPT, inputsFor, placeholder, placeholdersIn, renamePlaceholder, ValueInput, valueKey,
+  aboutCost, api, ApiError, AppConfig, costWords, defaultStep, Doc, EdgeData, ELSE, ELSE_NAME, Estimate, Field, Flow, fmtCost, fmtInt, fmtK,
+  Graph, INSTRUCTION_COLOR, Instruction, isRef, modelLabel, modeWords, navigate, Problem, Rule, ruleText, ruleValues,
+  StepData, SwitchData, SwitchPath, switchExits, switchRuleValues, uid, useConfig, docSize, UPLOAD_ACCEPT, inputsFor, placeholder,
+  placeholdersIn, renamePlaceholder, ValueInput, valueKey,
 } from "./lib";
 import ApiPanel from "./ApiPanel";
 import { Icon, Link, Modal, toast, TopBar } from "./ui";
@@ -27,9 +28,11 @@ interface Ctx {
   multi: boolean;
   selectedEdge: string | null;
   nodeTitle: (id: string) => string;
+  /** The name of the path a line leaves a switch by. */
+  exitName: (switchId: string, exit: string) => string;
 }
 const DUP_KEY = /Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘ D" : "Ctrl D";
-const BuilderCtx = createContext<Ctx>({ cfg: null, problems: [], estimate: null, docFor: () => null, multi: false, selectedEdge: null, cacheable: {}, nodeTitle: () => "" });
+const BuilderCtx = createContext<Ctx>({ cfg: null, problems: [], estimate: null, docFor: () => null, multi: false, selectedEdge: null, cacheable: {}, nodeTitle: () => "", exitName: () => "" });
 
 type FNode = Node<any>;
 type FEdge = Edge<EdgeData>;
@@ -38,7 +41,7 @@ function toRF(graph: Graph): { nodes: FNode[]; edges: FEdge[] } {
   return {
     // A graph written by hand or by a script may leave a block's place out. Such a block is put at the corner.
     nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, position: n.position && Number.isFinite(n.position.x) && Number.isFinite(n.position.y) ? n.position : { x: 0, y: 0 }, data: n.data || {} })),
-    // A line that leaves a gate starts at the dot of its exit.
+    // A line that leaves a switch starts at the dot of its path.
     edges: graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.data?.exit || null, type: "flow", data: e.data || {} })),
   };
 }
@@ -96,44 +99,63 @@ function FlowNode({ id, type, data, selected }: NodeProps<FNode>) {
     </div>
   );
 }
-/** The gate: one line in on the left, an If dot and an Otherwise dot on the right. */
-function GateNode({ id, data, selected }: NodeProps<FNode>) {
+/** The switch: one line in on the left and, down the right, a dot for each path in the order they are tested,
+ *  then one for Everything else. How it decides is written on its face. */
+function SwitchNode({ id, data, selected }: NodeProps<FNode>) {
   const { problems } = useContext(BuilderCtx);
+  const updateInternals = useUpdateNodeInternals();
   const mine = problems.filter((p) => p.node_id === id && p.level === "error");
-  const d = data as GateData;
-  const cls = ["fnode", "t-gate", selected ? "selected" : "", mine.length && !selected ? "problem" : ""].join(" ");
-  const short = mine[0]?.message.replace(d.title || "", "").trim().replace(/^[:,]?\s*/, "");
+  const d = data as SwitchData;
+  const exits = switchExits(d);
+  const paths = new Map((Array.isArray(d.paths) ? d.paths : []).map((p) => [p.id, p]));
+  const item = d.mode === "item";
+  const cls = ["fnode", "t-switch", selected ? "selected" : "", mine.length && !selected ? "problem" : ""].join(" ");
+  // A message that starts with the switch's name is shown without it. One that names a path first is shown whole.
+  const first = mine[0]?.message || "";
+  const short = d.title && first.startsWith(d.title) ? first.slice(d.title.length).trim().replace(/^[:,]?\s*/, "") : first;
+  // The dots move when a path is added, removed or moved, and when the block grows. The lines are then drawn
+  // again from where the dots now are.
+  const layout = `${exits.map((x) => x.id).join("|")}|${d.title}|${mine[0]?.message || ""}|${selected}`;
+  useEffect(() => { updateInternals(id); }, [id, layout, updateInternals]);
   return (
     <div className={cls}>
       <Handle type="target" position={Position.Left} className="port" />
       <div className="kind">
-        <span><Icon name="gate" />{selected ? "GATE · SELECTED" : "GATE"}</span>
+        <span><Icon name="switch" />{selected ? "SWITCH · SELECTED" : "SWITCH"}</span>
         {mine.length ? <span role="img" aria-label={mine[0].message}><Icon name="warn" size={16} color="var(--warn-text)" /></span> : null}
       </div>
       <span className="name">{d.title}</span>
-      {mine.length ? <span className="needs">{short ? short[0].toUpperCase() + short.slice(1) : mine[0].message}</span>
-        : <span className="rule">{d.over === "all" ? "every result: " : ""}{ruleText(d.rule)}</span>}
-      {GATE_EXITS.map((x) => (
-        <span key={x}>
-          <span className="gate-exit" style={{ top: EXIT_TOP[x] }}>{EXIT_LABEL[x].toUpperCase()}</span>
-          <Handle id={x} type="source" position={Position.Right} className="port exit" style={{ top: EXIT_TOP[x] }} />
-        </span>
-      ))}
+      {mine.length ? <span className="needs">{short ? short[0].toUpperCase() + short.slice(1) : mine[0].message}</span> : null}
+      <div className="chips">
+        <span className="chip" title={item ? "Each page is tested by itself and goes down one path" : "Decides once: everything goes down one path"}>{modeWords(d)[0].toUpperCase() + modeWords(d).slice(1)}</span>
+      </div>
+      <div className="sw-paths">
+        {exits.map((x) => {
+          const p = paths.get(x.id);
+          const tip = x.id === ELSE ? "Everything else: what no path's rule matched" : `${x.name}: ${!item && p?.over === "all" ? "every result: " : ""}${ruleText(p?.rule)}`;
+          return (
+            <div key={x.id} className={"sw-path" + (x.id === ELSE ? " else" : "")} title={tip}>
+              <span>{x.name || "No name"}</span>
+              <Handle id={x.id} type="source" position={Position.Right} className="port exit" />
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
-const nodeTypes = { source: FlowNode, step: FlowNode, output: FlowNode, gate: GateNode };
+const nodeTypes = { source: FlowNode, step: FlowNode, output: FlowNode, switch: SwitchNode };
 
-function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd, target }: EdgeProps<FEdge>) {
-  const { estimate, selectedEdge } = useContext(BuilderCtx);
+function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd, source, target }: EdgeProps<FEdge>) {
+  const { estimate, selectedEdge, exitName } = useContext(BuilderCtx);
   const { setEdges, setNodes } = useReactFlow();
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   const ref = data?.role === "reference";
   const ins = ref ? undefined : data?.instruction;
   const per = estimate?.per_node?.[target];
   const color = INSTRUCTION_COLOR[ref ? "reference" : ins || "none"];
-  // A line that leaves a gate says which exit it leaves by, then reads as any other line.
-  const exit = data?.exit && !ref ? `${EXIT_LABEL[data.exit] || data.exit} · ` : "";
+  // A line that leaves a switch names the path it leaves by, then reads as any other line.
+  const exit = data?.exit && !ref ? `${exitName(source, data.exit)} · ` : "";
   let title = "", sub = "";
   if (ref) {
     title = "Reference";
@@ -147,7 +169,8 @@ function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
   } else if (ins === "filter") {
     title = "Filter";
     const v = data?.rule?.value ? String(data.rule.value) : ruleText(data?.rule);
-    sub = per ? `${v} · ${fmtInt(per.items_in)} → ${per.learned || !estimate?.assumed_filter_ratio ? "" : "~"}${fmtInt(per.items_kept)}` : v;
+    const read = data?.read === "windows" ? ` · windows of ${data?.window ?? 1}` : data?.read === "all" ? " · all at once" : "";
+    sub = (per ? `${v} · ${fmtInt(per.items_in)} → ${per.learned || !estimate?.assumed_filter_ratio ? "" : "~"}${fmtInt(per.items_kept)}` : v) + read;
   }
   // The chip is not part of the line's own click area, so selecting it must also let go of a selected block:
   // otherwise Delete would remove that block too, and the panel would stay on it.
@@ -163,7 +186,7 @@ function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
         {ins || ref ? (
           <button className={"edge-chip nodrag nopan" + (selectedEdge === id ? " on" : "")} onClick={select}
             style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, borderColor: color.line }}>
-            <span className="t" style={{ color: color.text }}>{exit ? <span style={{ color: "var(--ins-gate)" }}>{exit}</span> : null}{title}</span>
+            <span className="t" style={{ color: color.text }}>{exit ? <span style={{ color: "var(--ins-switch)" }}>{exit}</span> : null}{title}</span>
             <span className="s">{sub}</span>
           </button>
         ) : per ? (
@@ -179,9 +202,10 @@ const edgeTypes = { flow: FlowEdge };
 
 // ---------------------------------------------------------------- library
 
-const TEMPLATES: Record<string, () => { type: "source" | "step" | "output" | "gate"; data: any }> = {
+const newPath = (name: string): SwitchPath => ({ id: uid("p"), name, rule: { field: "", op: "equals", value: "" }, over: "any" });
+const TEMPLATES: Record<string, () => { type: "source" | "step" | "output" | "switch"; data: any }> = {
   source: () => ({ type: "source", data: { title: "File", kind: "single" } }),
-  gate: () => ({ type: "gate", data: { title: "Gate", rule: { field: "", op: "equals", value: "" }, over: "any" } as GateData }),
+  switch: () => ({ type: "switch", data: { title: "Switch", mode: "document", paths: [newPath("Path 1")] } as SwitchData }),
   blank: () => ({ type: "step", data: defaultStep("New step") }),
   classify: () => ({
     type: "step",
@@ -239,7 +263,7 @@ function Library({ onAdd, onInstruction, activeIns, canSetIns }: {
         {ins("reduce", "reduce", "Reduce", "Many in, exactly one out")}
         {ins("filter", "filter", "Filter", "Keep items that match a rule")}
       </div>
-      <div className="lib-group"><span className="caps">Branching</span>{item("gate", "gate", "Gate: If / Otherwise")}</div>
+      <div className="lib-group"><span className="caps">Branching</span>{item("switch", "switch", "Switch: one of several paths")}</div>
       <div className="lib-group"><span className="caps">Output</span>{item("output", "flag", "Output")}</div>
       <p className="hint">Drag a block onto the canvas, or press <kbd>/</kbd> to add one.</p>
     </aside>
@@ -279,7 +303,7 @@ function SchemaEditor({ fields, onChange, cfg }: { fields: Field[]; onChange: (f
 }
 
 /** The parts of a rule: a field of the step it reads, a comparison and a value. One editor for a Filter's rule
-    and for a gate's rule. */
+    and for the rule of each path of a switch. */
 function RuleEditor({ rule, fields, cfg, named, onChange }: {
   rule: Rule | undefined; fields: Field[]; cfg: AppConfig | null; named: ValueInput[]; onChange: (rule: Rule) => void;
 }) {
@@ -318,56 +342,99 @@ function RuleEditor({ rule, fields, cfg, named, onChange }: {
 }
 
 interface RefInfo { id: string; title: string; fromSource: boolean }
-/** The gate a step's input leaves, when it has one: the gate's name and the exit the line leaves by. */
-interface ViaGate { title: string; exit?: GateExit }
+/** The switch a step's input leaves, when it has one: its name, how it decides, its paths, and the path the line leaves by. */
+interface ViaSwitch { title: string; item: boolean; exit?: string; exits: { id: string; name: string }[] }
 
-/** The panel for a gate: its name, the step it tests, its rule, and what is on each exit. */
-function GatePanel({ node, tested, exits, cfg, inputs, update, onDone, estimate, titleRef }: {
-  node: FNode; tested: FNode | null; exits: Record<GateExit, string[]>; cfg: AppConfig | null; inputs: ValueInput[];
-  update: (patch: Partial<GateData>) => void; onDone: () => void; estimate: Estimate | null; titleRef: React.RefObject<HTMLInputElement>;
+/** The panel for a switch: its name, how it decides, its paths in the order they are tested, and where each leads. */
+function SwitchPanel({ node, tested, leads, cfg, inputs, update, removePath, onDone, estimate, titleRef }: {
+  node: FNode; tested: FNode | null; leads: Record<string, string[]>; cfg: AppConfig | null; inputs: ValueInput[];
+  update: (patch: Partial<SwitchData>) => void; removePath: (pathId: string) => void; onDone: () => void;
+  estimate: Estimate | null; titleRef: React.RefObject<HTMLInputElement>;
 }) {
-  const d = node.data as GateData;
+  const d = node.data as SwitchData;
+  const paths: SwitchPath[] = Array.isArray(d.paths) ? d.paths : [];
+  const item = d.mode === "item";
   const out = tested?.type === "step" ? (tested.data as StepData).output : undefined;
   const hasSchema = out?.type === "schema";
   const fields: Field[] = hasSchema ? (out!.fields || []).filter((f) => f.type !== "table") : [];
   const named = inputs.filter((i) => i.name.trim());
   const per = estimate?.per_node?.[node.id];
   const who = tested?.data.title || "the step before it";
+  const setPath = (i: number, patch: Partial<SwitchPath>) => update({ paths: paths.map((p, k) => (k === i ? { ...p, ...patch } : p)) });
+  const move = (i: number, by: number) => {
+    const next = [...paths];
+    const [p] = next.splice(i, 1);
+    next.splice(i + by, 0, p);
+    update({ paths: next });
+  };
+  const add = () => {
+    const taken = new Set(paths.map((p) => valueKey(p.name)));
+    let k = paths.length + 1;
+    while (taken.has(`path ${k}`)) k++;
+    update({ paths: [...paths, newPath(`Path ${k}`)] });
+  };
+  // Where a path leads, and what it would cost for the chosen file.
+  const leadsTo = (id: string) => {
+    const to = leads[id] || [];
+    const cost = per?.exit_cost && id in per.exit_cost ? ` ${aboutCost(per.exit_cost[id])[0].toUpperCase() + aboutCost(per.exit_cost[id]).slice(1)} for this file${per.counted_exit === id ? ", the one the estimate counts" : ""}.` : "";
+    return <span className="path-leads">{to.length ? <>Leads to <b>{to.join(", ")}</b>.</> : "No step on this path: nothing runs behind it."}{cost}</span>;
+  };
   return (
     <>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span className="caps">Gate</span>
-        <input ref={titleRef} className="title-input" style={{ fontSize: 20, maxWidth: "100%" }} aria-label="Gate name" value={d.title}
+        <span className="caps">Switch</span>
+        <input ref={titleRef} className="title-input" style={{ fontSize: 20, maxWidth: "100%" }} aria-label="Switch name" value={d.title}
           onChange={(e) => update({ title: e.target.value })} />
-        <span className="sub">{tested ? `Tests the result of ${who}, then hands its data on by one exit` : "Not connected yet"}</span>
+        <span className="sub">{tested ? `Tests the result of ${who}, then sends its data down one path` : "Not connected yet"}</span>
       </div>
-      {!tested ? <p className="empty">Connect a step with a schema output to this gate. The rule tests a field of that step's result.</p>
-        : tested.type !== "step" ? <p className="hint" style={{ color: "var(--warn-text)" }}>A gate comes after a step with a schema output. {who} is not a step.</p>
-        : !hasSchema ? <p className="hint" style={{ color: "var(--warn-text)" }}>{who} needs a schema output for the rule to read. It has a text output now.</p> : null}
+      {!tested ? <p className="empty">Connect a step with a schema output to this switch. The rules test a field of that step's result.</p>
+        : tested.type !== "step" ? <p className="hint" style={{ color: "var(--warn-text)" }}>A switch comes after a step with a schema output. {who} is not a step.</p>
+        : !hasSchema ? <p className="hint" style={{ color: "var(--warn-text)" }}>{who} needs a schema output for the rules to read. It has a text output now.</p> : null}
       <div className="field">
-        <span className="label">Take the If exit when</span>
-        <RuleEditor rule={d.rule} fields={fields} cfg={cfg} named={named} onChange={(rule) => update({ rule })} />
-      </div>
-      <div className="field">
-        <span className="label">When {who} gave several results</span>
-        <div className="seg" role="group" aria-label="When the step before the gate gave several results">
-          <button aria-pressed={d.over !== "all"} onClick={() => update({ over: "any" })}>Any result</button>
-          <button aria-pressed={d.over === "all"} onClick={() => update({ over: "all" })}>Every result</button>
+        <span className="label">Decides for</span>
+        <div className="seg" role="group" aria-label="Decides for the whole document or for each page">
+          <button aria-pressed={!item} onClick={() => update({ mode: "document" })}>Whole document</button>
+          <button aria-pressed={item} onClick={() => update({ mode: "item" })}>Each page</button>
         </div>
-        <p className="hint">{d.over === "all" ? "If is taken only when every result matches the rule." : "If is taken when at least one result matches the rule."} Otherwise is always the opposite. The two differ only when {who} made several calls, one per page for example.</p>
+        <p className="hint">{item
+          ? `Each page is tested by itself and goes down one path, so several paths can run in one run. ${who} must read one page per call.`
+          : `Decides once for the run. Everything ${who} produced goes down one path.`}</p>
       </div>
       <div className="field">
-        <span className="label">Exits</span>
-        {GATE_EXITS.map((x) => (
-          <div className="ref-row" key={x}>
-            <span className="who"><Icon name="gate" size={15} /><span>{EXIT_LABEL[x]}</span></span>
-            <span className="what" title={exits[x].join(", ")}>{exits[x].length ? exits[x].join(", ") : "No step: nothing runs on this side"}</span>
+        <span className="label">Paths</span>
+        <p className="hint" style={{ marginBottom: 6 }}>Tested from the top. The first path whose rule is met wins.</p>
+        {paths.map((p, i) => (
+          <div className="path-card" key={p.id || i}>
+            <div className="path-head">
+              <span className="ord">{i + 1}</span>
+              <input className="input" aria-label={`Name of path ${i + 1}`} placeholder="Path name" value={p.name ?? ""} onChange={(e) => setPath(i, { name: e.target.value })} />
+              <button className="icon-btn" aria-label={`Move ${p.name || "this path"} up`} title="Test this path earlier" disabled={i === 0} onClick={() => move(i, -1)}><Icon name="up" /></button>
+              <button className="icon-btn" aria-label={`Move ${p.name || "this path"} down`} title="Test this path later" disabled={i === paths.length - 1} onClick={() => move(i, 1)}><Icon name="down" /></button>
+              <button className="icon-btn" aria-label={`Delete the path ${p.name || i + 1}`} title="Delete this path and the lines that leave by it" onClick={() => removePath(p.id)}><Icon name="trash" /></button>
+            </div>
+            <RuleEditor rule={p.rule} fields={fields} cfg={cfg} named={named} onChange={(rule) => setPath(i, { rule })} />
+            {!item ? (
+              <div className="seg" role="group" aria-label={`When ${who} gave several results, for the path ${p.name}`}>
+                <button aria-pressed={p.over !== "all"} title="The rule is met when at least one result matches" onClick={() => setPath(i, { over: "any" })}>Any result</button>
+                <button aria-pressed={p.over === "all"} title="The rule is met only when every result matches" onClick={() => setPath(i, { over: "all" })}>Every result</button>
+              </div>
+            ) : null}
+            {leadsTo(p.id)}
           </div>
         ))}
-        <p className="hint">Drag from an exit's dot to a step. The step receives the data of {who}, exactly as if it were connected to it directly, and the line has its own instruction. An exit may lead to several steps, or to none.</p>
+        <button className="btn small" style={{ alignSelf: "flex-start", borderStyle: "dashed", margin: "6px 0" }} onClick={add}>+ Add path</button>
+        <div className="path-card else">
+          <div className="path-head"><span className="ord">{paths.length + 1}</span><strong style={{ gridColumn: "2 / -1", fontSize: 13 }}>{ELSE_NAME}</strong></div>
+          <span className="path-leads">Always the last path. It takes {item ? "every page that met no rule above" : "the document when no rule above is met"}.</span>
+          {leadsTo(ELSE)}
+        </div>
+        {!item ? <p className="hint">Any result or Every result matters only when {who} made several calls, one per page for example. With Any result, one match is enough. With Every result, all must match.</p> : null}
+        <p className="hint">Drag from a path's dot on the block to a step. The step receives the data of {who}, exactly as if it were connected to it directly, and the line has its own instruction. A path may lead to several steps, or to none.</p>
       </div>
-      <p className="hint">A gate makes no model call and costs nothing. Exactly one exit runs. Steps behind the other exit are reported as not run, with the reason. If {who} did not run or gave no result, neither exit runs.</p>
-      {per?.exit_cost ? <p className="hint">Estimate for this file: If about {fmtCost(per.exit_cost.if)}, Otherwise about {fmtCost(per.exit_cost.otherwise)}. The flow's estimate counts {EXIT_LABEL[per.counted_exit]}, the dearer one.</p> : null}
+      <p className="hint">A switch makes no model call and costs nothing. {item
+        ? "Every page goes down exactly one path. Steps behind a path that received no pages are reported as not run, with the reason."
+        : "Exactly one path is taken. Steps behind the other paths are reported as not run, with the reason."} If {who} did not run or gave no result, no path is taken.</p>
+      {per?.exit_cost ? <p className="hint">{item ? "Each path is priced as if every page went down it. " : ""}The flow's estimate counts the dearest path{per.counted_exit ? `, ${switchExits(d).find((x) => x.id === per.counted_exit)?.name || per.counted_exit}` : ""}.</p> : null}
       <div style={{ display: "flex", gap: 8, marginTop: "auto", flexWrap: "wrap" }}>
         <button className="btn primary" style={{ flex: "1 1 120px", justifyContent: "center", height: 38 }} onClick={onDone}>Done</button>
       </div>
@@ -376,7 +443,7 @@ function GatePanel({ node, tested, exits, cfg, inputs, update, onDone, estimate,
 }
 
 function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg, tab, setTab, update, updateEdge, onTest, onDone, estimate, titleRef, inputs, onManageInputs, onViewOutputs }: {
-  via: ViaGate | null;
+  via: ViaSwitch | null;
   inputs: ValueInput[]; onManageInputs: () => void; onViewOutputs: () => void;
   node: FNode; inEdge: FEdge | null; upstream: FNode | null; cfg: AppConfig | null; tab: string; setTab: (t: string) => void;
   refs: RefInfo[]; setRole: (edgeId: string, role: "material" | "reference") => void; removeEdge: (edgeId: string) => void;
@@ -393,9 +460,10 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
   // Whether the static prompt is long enough to be cached: the server's answer, by the planner's own rule.
   const cacheable = !!useContext(BuilderCtx).cacheable[node.id];
   const upFields: Field[] = upstream?.type === "step" ? (upstream.data.output?.fields || []) : [];
+  const read = ins === "filter" && (ed.read === "windows" || ed.read === "all") ? ed.read : "each";
   const receives = !inEdge ? "Not connected yet"
     : ins === "reduce" ? `Receives ${per ? fmtInt(per.items_in) : "all"} ${fromSource ? "pages" : "outputs"} through Reduce`
-    : ins === "filter" ? `Receives the items that pass the filter${per ? ` (about ${fmtInt(per.items_kept)})` : ""}`
+    : ins === "filter" ? `Receives the items that pass the filter${per ? ` (about ${fmtInt(per.items_kept)})` : ""}, ${read === "windows" ? `in windows of ${ed.window ?? 1}` : read === "all" ? "all at once" : "one at a time"}`
     : (ed.window ?? 1) === 1 ? `Receives one ${fromSource ? "page" : "item"} at a time through Map`
     : `Receives windows of ${ed.window} ${fromSource ? "pages" : "items"} through Map`;
   // Inserting a flow input: {{Name}} goes in at the cursor of the prompt block last worked in.
@@ -540,15 +608,18 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
           <>
             <div className="ref-row">
               <span className="who" title={upstream?.data.title}><Icon name={fromSource ? "doc" : "step"} size={15} /><span>{upstream?.data.title || "Input"}</span></span>
-              <span className="what">{via ? "Works through this, by way of the gate" : "Works through this"}</span>
+              <span className="what">{via ? "Works through this, by way of the switch" : "Works through this"}</span>
             </div>
             {via ? (
               <div className="field">
-                <span className="label">Leaves {via.title} by</span>
-                <div className="seg" role="group" aria-label="The exit this line leaves the gate by">
-                  {GATE_EXITS.map((x) => <button key={x} aria-pressed={via.exit === x} onClick={() => updateEdge({ exit: x })}>{EXIT_LABEL[x]}</button>)}
-                </div>
-                <p className="hint">This step runs only when {via.title} takes this exit. It then receives the data of {upstream?.data.title || "the step before the gate"}, exactly as if it were connected to that step directly.</p>
+                <label htmlFor="e-exit">Leaves {via.title} by the path</label>
+                <select id="e-exit" className="select" value={via.exits.some((x) => x.id === via.exit) ? via.exit : ""} onChange={(e) => e.target.value && updateEdge({ exit: e.target.value })}>
+                  {via.exits.some((x) => x.id === via.exit) ? null : <option value="">Choose a path</option>}
+                  {via.exits.map((x) => <option key={x.id} value={x.id}>{x.name || "No name"}</option>)}
+                </select>
+                <p className="hint">{via.item
+                  ? `This step runs on the pages ${via.title} sends down this path, and only when there are some. It receives them from ${upstream?.data.title || "the step before the switch"}, as if it were connected to that step directly.`
+                  : `This step runs only when ${via.title} takes this path. It then receives the data of ${upstream?.data.title || "the step before the switch"}, exactly as if it were connected to that step directly.`}</p>
               </div>
             ) : null}
             <div className="field">
@@ -562,7 +633,7 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
               </div>
               <p className="hint">{ins === "map" ? "One call per window of consecutive items."
                 : ins === "reduce" ? "One call that receives every item at once."
-                : "Keeps the items whose earlier output matches the rule, then makes one call per kept item."}</p>
+                : "Keeps the items whose earlier output matches the rule. The step then reads what is kept."}</p>
             </div>
             {ins === "map" ? (
               <div className="grid2">
@@ -582,6 +653,27 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
                 {upstream?.type === "step" && upstream.data.output?.type !== "schema" ? (
                   <p className="hint" style={{ color: "var(--warn-text)" }}>{upstream.data.title} needs a schema output for a filter to read.</p>
                 ) : null}
+              </div>
+            ) : null}
+            {ins === "filter" ? (
+              <div className="field">
+                <span className="label">Read what is kept</span>
+                <div className="seg" role="group" aria-label="Read what is kept">
+                  <button aria-pressed={read === "each"} onClick={() => updateEdge({ read: undefined })}>One at a time</button>
+                  <button aria-pressed={read === "windows"} onClick={() => { const w = (ed.window ?? 1) > 1 ? ed.window! : 4; updateEdge({ read: "windows", window: w, overlap: Math.min(ed.overlap ?? 0, w - 1) }); }}>In windows</button>
+                  <button aria-pressed={read === "all"} onClick={() => updateEdge({ read: "all" })}>All at once</button>
+                </div>
+                {read === "windows" ? (
+                  <div className="grid2" style={{ marginTop: 8 }}>
+                    <div className="field"><label htmlFor="e-fwin">Window size</label>
+                      <input id="e-fwin" className="input" type="number" min={1} value={ed.window ?? 1} onChange={(e) => { const w = Math.max(1, Number(e.target.value)); updateEdge({ window: w, overlap: Math.min(ed.overlap ?? 0, w - 1) }); }} /></div>
+                    <div className="field"><label htmlFor="e-fov">Overlap</label>
+                      <input id="e-fov" className="input" type="number" min={0} max={Math.max(0, (ed.window ?? 1) - 1)} value={ed.overlap ?? 0} onChange={(e) => updateEdge({ overlap: Math.min(Math.max(0, Number(e.target.value)), Math.max(0, (ed.window ?? 1) - 1)) })} /></div>
+                  </div>
+                ) : null}
+                <p className="hint">{read === "windows" ? "One call for each window of kept items, in the file's order. Kept items that are not neighbours in the file can share a window, and the model is told which pages are missing."
+                  : read === "all" ? "One call that receives every kept item."
+                  : "One call for each kept item."}</p>
               </div>
             ) : null}
             {!fromSource ? (
@@ -769,14 +861,14 @@ function BuilderInner({ flowId }: { flowId: string }) {
   // Inputs no prompt or rule reads yet, and renaming one wherever it is written.
   const unusedInputs = useMemo(() => {
     const used = new Set<string>();
-    graph.nodes.forEach((n) => (n.type === "gate" ? ruleValues(n.data?.rule) : [n.data?.system, n.data?.instructions]).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k))));
+    graph.nodes.forEach((n) => (n.type === "switch" ? switchRuleValues(n.data) : [n.data?.system, n.data?.instructions]).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k))));
     graph.edges.forEach((e) => { if (e.data?.instruction !== "filter") return; ruleValues(e.data?.rule).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k))); });
     return new Set(inputs.filter((i) => !used.has(valueKey(i.name))).map((i) => i.name));
   }, [graph, inputs]);
   const renameInput = useCallback((from: string, to: string) => {
     if (!from.trim() || !to.trim()) return;
     setNodes((ns) => ns.map((n) => (
-      n.type === "gate" && typeof n.data?.rule?.value === "string" ? { ...n, data: { ...n.data, rule: { ...n.data.rule, value: renamePlaceholder(n.data.rule.value, from, to) } } }
+      n.type === "switch" && Array.isArray(n.data?.paths) ? { ...n, data: { ...n.data, paths: n.data.paths.map((p: SwitchPath) => (typeof p?.rule?.value === "string" ? { ...p, rule: { ...p.rule, value: renamePlaceholder(p.rule.value, from, to) } } : p)) } }
       : n.type !== "step" ? n : { ...n, data: { ...n.data, system: renamePlaceholder(n.data.system, from, to), instructions: renamePlaceholder(n.data.instructions, from, to) } })));
     setEdges((es) => es.map((e) => (typeof e.data?.rule?.value !== "string" ? e : { ...e, data: { ...e.data, rule: { ...e.data.rule!, value: renamePlaceholder(e.data.rule!.value, from, to) } } })));
   }, [setNodes, setEdges]);
@@ -878,16 +970,19 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const focusNode = selNode || (selEdge ? nodes.find((n) => n.id === selEdge.target) || null : null);
   // The connection a block works through, and the references beside it.
   const inEdge = focusNode ? edges.find((e) => e.target === focusNode.id && !isRef(e)) || null : null;
-  // The block the input's data comes from. A line that leaves a gate carries the data of the step before the gate,
-  // so that step is the "upstream" for the instruction, the filter's fields and what each call receives.
+  // The block the input's data comes from. A line that leaves a switch carries the data of the step before the
+  // switch, so that step is the "upstream" for the instruction, the filter's fields and what each call receives.
   const before = inEdge ? nodes.find((n) => n.id === inEdge.source) || null : null;
-  const gateBefore = before?.type === "gate" && focusNode?.type !== "gate" ? before : null;
-  const testedBy = (gateId: string) => { const e = edges.find((x) => x.target === gateId && !isRef(x)); return e ? nodes.find((n) => n.id === e.source) || null : null; };
-  const upstream = gateBefore ? testedBy(gateBefore.id) : before;
-  const via: ViaGate | null = gateBefore && inEdge ? { title: gateBefore.data.title || "the gate", exit: inEdge.data?.exit } : null;
-  const gateExits = (gateId: string): Record<GateExit, string[]> => {
-    const of = (x: GateExit) => edges.filter((e) => e.source === gateId && e.data?.exit === x).map((e) => nodes.find((n) => n.id === e.target)?.data.title || "Block");
-    return { if: of("if"), otherwise: of("otherwise") };
+  const switchBefore = before?.type === "switch" && focusNode?.type !== "switch" ? before : null;
+  const testedBy = (switchId: string) => { const e = edges.find((x) => x.target === switchId && !isRef(x)); return e ? nodes.find((n) => n.id === e.source) || null : null; };
+  const upstream = switchBefore ? testedBy(switchBefore.id) : before;
+  const via: ViaSwitch | null = switchBefore && inEdge
+    ? { title: switchBefore.data.title || "the switch", item: switchBefore.data.mode === "item", exit: inEdge.data?.exit, exits: switchExits(switchBefore.data) } : null;
+  // For each path of a switch, the steps its lines lead to.
+  const leadsFrom = (switchId: string): Record<string, string[]> => {
+    const out: Record<string, string[]> = {};
+    for (const e of edges) if (e.source === switchId && e.data?.exit) (out[e.data.exit] ||= []).push(nodes.find((n) => n.id === e.target)?.data.title || "Block");
+    return out;
   };
   const refs: RefInfo[] = focusNode ? edges.filter((e) => e.target === focusNode.id && isRef(e)).map((e) => {
     const s = nodes.find((n) => n.id === e.source);
@@ -904,10 +999,22 @@ function BuilderInner({ flowId }: { flowId: string }) {
       const data: EdgeData = { ...(e.data || {}), ...patch };
       if (patch.instruction === "map") { data.window = data.window ?? 1; data.overlap = data.overlap ?? 0; }
       if (patch.instruction === "filter" && !data.rule) data.rule = { field: "", op: "equals", value: "" };
-      // A line moved to the other exit of its gate is redrawn from that exit's dot.
+      // A line moved to another path of its switch is redrawn from that path's dot.
       return { ...e, data, ...(patch.exit ? { sourceHandle: patch.exit } : {}) };
     }));
   }, [setEdges]);
+
+  // Deleting a path removes the lines that left by it: a line with no path to leave by could not be drawn.
+  const removePath = (switchId: string, pathId: string) => {
+    const sw = nodes.find((n) => n.id === switchId);
+    const paths: SwitchPath[] = Array.isArray(sw?.data?.paths) ? sw!.data.paths : [];
+    const name = paths.find((p) => p.id === pathId)?.name || "path";
+    const gone = edges.filter((e) => e.source === switchId && e.data?.exit === pathId).length;
+    updateNode(switchId, { paths: paths.filter((p) => p.id !== pathId) });
+    if (!gone) return;
+    setEdges((es) => es.filter((e) => !(e.source === switchId && e.data?.exit === pathId)));
+    toast(gone === 1 ? `The path ${name} had one line. It was removed with the path.` : `The path ${name} had ${gone} lines. They were removed with the path.`);
+  };
 
   const asReference = (data?: EdgeData): EdgeData => {
     const { role: _r, was: _w, ...settings } = (data || {}) as any;
@@ -918,11 +1025,11 @@ function BuilderInner({ flowId }: { flowId: string }) {
     setEdges((es) => {
       const me = es.find((e) => e.id === edgeId);
       if (!me) return es;
-      const isGate = (id: string) => nodes.find((n) => n.id === id)?.type === "gate";
+      const isSwitch = (id: string) => nodes.find((n) => n.id === id)?.type === "switch";
       const fromSource = nodes.find((n) => n.id === me.source)?.type === "source";
-      // A gate cannot be a reference: it has no output of its own. When another connection becomes the step's
-      // input, a line that came from a gate's exit is removed.
-      if (role === "material") es = es.filter((e) => e.id === edgeId || e.target !== me.target || isRef(e) || !isGate(e.source));
+      // A switch cannot be a reference: it has no output of its own. When another connection becomes the step's
+      // input, a line that came from a switch's path is removed.
+      if (role === "material") es = es.filter((e) => e.id === edgeId || e.target !== me.target || isRef(e) || !isSwitch(e.source));
       return es.map((e) => {
         if (e.id === edgeId) {
           // A connection turned into a reference keeps its instruction, window and rule aside ("was"), so turning
@@ -948,8 +1055,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
       if (taken.size) t.data.title = `File ${k}`;
     }
     // Clicked (not dropped): put it below the lowest block, under the steps, so it never covers one.
-    const lowest = nodes.reduce((m, n) => Math.max(m, n.position.y), -Infinity);
-    const stepXs = nodes.filter((n) => n.type === (t.type === "output" ? "output" : t.type === "source" ? "source" : "step")).map((n) => n.position.x);      // a gate goes under the steps
+    // A switch grows with its paths, so a block taller than a step pushes the new one further down.
+    const lowest = nodes.reduce((m, n) => Math.max(m, n.position.y + Math.max(0, (n.measured?.height ?? 110) - 110)), -Infinity);
+    const stepXs = nodes.filter((n) => n.type === (t.type === "output" ? "output" : t.type === "source" ? "source" : "step")).map((n) => n.position.x);      // a switch goes under the steps
     const pos = at || (nodes.length
       ? { x: stepXs.length ? Math.min(...stepXs) : 340, y: lowest + 150 }
       : { x: 60, y: 200 });
@@ -970,19 +1078,20 @@ function BuilderInner({ flowId }: { flowId: string }) {
     if (tgt.type === "output" && existing.length) { toast("An output takes one input. Remove it first."); return; }
     if (tgt.type === "output" && src.type !== "step") { toast("An output is fed by a step."); return; }
     if (src.type === "output") { toast("An output is the end of a flow."); return; }
-    // A gate takes one line in, from the step whose result it tests.
-    if (tgt.type === "gate") {
-      if (existing.length) { toast("A gate takes one line in. Remove it first."); return; }
-      if (src.type !== "step") { toast("A gate comes after a step with a schema output: its rule tests a field of that step's result."); return; }
-      if ((src.data as StepData).output?.type !== "schema") toast(`${src.data.title} needs a schema output for the gate's rule to read.`);
+    // A switch takes one line in, from the step whose result it tests.
+    if (tgt.type === "switch") {
+      if (existing.length) { toast("A switch takes one line in. Remove it first."); return; }
+      if (src.type !== "step") { toast("A switch comes after a step with a schema output: its rules test a field of that step's result."); return; }
+      if ((src.data as StepData).output?.type !== "schema") toast(`${src.data.title} needs a schema output for the switch's rules to read.`);
     }
     // A step works through one input. Anything else connected to it is a reference.
     const asRef = tgt.type === "step" && existing.some((e) => !isRef(e));
-    // A line that leaves a gate carries data to a step that works through it. A gate has nothing to reference.
-    const exit = src.type === "gate" ? ((c.sourceHandle === "otherwise" ? "otherwise" : "if") as GateExit) : undefined;
-    if (exit && tgt.type !== "step") { toast("A gate's exit leads to a step. Put a step on the exit, then connect that step onward."); return; }
-    if (exit && asRef) { toast(`${tgt.data.title} already has an input. A step on a gate's exit works through the gate, so remove its input first.`); return; }
-    const data: EdgeData = tgt.type === "output" || tgt.type === "gate" ? {} : asRef ? { role: "reference" }
+    // A line that leaves a switch carries data to a step that works through it. A switch has nothing to reference.
+    // The line leaves by the path whose dot it was drawn from.
+    const exit = src.type === "switch" ? (switchExits(src.data).find((x) => x.id === c.sourceHandle)?.id || ELSE) : undefined;
+    if (exit && tgt.type !== "step") { toast("A switch's path leads to a step. Put a step on the path, then connect that step onward."); return; }
+    if (exit && asRef) { toast(`${tgt.data.title} already has an input. A step on a switch's path works through the switch, so remove its input first.`); return; }
+    const data: EdgeData = tgt.type === "output" || tgt.type === "switch" ? {} : asRef ? { role: "reference" }
       : src.type === "source" ? (docFor(src.id)?.pages === 1 ? { instruction: "map", window: 1, overlap: 0 } : { instruction: "map", window: 4, overlap: 1 })
       : { instruction: "reduce", ...(exit ? { exit } : {}) };
     if (asRef) toast(`${src.data.title} added as a reference for ${tgt.data.title}`);
@@ -1040,6 +1149,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const ctx: Ctx = useMemo(() => ({
     cfg, problems, estimate, docFor, multi, selectedEdge: selEdge?.id || null, cacheable: cacheBy,
     nodeTitle: (id: string) => nodes.find((n) => n.id === id)?.data.title || "",
+    exitName: (switchId: string, exit: string) => switchExits(nodes.find((n) => n.id === switchId)?.data).find((x) => x.id === exit)?.name || "No path",
   }), [cfg, problems, estimate, docFor, multi, selEdge?.id, nodes, cacheBy]);
 
   // One save of the draft. It names the save it follows, unless another is still travelling (only on the way out).
@@ -1254,11 +1364,10 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 </button>
               ) : (
                 <span className="foot-est" title={"Estimated from each step's settings, and from real calls once a step has run. The figures for each step are in the panel on the right when no block is selected."
-                  + (estimate?.gates?.length ? " This flow has a gate: one of its two branches runs, and the estimate counts the dearer one." : "")}>
+                  + (estimate?.switches?.length ? " This flow has a switch: the estimate counts its dearest path, as if everything went down it." : "")}>
                   <span className="k">Estimate</span>
                   {estimate?.error ? <span>could not be worked out for this flow as it is drawn</span> : estimate ? <>
-                    <strong>{estimate.gates?.length ? "at most about" : "about"} {fmtCost(estimate.cost)}</strong><span className="dot">·</span>
-                    {estimate.gates?.length ? <><span>{estimate.gates.length === 1 ? "1 gate" : `${estimate.gates.length} gates`}, dearer branch counted</span><span className="dot">·</span></> : null}
+                    <strong>{costWords(estimate).lead}</strong>{costWords(estimate).tail ? <span>{costWords(estimate).tail}</span> : null}<span className="dot">·</span>
                     <strong>{fmtInt(estimate.calls)} calls</strong><span className="dot">·</span>
                     <strong>~{fmtK(estimate.output_tokens)} output tokens</strong><span className="dot">·</span>
                     {/* A source that selects pages counts only those: the figure then says "selected". */}
@@ -1281,9 +1390,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
                 update={(p) => updateNode(focusNode.id, p)} updateEdge={(p) => inEdge && updateEdge(inEdge.id, p)}
                 onTest={() => setDialog({ kind: "run", only: focusNode.id })}
                 onDone={() => { setNodes((ns) => ns.map((n) => ({ ...n, selected: false }))); setEdges((es) => es.map((e) => ({ ...e, selected: false }))); }} />
-            ) : focusNode?.type === "gate" ? (
-              <GatePanel key={focusNode.id} node={focusNode} tested={upstream} exits={gateExits(focusNode.id)} cfg={cfg} inputs={inputs} estimate={estimate} titleRef={titleRef}
-                update={(p) => updateNode(focusNode.id, p)}
+            ) : focusNode?.type === "switch" ? (
+              <SwitchPanel key={focusNode.id} node={focusNode} tested={upstream} leads={leadsFrom(focusNode.id)} cfg={cfg} inputs={inputs} estimate={estimate} titleRef={titleRef}
+                update={(p) => updateNode(focusNode.id, p)} removePath={(pathId) => removePath(focusNode.id, pathId)}
                 onDone={() => { setNodes((ns) => ns.map((n) => ({ ...n, selected: false }))); setEdges((es) => es.map((e) => ({ ...e, selected: false }))); }} />
             ) : focusNode?.type === "source" ? (
               <>
@@ -1334,7 +1443,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                           const p = estimate.per_node[n.id];
                           return (
                             <tr key={n.id} className="click" onClick={() => select(n.id)} style={p.counted === false ? { opacity: 0.55 } : undefined}
-                              title={p.counted === false ? "On the cheaper branch of a gate: not counted in the total" : undefined}>
+                              title={p.counted === false ? "On a path of a switch that is not its dearest: not counted in the total" : undefined}>
                               <td>{n.data.title}{p.counted === false ? " (not counted)" : ""}</td><td className="num">{fmtInt(p.calls)} call{p.calls === 1 ? "" : "s"}</td><td className="num">{fmtCost(p.cost)}</td>
                             </tr>
                           );
@@ -1343,9 +1452,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                     </table>
                   </div>
                 ) : null}
-                {estimate?.gates?.map((g) => (
-                  <p className="hint" key={g.node_id}>Gate {g.title}: one exit runs. If would cost about {fmtCost(g.if)}, Otherwise about {fmtCost(g.otherwise)}. The estimate counts {EXIT_LABEL[g.counted]}, the dearer one.</p>
-                ))}
+                {estimate?.switches?.map((g) => <SwitchCosts key={g.node_id} g={g} />)}
                 {selectionProblems(estimate).map((m, i) => <p className="hint" key={i} style={{ color: "var(--warn-text)" }}>{m} A run on this file would be refused.</p>)}
                 {estimate?.assumed_filter_ratio ? <p className="hint">Filters are estimated at 25% until the flow has run.</p> : null}
                 {estimate?.warmups ? <p className="hint">Plus {estimate.warmups} cache warm-up call{estimate.warmups === 1 ? "" : "s"}.</p> : null}
@@ -1364,14 +1471,14 @@ function BuilderInner({ flowId }: { flowId: string }) {
               {menu.edge ? (() => {
                 const ed = edges.find((e) => e.id === menu.id);
                 const toStep = ed && nodes.find((x) => x.id === ed.target)?.type === "step";
-                const fromGate = ed && nodes.find((x) => x.id === ed.source)?.type === "gate";
+                const fromSwitch = ed ? nodes.find((x) => x.id === ed.source && x.type === "switch") : undefined;
                 return (
                   <>
                     {toStep && ed && isRef(ed) ? <button className="first" onClick={close(() => setRole(menu.id, "material"))}><span>Use as the step's input</span></button> : null}
-                    {/* A line from a gate's exit cannot become a reference: a gate has no output of its own. */}
-                    {toStep && ed && !isRef(ed) && !fromGate ? <button className="first" onClick={close(() => setRole(menu.id, "reference"))}><span>Use as a reference</span></button> : null}
-                    {toStep && ed && fromGate ? GATE_EXITS.filter((x) => x !== ed.data?.exit).map((x) => (
-                      <button key={x} className="first" onClick={close(() => updateEdge(menu.id, { exit: x }))}><span>Move to the {EXIT_LABEL[x]} exit</span></button>
+                    {/* A line from a switch's path cannot become a reference: a switch has no output of its own. */}
+                    {toStep && ed && !isRef(ed) && !fromSwitch ? <button className="first" onClick={close(() => setRole(menu.id, "reference"))}><span>Use as a reference</span></button> : null}
+                    {toStep && ed && fromSwitch ? switchExits(fromSwitch.data).filter((x) => x.id !== ed.data?.exit).map((x) => (
+                      <button key={x.id} className="first" onClick={close(() => updateEdge(menu.id, { exit: x.id }))}><span>Move to the path {x.name || "with no name"}</span></button>
                     )) : null}
                     <button className="del" onClick={close(() => remove(menu.id, true))}><span>Delete connection</span><span className="k">Del</span></button>
                   </>
@@ -1394,7 +1501,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
         {dialog?.kind === "quick" ? (
           <Modal title="Add a block" onClose={() => setDialog(null)}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              {[["blank", "plus", "Blank step"], ["classify", "bookmark", "Classify page type"], ["summarize", "bookmark", "Summarize window"], ["gate", "gate", "Gate: If / Otherwise"], ["output", "flag", "Output"], ["source", "doc", "File: PDF, image or text"]].map(([k, i, l]) => (
+              {[["blank", "plus", "Blank step"], ["classify", "bookmark", "Classify page type"], ["summarize", "bookmark", "Summarize window"], ["switch", "switch", "Switch: one of several paths"], ["output", "flag", "Output"], ["source", "doc", "File: PDF, image or text"]].map(([k, i, l]) => (
                 <button key={k} className="lib-item" onClick={() => { addBlock(k); setDialog(null); }}><Icon name={i} size={16} />{l}</button>
               ))}
             </div>
@@ -1408,6 +1515,17 @@ function BuilderInner({ flowId }: { flowId: string }) {
         {dialog?.kind === "outputs" ? <LastOutputs flowId={flowId} nodeId={dialog.id} title={nodes.find((n) => n.id === dialog.id)?.data.title} onClose={() => setDialog(null)} /> : null}
       </div>
     </BuilderCtx.Provider>
+  );
+}
+
+/** One switch in the estimate: what each of its paths would cost, and the one the total counts. */
+function SwitchCosts({ g }: { g: NonNullable<Estimate["switches"]>[number] }) {
+  const counted = g.exits.find((x) => x.counted)?.name || "";
+  return (
+    <p className="hint">
+      Switch {g.title}: {g.mode === "item" ? "each page goes down one path, so several paths can run. Each is priced as if every page went down it" : "one path runs"}.
+      {" "}{g.exits.map((x) => `${x.name} ${aboutCost(x.cost)}`).join(", ")}. The estimate counts {counted}, the dearest.
+    </p>
   );
 }
 
@@ -1463,7 +1581,7 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
   const [busy, setBusy] = useState(false);
   const [values, setValues] = useState<Values>(() => loadValues(flow.flow_id));
   // The sources this run reads: all of them, or the ones the tested step depends on.
-  const { sources, needed, gated } = useMemo(() => {
+  const { sources, needed, behindSwitch } = useMemo(() => {
     let keep: Set<string> | null = null;
     if (only) {
       keep = new Set<string>();
@@ -1477,8 +1595,8 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
     }
     return { sources: graph.nodes.filter((n) => n.type === "source" && (!keep || keep.has(n.id))).sort((a, b) => a.position.y - b.position.y),
              needed: inputsFor(graph, keep),
-             // A tested step with a gate somewhere before it runs only when that gate leads to it.
-             gated: !!keep && graph.nodes.some((n) => n.type === "gate" && keep!.has(n.id)) };
+             // A tested step with a switch somewhere before it runs only when that switch sends something its way.
+             behindSwitch: !!keep && graph.nodes.some((n) => n.type === "switch" && keep!.has(n.id)) };
   }, [graph, only]);
   const missing = missingValues(needed, values);
   const chosen = sources.map((n) => docs.find((d) => d.document_id === docBy[n.id]));
@@ -1515,7 +1633,7 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
   };
   return (
     <Modal title={only ? `Test "${onlyTitle}"` : "Test run"} onClose={busy ? () => {} : onClose}>
-      {only ? <p className="hint">Runs the flow up to this step.{gated ? " A gate comes before it: the step runs only if the gate takes the exit that leads to it. Otherwise the run finishes and says the step did not run." : ""}</p> : sources.length > 1 ? <p className="hint">Choose one file for each source.</p> : null}
+      {only ? <p className="hint">Runs the flow up to this step.{behindSwitch ? " A switch comes before it: the step runs only if the switch sends the document, or some pages, down the path that leads to it. Otherwise the run finishes and says the step did not run." : ""}</p> : sources.length > 1 ? <p className="hint">Choose one file for each source.</p> : null}
       {sources.map((n) => (
         <DocPicker key={n.id} label={sources.length > 1 ? n.data.title : "File"} docs={docs} value={docBy[n.id] || ""} onChange={(id) => setDoc(n.id, id)}
           onUploaded={(d) => { addDoc(d); setDoc(n.id, d.document_id); }} />
@@ -1533,11 +1651,11 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
         <Icon name="chart" color="var(--text-2)" /><span>This run:</span>
         <strong>{est ? `${fmtInt(est.calls)} calls` : "…"}</strong><span className="dot">·</span>
         <strong>{est ? `~${fmtK(est.output_tokens)} output tokens` : "…"}</strong><span className="dot">·</span>
-        <strong>{est ? `${est.gates?.length ? "at most about" : "about"} ${fmtCost(est.cost)}` : "…"}</strong>
+        <strong>{est ? costWords(est).lead : "…"}</strong>{est && costWords(est).tail ? <span>{costWords(est).tail}</span> : null}
         {est && Object.values(est.per_node || {}).some((p: any) => p?.selection) ? <><span className="dot">·</span><span>{fmtInt(est.pages)} selected pages</span></> : null}
       </div>
       {selectionProblems(est).map((m, i) => <p className="hint" key={i} style={{ color: "var(--warn-text)" }}>{m} This run would be refused.</p>)}
-      {est?.gates?.length ? <p className="hint">This flow has {est.gates.length === 1 ? "a gate" : `${est.gates.length} gates`}. One branch of a gate runs, and the figures count the dearer one.</p> : null}
+      {est?.switches?.map((g) => <SwitchCosts key={g.node_id} g={g} />)}
       <p className="hint">Calls to {cfg?.gateway || "the gateway"} are billed.</p>
       <div className="foot">
         <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>

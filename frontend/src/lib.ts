@@ -2,14 +2,11 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 // ---------------------------------------------------------------- types
 
-export type NodeType = "source" | "step" | "output" | "gate";
+export type NodeType = "source" | "step" | "output" | "switch";
 export type Instruction = "map" | "reduce" | "filter";
-/** The exits of a gate. A line that leaves a gate carries one of them. */
-export type GateExit = "if" | "otherwise";
-export const GATE_EXITS: GateExit[] = ["if", "otherwise"];
-export const EXIT_LABEL: Record<string, string> = { if: "If", otherwise: "Otherwise" };
-/** Where each exit's dot sits on a gate block, from its top. The same in the builder and on the Run screen. */
-export const EXIT_TOP: Record<GateExit, string> = { if: "34%", otherwise: "70%" };
+/** The last path of every switch. It is never among the switch's own paths, and its id is fixed. */
+export const ELSE = "else";
+export const ELSE_NAME = "Everything else";
 
 export interface Field {
   name: string;
@@ -35,23 +32,51 @@ export interface Rule {
   op: string;
   value?: any;
 }
-/** A gate block: it tests one rule on the result of the step before it and hands that step's data on by one exit. */
-export interface GateData {
-  title: string;
+/** One path of a switch. Its id never changes, so a rename does not break the lines that leave by it. */
+export interface SwitchPath {
+  id: string;
+  name: string;
   rule?: Rule;
-  /** When the step before it gave several results: any of them must match, or every one. */
+  /** Whole-document mode, when the step before the switch gave several results: any must match, or every one. */
   over?: "any" | "all";
 }
+/** A switch block: it sends what the step before it produced down exactly one of its paths. The paths are
+ *  tested from the top and the first whose rule is met wins. "Everything else" is not among them. */
+export interface SwitchData {
+  title: string;
+  /** "document" (also when absent): decides once for the run. "item": sorts each page by itself. */
+  mode?: "document" | "item";
+  paths: SwitchPath[];
+}
+/** Every exit of a switch, in order: its paths, then Everything else. */
+export function switchExits(d: Partial<SwitchData> | null | undefined): { id: string; name: string }[] {
+  const paths = Array.isArray(d?.paths) ? d!.paths : [];
+  return [...paths.map((p) => ({ id: String(p?.id ?? ""), name: String(p?.name ?? "") })), { id: ELSE, name: ELSE_NAME }];
+}
+export const modeWords = (d: Partial<SwitchData> | null | undefined): string => (d?.mode === "item" ? "each page" : "whole document");
+/** What a switch decided in a run. `taken` and `why` are for whole-document mode. A job from before the switch
+ *  block has no counts: `results`, and each path's `items` and `pages`, are null. */
+export interface SwitchRecord {
+  mode: "document" | "item";
+  taken: { id: string; name: string } | null;
+  why: string | null;
+  results: number | null;
+  paths: { id: string; name: string; items: number | null; pages: number[] | null; matched?: number | null }[];
+}
+/** "12 pages", "1 page", "no pages". */
+export const pageCount = (n: number): string => (n === 0 ? "no pages" : `${fmtInt(n)} page${n === 1 ? "" : "s"}`);
 export interface EdgeData {
   /** "material": what the step works through. "reference": sent whole with every call of the step. */
   role?: "material" | "reference";
-  /** On a line that leaves a gate: the exit it leaves by. */
-  exit?: GateExit;
+  /** On a line that leaves a switch: the id of the path it leaves by, or "else". */
+  exit?: string;
   instruction?: Instruction;
   window?: number;
   overlap?: number;
   consume?: "pages" | "outputs" | "both";
   rule?: Rule;
+  /** On a Filter line: how the step reads what was kept. Absent means "each", one call per kept item. */
+  read?: "each" | "windows" | "all";
   [k: string]: unknown;
 }
 export interface GNode {
@@ -156,8 +181,19 @@ export interface Estimate {
   per_node: Record<string, any>;
   /** Set when the figures could not be worked out. They are then all 0 and must not be shown as an estimate. */
   error?: string;
-  /** One exit of a gate runs. The totals count the dearer one; this says which, and what each would cost. */
-  gates?: { node_id: string; title: string; counted: GateExit; if: number; otherwise: number }[];
+  /** The totals count the dearest path of each switch, as if everything went down it. This says which path
+   *  that is, and what each path would cost. */
+  switches?: { node_id: string; title: string; mode: "document" | "item"; counted: string; exits: { id: string; name: string; cost: number; counted: boolean }[] }[];
+}
+/** How an estimate's cost reads. No switch: "about". Whole-document switches only: one path of each runs, so the
+ *  figure is the most a run should cost. A switch that sorts each page can run several paths, so no "at most". */
+/** "about $0.42", or "under $0.01" for a cost too small to give a figure for. */
+export const aboutCost = (n: number): string => (n < 0.01 ? fmtCost(n) : `about ${fmtCost(n)}`);
+export function costWords(est: Estimate): { lead: string; tail: string } {
+  const sw = est.switches || [];
+  if (!sw.length) return { lead: aboutCost(est.cost), tail: "" };
+  if (sw.some((x) => x.mode === "item")) return { lead: aboutCost(est.cost), tail: "if every page takes the dearest path" };
+  return { lead: est.cost < 0.01 ? fmtCost(est.cost) : `at most ${aboutCost(est.cost)}`, tail: "depending on the path taken" };
 }
 export interface JobStep {
   node_id: string;
@@ -171,9 +207,8 @@ export interface JobStep {
   tasks_total: number;
   tasks_done: number;
   skip_reason?: string | null;
-  /** For a gate: the exit it took, and why. */
-  gate_exit?: GateExit | null;
-  gate_why?: string | null;
+  /** For a switch: what it decided, or null while it has not (and when it was skipped or failed). */
+  switch?: SwitchRecord | null;
 }
 export interface EngineEvent {
   event_id: number;
@@ -347,10 +382,26 @@ export const INSTRUCTION_COLOR: Record<string, { line: string; text: string; bri
   none: { line: "#9AA3AE", text: "var(--muted)", bright: "#3DD68C" },
 };
 export const isRef = (e: { data?: EdgeData | null }): boolean => e.data?.role === "reference";
-/** The step whose data a line carries: the block it comes from, or the step before the gate it leaves. */
-export function feederId(edges: { source: string; target: string; data?: EdgeData | null }[], gateIds: Set<string>, e: { source: string }): string {
-  if (!gateIds.has(e.source)) return e.source;
+/** The step whose data a line carries: the block it comes from, or the step before the switch it leaves. */
+export function feederId(edges: { source: string; target: string; data?: EdgeData | null }[], switchIds: Set<string>, e: { source: string }): string {
+  if (!switchIds.has(e.source)) return e.source;
   return edges.find((x) => x.target === e.source && !isRef(x))?.source || e.source;
+}
+/** A graph as the screens read it. A job that ran before the switch block still holds the earlier two-exit
+ *  block in its stored graph: it is read as a switch with one path, "If", as the server reads it (flows.upgrade). */
+export function upgradeGraph<G extends { nodes?: any[]; edges?: any[] } | null | undefined>(graph: G): G {
+  const OLD = "gate";
+  if (!graph || !Array.isArray(graph.nodes) || !graph.nodes.some((n) => n?.type === OLD)) return graph;
+  const old = new Set(graph.nodes.filter((n) => n?.type === OLD).map((n) => n.id));
+  return {
+    ...graph,
+    nodes: graph.nodes.map((n) => {
+      if (n?.type !== OLD) return n;
+      const { rule, over, ...rest } = n.data || {};
+      return { ...n, type: "switch", data: { ...rest, mode: "document", paths: [{ id: "if", name: "If", rule: rule || {}, ...(over ? { over } : {}) }] } };
+    }),
+    edges: (graph.edges || []).map((e) => (old.has(e?.source) && e?.data?.exit === "otherwise" ? { ...e, data: { ...e.data, exit: ELSE } } : e)),
+  };
 }
 
 export function uid(prefix: string): string {
@@ -472,6 +523,11 @@ export function ruleValues(rule?: Rule | null): unknown[] {
   return Array.isArray(v) ? v : [v];
 }
 
+/** The texts of every path's rule value in a switch. */
+export function switchRuleValues(d: Partial<SwitchData> | null | undefined): unknown[] {
+  return (Array.isArray(d?.paths) ? d!.paths : []).flatMap((p) => ruleValues(p?.rule));
+}
+
 /** The declared inputs a run needs: all of them, or only those read by the blocks in `keep` (a step test). */
 export function inputsFor(graph: Graph, keep?: Set<string> | null): ValueInput[] {
   const declared = (graph.inputs || []).filter((i) => i.name.trim());
@@ -480,7 +536,7 @@ export function inputsFor(graph: Graph, keep?: Set<string> | null): ValueInput[]
   for (const n of graph.nodes) {
     if (!keep.has(n.id)) continue;
     if (n.type === "step") [n.data?.system, n.data?.instructions].forEach((t) => placeholdersIn(t).forEach((k) => used.add(k)));
-    if (n.type === "gate") ruleValues(n.data?.rule).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k)));
+    if (n.type === "switch") switchRuleValues(n.data).forEach((t) => placeholdersIn(t).forEach((k) => used.add(k)));
   }
   for (const e of graph.edges) {
     if (!keep.has(e.target) || !keep.has(e.source)) continue;

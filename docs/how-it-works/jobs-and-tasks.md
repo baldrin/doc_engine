@@ -10,7 +10,7 @@ This page follows one job from the moment it is submitted to the moment its resu
 - [Submission](#submission)
 - [Steps become tasks](#steps-become-tasks)
 - [Why tasks are planned one step at a time](#why-tasks-are-planned-one-step-at-a-time)
-- [Gates and steps that do not run](#gates-and-steps-that-do-not-run)
+- [Switches and steps that do not run](#switches-and-steps-that-do-not-run)
 - [Windows](#windows)
 - [References](#references)
 - [Warm-up tasks](#warm-up-tasks)
@@ -56,7 +56,7 @@ A step works through its input by its [instruction](../guide/instructions.md). T
 
 An [item](../glossary.md#item) is anything a step can work on: a page of a file, or the output of one call of an earlier step. A step connected to a source receives pages. A step connected to another step receives that step's outputs, and a Filter step receives the pages its kept items cover.
 
-When a Filter keeps none of the items, the step behind it has nothing to do. It is marked `skipped` at once with no tasks, and with a reason that gives the rule and the count, for example `No results matched category is medical (0 of 16), so Summarize page did not run`. What comes after it is settled as for any skipped step: see [Gates and steps that do not run](#gates-and-steps-that-do-not-run). The job still finishes as `done`.
+When a Filter keeps none of the items, the step behind it has nothing to do. It is marked `skipped` at once with no tasks, and with a reason that gives the rule and the count, for example `No results matched category is medical (0 of 16), so Summarize page did not run`. What comes after it is settled as for any skipped step: see [Switches and steps that do not run](#switches-and-steps-that-do-not-run). The job still finishes as `done`.
 
 Each task records the model, the step's **Max output tokens**, the step's **Expected output tokens per call**, an estimate of its input tokens, and its number in the job's creation order. The expected output and the input estimate are what the [quota ledger](quota-ledger.md) counts when it decides whether the call fits.
 
@@ -72,28 +72,42 @@ Planning happens in the same database transaction that records the last call of 
 
 For the queue this means that a job's later steps join the queue while the job is running, not at the start. [Under heavy load](heavy-load.md) shows what that looks like with ten jobs.
 
-## Gates and steps that do not run
+## Switches and steps that do not run
 
-A [gate](../guide/gates.md) is decided at the same moment a step would be planned: when the step before it is done. It creates no task and makes no call.
+A [switch](../guide/switches.md) is decided at the same moment a step would be planned: when the step before it is done. It creates no task and makes no call.
 
-1. The engine reads the structured results of the step before the gate, one per call of that step.
-2. It tests the gate's rule on each. With **Any result**, the rule is met when at least one matches. With **Every result**, when all match.
-3. It records the exit taken, **If** or **Otherwise**, and the reason in words. The gate is then `done`. The items it hands on are the items of the step before it, unchanged.
-4. Each step on that exit is planned as an ordinary step, from those items, with the instruction and settings of its own line.
-5. Each step on the other exit is marked `skipped`, with a reason that names the gate and the exit it took. No task is created for it.
+1. The engine reads the structured results of the step before the switch, one per call of that step.
+2. A switch that decides for the **whole document** tests its paths in order. A path's rule is met when at least one result matches it, or, when the path is set to **all**, when every result matches. The first path whose rule is met is taken. When none is met, **Everything else** is taken.
+3. A switch that sorts **each page** tests each result by itself. The result's item gets the first path whose rule it meets, or **Everything else**. Each item the switch hands on then carries an `exit`: the id of its path.
+4. The engine records what was decided in `job_steps.switch_result`: the mode, the path taken and the reason in words, and every path with how many items went there and their pages. The switch is then `done`. The items it hands on are the items of the step before it, unchanged.
+5. Each step on a path that received items is planned as an ordinary step, with the instruction and settings of its own line. For the whole document it is planned from all the items. For each page it is planned from the items that carry its path's `exit`, in their original order.
+6. Each step on a path that received nothing is marked `skipped`, with a reason. No task is created for it.
+
+The reason of a skipped step depends on how the switch decides:
+
+| Switch | Reason of a step on a path that received nothing |
+|---|---|
+| Whole document | Names the switch and the path it took, for example `Urgent? took the path Everything else (Decide: route is URGENT was not so)`. |
+| Each page | `No pages went to <path> at <switch>`. Blocks further along say `<step> did not run, because no pages went to <path> at <switch>`. |
+
+A path with no line leads to nothing. A job that ends on such a path is `done`, not `failed`.
+
+When a step on a path of a switch that sorts each page reads several pages in one call, those pages may not be neighbours in the file. The request then says which pages are missing, in the sentence that [page selection](../guide/page-selection.md) uses. The planner decides it for each call from the call's own pages, so a later step that reads the same pages is told too, as is a step behind a Filter.
 
 A skipped step is settled, like a done one, so what comes after it is not left waiting:
 
-- A step or an output that **works through** a skipped step is skipped too, with a reason that leads back to the gate, or to the Filter that kept nothing.
-- A step that only **references** a skipped step is planned as usual. That reference is sent empty. This is how two branches join again.
+- A step or an output that **works through** a skipped step is skipped too, with a reason that leads back to the switch, or to the Filter that kept nothing.
+- A step that only **references** a skipped step is planned as usual. That reference is sent empty. This is how paths join again.
 
-When the step before a gate has no result to test, because it made no calls or did not run, the gate itself is `skipped` and takes neither exit. Every step on both exits is then skipped.
+When the step before a switch has no result to test, because it made no calls or did not run, the switch itself is `skipped` and takes no path. Its reason is `<step> produced no result to test`, or the reason that step did not run. Every step on every path is then skipped, with `<switch> took no path, because <reason>`. The items are not sent down **Everything else**.
 
-When that step fails, the job fails as for any failed step. "Fails" means a real failure after the retries are used up: a connection error every time, a reply cut off at the token limit, a reply that is not valid JSON every time, or a refusal. A gate that had not decided by then is marked `failed`, like every other block that did not finish, and so is every block behind both of its exits. It is not marked `skipped` and it takes no exit. Each of these blocks is given a reason that names the step that failed and its error, for example `Did not run, because Decide failed: Invalid reply: ...`, so the cause can be traced upstream. The reason names the step that really failed, also when that is another step than the one before the gate. `fail_job` does this before it marks the other unfinished blocks `failed`; those carry no reason of their own, and the job's `error` says what happened. A cancelled job is not treated this way: all its unfinished blocks are `cancelled`.
+When that step fails, the job fails as for any failed step. "Fails" means a real failure after the retries are used up: a connection error every time, a reply cut off at the token limit, a reply that is not valid JSON every time, or a refusal. A switch that had not decided by then is marked `failed`, like every other block that did not finish, and so is every block behind its paths. It is not marked `skipped` and it takes no path. Each of these blocks is given a reason that names the step that failed and its error, for example `Did not run, because Decide failed: Invalid reply: ...`, so the cause can be traced upstream. The reason names the step that really failed, also when that is another step than the one before the switch. `fail_job` does this before it marks the other unfinished blocks `failed`; those carry no reason of their own, and the job's `error` says what happened. A cancelled job is not treated this way: all its unfinished blocks are `cancelled`.
 
 A job whose remaining steps are all `done` or `skipped` is `done`.
 
-> **Not yet confirmed:** gates have been tested against the fake gateway only.
+A job submitted with the earlier gate block runs as a job with a switch: the gate becomes a switch for the whole document with one path named **If**, and its Otherwise exit becomes **Everything else**. The job keeps the converted flow.
+
+> **Not yet confirmed:** switches have been tested against the fake gateway only.
 
 ## Windows
 
@@ -142,11 +156,11 @@ A warm-up is a task like any other: it waits in the same queue, is admitted by t
 | `waiting` | None of its tasks has been admitted yet. Its tasks may not exist yet. |
 | `running` | At least one of its tasks, or its warm-up, has been admitted. |
 | `done` | All its tasks are done. Its output items are fixed. |
-| `skipped` | It did not run: it is behind the exit a gate did not take, the Filter into it kept nothing, or what it works through did not run. It has no tasks, and a reason in words. |
-| `failed` | The job failed before this step was done. A gate that had not decided, and each block behind its exits, also holds a reason that names the step that failed. |
+| `skipped` | It did not run: it is behind a path that a switch did not take or sent no items down, the Filter into it kept nothing, or what it works through did not run. It has no tasks, and a reason in words. |
+| `failed` | The job failed before this step was done. A switch that had not decided, and each block behind its paths, also holds a reason that names the step that failed. |
 | `cancelled` | The job was cancelled before this step was done. |
 
-Sources, outputs and gates have rows too. A source is done from the start. An output is done as soon as the step it shows is done, and skipped when that step is skipped. A gate is done when it has taken an exit, skipped when it took neither, and failed when the job failed before it could decide. See [Gates and steps that do not run](#gates-and-steps-that-do-not-run).
+Sources, outputs and switches have rows too. A source is done from the start. An output is done as soon as the step it shows is done, and skipped when that step is skipped. A switch is done when it has decided, skipped when it took no path, and failed when the job failed before it could decide. See [Switches and steps that do not run](#switches-and-steps-that-do-not-run).
 
 ### Task
 

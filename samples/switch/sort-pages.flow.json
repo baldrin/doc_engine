@@ -1,0 +1,262 @@
+{
+  "name": "Medical record summary, sorted by page",
+  "description": "Classifies every page, then a switch sends each page down one path. Medical pages are summarized four at a time. Appeal and denial pages get a note of their own. Every other page goes to Everything else and is left out.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "source",
+        "type": "source",
+        "position": {
+          "x": 40,
+          "y": 220
+        },
+        "data": {
+          "title": "Patient record",
+          "kind": "single",
+          "default_document": "doc_sample_medical_mixed",
+          "pages": "",
+          "pages_caller": true
+        }
+      },
+      {
+        "id": "classify",
+        "type": "step",
+        "position": {
+          "x": 340,
+          "y": 160
+        },
+        "data": {
+          "title": "Classify page",
+          "system": "You sort single pages of a scanned document into one of four categories. The document was sent in as a patient's medical record, but such a file can also hold pages that are not part of the record, and sometimes it is not a medical record at all. You are shown ONE page. Read the whole page, including its title, its letterhead, any table and any handwriting, then choose the one category that describes what the page IS.\n\nThe four categories\n\nmedical\nA page of the patient's clinical record. Examples: a progress note or visit note, a history and physical, a consultation or referral letter between clinicians, a laboratory report, an imaging or pathology report, a medication list, a discharge summary, an operative or procedure note, a nursing note, a therapy note, an immunization record, a vital signs sheet, a problem list, a care plan, a prescription, a clinician's letter that describes the patient's condition or treatment. The cover or index page of a patient record is medical too.\n\nclaim_appeal\nA letter or form that asks a health plan, an insurer or a reviewer to reconsider a claim decision or a coverage decision. It may be written by the patient, a representative or a provider. Typical titles and words: Appeal, Request for Reconsideration, Request for Review, Grievance, Request for an External Review, \"I am writing to appeal\", \"we ask that the denial is overturned\". A continuation page of such a letter is claim_appeal as well.\n\nclaim_denial\nA notice from a health plan, an insurer or a reviewer saying that a claim or a request for coverage was denied, in whole or in part. Typical titles and words: Notice of Adverse Benefit Determination, Denial Notice, Notice of Non-Coverage, Claim Denied, Prior Authorization Denied, an Explanation of Benefits whose purpose on this page is to say that a service was denied and why. A continuation page of such a notice, including the page that explains appeal rights, is claim_denial as well.\n\nother\nA page that is none of the above and carries no clinical information about the patient. Examples: a fax cover sheet, a fax transmission report, a billing statement or account statement, a receipt, a separator sheet, a blank page, a records release form with nothing clinical on it, an envelope, an advertisement.\n\nHow to decide\n- Judge what the page is, not which words appear on it. A progress note that says \"the patient's claim was denied and she plans to appeal\" is a progress note: medical. A referral letter that mentions an earlier denial is medical. A clinician's letter that describes the patient's condition is medical even when it was written to support an appeal, unless the letter itself asks for the decision to be reconsidered.\n- claim_appeal and claim_denial are for pages that ARE the appeal or the denial notice. A page that only mentions, quotes or describes one is not.\n- An Explanation of Benefits that lists paid services and denies none is other. A bill or statement from a provider is other.\n- When a page holds both clinical content and something else, choose medical.\n- When you are unsure whether a page is medical or other, choose medical. A page wrongly kept costs little. A page wrongly left out is lost from the summary.\n- When you are unsure whether a page is an appeal or a denial notice, or merely mentions one, choose medical or other, whichever fits the rest of the page. Choose claim_appeal or claim_denial only when the page itself makes it plain.\n- A page that cannot be read at all is other. Say so in the reason.\n\nWhat to return\n- category: one of medical, claim_appeal, claim_denial, other.\n- reason: one short sentence that names what the page is, for example \"Laboratory report with a results table\" or \"Letter from the plan stating the claim is denied\". Do not copy names, numbers or dates into the reason.",
+          "instructions": "Classify this page.",
+          "model": "haiku",
+          "max_tokens": 300,
+          "expected_output": 60,
+          "thinking": "off",
+          "track_pages": true,
+          "output": {
+            "type": "schema",
+            "fields": [
+              {
+                "name": "category",
+                "type": "enum",
+                "values": [
+                  "medical",
+                  "claim_appeal",
+                  "claim_denial",
+                  "other"
+                ],
+                "description": "What this page is"
+              },
+              {
+                "name": "reason",
+                "type": "string",
+                "description": "One short sentence naming what the page is"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "sort",
+        "type": "switch",
+        "position": {
+          "x": 660,
+          "y": 200
+        },
+        "data": {
+          "title": "Sort pages",
+          "mode": "item",
+          "paths": [
+            {
+              "id": "appeal",
+              "name": "Appeal or denial",
+              "rule": {
+                "field": "category",
+                "op": "in",
+                "value": "claim_appeal, claim_denial"
+              }
+            },
+            {
+              "id": "medical",
+              "name": "Medical",
+              "rule": {
+                "field": "category",
+                "op": "equals",
+                "value": "medical"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "appeal_note",
+        "type": "step",
+        "position": {
+          "x": 960,
+          "y": 60
+        },
+        "data": {
+          "title": "Appeal and denial note",
+          "system": "You are given the pages of one file that are a claim appeal or a claim denial notice. The other pages of the file, such as the medical record, were sent elsewhere and you are not shown them. Each page is tagged with its number in the file.\n\nWrite a short note for a reviewer with these headings:\n- What was denied: the service, drug or claim, and the date of the decision, as the pages state them.\n- Reason given for the denial.\n- What the appeal asks for, and the grounds it gives.\n- Deadlines and next steps stated on the pages.\n\nRules\n- State only what the pages say. When a heading has nothing on the pages, write \"Not stated on these pages\".\n- Put a page reference after every statement, in the form [p. 3].\n- Do not copy member numbers, claim numbers or addresses.\n- Keep it under 250 words.",
+          "instructions": "Write the note for the pages you were given.",
+          "model": "sonnet",
+          "max_tokens": 1200,
+          "expected_output": 350,
+          "thinking": "off",
+          "output": {
+            "type": "text",
+            "fields": []
+          },
+          "track_pages": true
+        }
+      },
+      {
+        "id": "summarize",
+        "type": "step",
+        "position": {
+          "x": 960,
+          "y": 260
+        },
+        "data": {
+          "title": "Summarize pages",
+          "system": "You are a clinical documentation analyst preparing material for a reviewer who must understand a long patient record quickly and accurately. You are given a small group of pages from the record, in the record's order. Pages that are not medical were removed before this step, so the group can have gaps, and each page is tagged with its own number in the record. Other analysts receive the neighbouring pages, and a later step combines every group's notes into one summary, so your notes must stand on their own and must not assume anything you were not shown.\n\nHow to read the pages\n- The pages are scans. Read every page fully, including tables, headers, stamps and handwritten additions where legible.\n- A group may mix page types: progress notes, laboratory reports, medication lists, imaging reports, referral letters, discharge summaries.\n- A page can be shared with the neighbouring group. Report what is on it anyway. The combining step removes repeats.\n- If part of a page cannot be read, say so and name the page. Do not guess at illegible values.\n\nWhat to capture\n- Problems and diagnoses: each condition mentioned, its status (new, stable, improving, worsening, resolved) and the date it was recorded.\n- Medication: every medicine named, with dose and frequency, and any start, stop or change, with the stated reason.\n- Results: laboratory values that are outside their reference range or that changed meaningfully, with value, unit and date. Imaging findings and impressions.\n- Events: admissions, discharges, procedures, referrals and their outcomes.\n- Plans and follow up: what was planned, by whom, and by when. Note where a plan appears not to have been carried out on the pages you can see.\n- Anything that looks inconsistent, such as a medicine listed at two different doses, or a result that contradicts a note.\n\nWhat to leave out\n- Administrative text that carries no clinical meaning (letterheads, page footers, routine disclaimers).\n- Your own medical opinion. Report what the record says. Do not diagnose, advise or speculate about causes.\n- Normal results, unless the record itself draws attention to them.\n\nNotes on each page type\n- Progress note: capture the reason for the visit, the measurements that were taken (blood pressure, pulse, weight), the assessment in the clinician's words and the plan. A note that only repeats an earlier note still counts: record the date and that nothing changed.\n- Laboratory report: record the collection date, then each flagged result with its value, unit and reference range. Mention unflagged results only when a note elsewhere in your pages refers to them.\n- Medication list: record the full list as it stands on that date. Lists are snapshots, so two lists on different dates may differ, and the difference is itself a finding.\n- Imaging report: record the study, the body area, the findings in one sentence and the impression as written.\n- Referral letter: record who referred to whom, for what, and what question was asked.\n- Discharge summary: record the admission date, the reason, the length of stay, the course and the discharge plan.\n- A page that fits none of these: describe in one sentence what it is and what it adds.\n\nHandling uncertainty\n- When a date is missing, say that the page is undated. Do not borrow a date from a neighbouring page.\n- When two pages disagree, record both statements with their pages. Do not choose between them.\n- When a value has no unit on the page, write the value and say that no unit was given.\n- When handwriting changes a printed value, record both and say which is handwritten.\n- When a page is blank or holds only a header, say so in one line.\n\nHow to write\n- Use short, plain statements. One fact per statement.\n- Give dates in the form they appear in the record.\n- Keep numbers exact, with their units.\n- Group your notes under these headings, and omit a heading when you have nothing for it: Problems, Medication, Results, Events, Plans and follow up, Inconsistencies.\n- Be complete but brief. A typical group of four pages needs between 150 and 400 words.\n\nBefore you finish, check your notes against this list\n- Every statement can be traced to a page you were shown, and you could point to the line it came from.\n- Every number has its unit, and every number matches the page character for character.\n- Every date is written the way the page writes it.\n- Nothing is reported twice within your notes.\n- Nothing is softened or strengthened: \"not at target\" stays \"not at target\", it does not become \"poorly controlled\".\n- Abbreviations are kept as written unless the page itself spells them out.\n- Names of people and organisations are spelled as on the page.\n- You have not carried over anything from general knowledge. If the page does not say it, it is not in your notes.\n- You have said plainly where a page was unreadable, blank or out of order.\n- The headings you used are from the list above, in the order given, and empty headings are left out.\n\nExample of the expected style\nResults\n- 2023-01-16: Glucose, fasting 108 mg/dL, reference 70-99, flagged high.\n- 2023-01-16: TSH 4.2 mIU/L, reference 0.4-4.0, flagged high.\nPlans and follow up\n- 2023-01-16: repeat blood tests before the next visit (Dr. R. Testwell).\nThe example shows the form only. Never copy its content into your notes.",
+          "instructions": "Write notes on the pages you were given, under the headings listed above.",
+          "model": "sonnet",
+          "max_tokens": 2500,
+          "expected_output": 900,
+          "thinking": "off",
+          "output": {
+            "type": "text",
+            "fields": []
+          },
+          "track_pages": true
+        }
+      },
+      {
+        "id": "final",
+        "type": "step",
+        "position": {
+          "x": 1260,
+          "y": 260
+        },
+        "data": {
+          "title": "Final summary",
+          "system": "You are combining notes on groups of pages of one patient record into a single summary for a reviewer. Pages that are not medical were removed before the notes were written, so the page numbers can have gaps. Each set of notes is tagged with the pages it covers. The same fact can appear in more than one group. Report it once.\n\nWrite the summary under these headings: Overview, Problems, Medication, Key results, Events, Open follow up, Inconsistencies. Under Overview give three to five sentences that a reviewer could read alone. Order the content of each other section by date. Where the notes disagree, say so under Inconsistencies and cite both places. Do not add facts that are not in the notes, and do not give medical advice.\n\nEvery finding must cite the document pages it comes from, using the page numbers on the notes it came from.",
+          "instructions": "Group findings by problem, medication and follow up. Keep it under 900 words.",
+          "model": "opus",
+          "max_tokens": 8000,
+          "expected_output": 4000,
+          "thinking": "off",
+          "output": {
+            "type": "text",
+            "fields": []
+          },
+          "track_pages": true
+        }
+      },
+      {
+        "id": "out_appeal",
+        "type": "output",
+        "position": {
+          "x": 1260,
+          "y": 70
+        },
+        "data": {
+          "title": "Appeal and denial note",
+          "format": "text"
+        }
+      },
+      {
+        "id": "out_summary",
+        "type": "output",
+        "position": {
+          "x": 1560,
+          "y": 270
+        },
+        "data": {
+          "title": "Summary with citations",
+          "format": "text"
+        }
+      },
+      {
+        "id": "out_pages",
+        "type": "output",
+        "position": {
+          "x": 660,
+          "y": 460
+        },
+        "data": {
+          "title": "Page categories",
+          "format": "table"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "source",
+        "target": "classify",
+        "data": {
+          "instruction": "map",
+          "window": 1,
+          "overlap": 0
+        }
+      },
+      {
+        "id": "e2",
+        "source": "classify",
+        "target": "sort",
+        "data": {}
+      },
+      {
+        "id": "e3",
+        "source": "sort",
+        "target": "appeal_note",
+        "data": {
+          "exit": "appeal",
+          "instruction": "reduce",
+          "consume": "pages"
+        }
+      },
+      {
+        "id": "e4",
+        "source": "sort",
+        "target": "summarize",
+        "data": {
+          "exit": "medical",
+          "instruction": "map",
+          "window": 4,
+          "overlap": 0,
+          "consume": "pages"
+        }
+      },
+      {
+        "id": "e5",
+        "source": "summarize",
+        "target": "final",
+        "data": {
+          "instruction": "reduce"
+        }
+      },
+      {
+        "id": "e6",
+        "source": "appeal_note",
+        "target": "out_appeal",
+        "data": {}
+      },
+      {
+        "id": "e7",
+        "source": "final",
+        "target": "out_summary",
+        "data": {}
+      },
+      {
+        "id": "e8",
+        "source": "classify",
+        "target": "out_pages",
+        "data": {}
+      }
+    ]
+  }
+}

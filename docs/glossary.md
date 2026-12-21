@@ -103,13 +103,6 @@ times. See [Build a flow](guide/build-a-flow.md).
 
 An instruction shown in the library as coming later. It is not built.
 
-## Gate
-
-A block that sends a flow one of two ways. It tests one rule on the result of the [step](#step) before it and
-takes its **If** exit when the rule is met, its **Otherwise** exit when it is not. It makes no [call](#call)
-and hands on that step's data unchanged. The steps behind the exit not taken do not run. See
-[Gates](guide/gates.md).
-
 ## Gateway
 
 The model endpoint the engine calls: the Databricks AI Gateway, which serves the Claude models and enforces
@@ -293,6 +286,14 @@ See [Several files in one flow](guide/several-files.md).
 
 A block that calls a model: a prompt in two boxes, [System](#system) and [Task](#task), a model, and the shape
 of the answer. See [Steps](guide/steps.md).
+
+## Switch
+
+A block that sends data down one of several paths. Each path has a name and one rule. The last path,
+**Everything else**, has no rule and takes what no rule matched. A switch tests the rules on the results of
+the [step](#step) before it, once for the whole file or for each [page](#page) by itself. It makes no
+[call](#call) and hands on that step's data unchanged. The steps behind a path that received nothing do not
+run. A flow drawn with the earlier gate block is read as a switch. See [Switches](guide/switches.md).
 
 ## System
 

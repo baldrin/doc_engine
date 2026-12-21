@@ -123,7 +123,7 @@ Three things to know:
 
 Filter keeps the items whose earlier output matches a rule, then makes one call per kept item. Use it to spend calls only where they are needed: classify every page with a small, cheap step, then run the careful step only on the pages of one type.
 
-A Filter decides item by item. To decide once for a whole part of the flow, so that some steps run and others do not, use a [gate](gates.md): it holds the same kind of rule.
+A Filter keeps some items and drops the rest. To sort pages several ways, so that each page goes to the step that suits it, use a [switch](switches.md) set to **each page**. To decide once for a whole part of the flow, so that some steps run and others do not, use a switch set to **whole document**. A switch's paths hold the same kind of rule as a Filter.
 
 A Filter reads a field from the output of the step before it. So:
 
@@ -134,7 +134,7 @@ The label on the connection reads **Filter**, and the line is dashed.
 
 ### The rule
 
-Set the rule on the step's **Input** tab, under **Keep items where**. The line under **Instruction** then reads **Keeps the items whose earlier output matches the rule, then makes one call per kept item.** A rule has three parts:
+Set the rule on the step's **Input** tab, under **Keep items where**. The line under **Instruction** then reads **Keeps the items whose earlier output matches the rule. The step then reads what is kept.** A rule has three parts:
 
 | Part | What to choose |
 |---|---|
@@ -161,15 +161,43 @@ Text is compared without regard to upper and lower case, and without spaces at t
 
 ### What is passed on
 
-Each kept item becomes one call. There are no windows: a Filter never groups items.
+Unless the line says otherwise, each kept item becomes one call. See [How the kept items are read](#how-the-kept-items-are-read) for the other two ways.
 
 What the call receives is set by **What each call receives**. For a Filter it starts as **Their pages**: the step receives the pages that the kept item covers, not the earlier output. This fits the usual pattern, in which the earlier step only decides *whether* a page is of interest, and the filtered step then reads the page itself. Choose **Earlier outputs** or **Both** to change that; see [What each call receives](#what-each-call-receives).
+
+### How the kept items are read
+
+A Filter line can read what it kept in three ways. Choose one on the step's **Input** tab, under **Read what is kept**. In a flow file the setting is named `read`, and it is part of the line, beside its rule.
+
+| **Read what is kept** | `read` | Calls |
+|---|---|---|
+| **One at a time** | `each` (the default, also when the setting is absent) | One call per kept item. |
+| **In windows** | `windows` | One call per window of the kept items. The line's `window` (1 unless set) and `overlap` (0 unless set) are used, as for a [Map](#map). |
+| **All at once** | `all` | One call over all the kept items. |
+
+The Filter keeps the same items in all three. Only the number of calls changes.
+
+Kept pages are often not neighbours in the file. When a call holds several kept pages that are not neighbours, the model is told which pages are missing. This holds for the step behind the Filter, however it reads what was kept, and for every later step that reads those pages:
+
+```text
+These pages are not consecutive: pages 7-8 of the file are not in this request. Do not read a page as the continuation of the page before it unless its content shows that it is.
+```
+
+A flow is refused when the setting is wrong:
+
+| Message | What to do |
+|---|---|
+| **The filter into** *step* **has a "read" setting of** *value***; it must be each, windows or all.** | Use one of the three values. |
+| **The window of the filter into** *step* **must be at least 1.** | Give a window of 1 or more. |
+| **The overlap of the filter into** *step* **must be smaller than its window.** | Lower the overlap. |
+
+> **Not yet confirmed:** reading the kept items in windows or all at once has not been run on a real model.
 
 ### When a Filter keeps nothing
 
 If no item matches the rule, the step behind the Filter does not run. It makes no call and costs nothing. This is not a failure: the job carries on and finishes as done.
 
-The run says why, in the same way as for the branch a [gate](gates.md) did not take:
+The run says why, in the same way as for a path a [switch](switches.md) did not take:
 
 | Block | What is reported |
 |---|---|
@@ -177,7 +205,7 @@ The run says why, in the same way as for the branch a [gate](gates.md) did not t
 | Every step that works only through that step | **Not run**, with the cause, for example `Summarize page did not run, because no results matched category is medical (0 of 16)`. |
 | An output fed by any of those | Reported as not written, with the same cause. A caller receives it with `"skipped": true` and a `"reason"`. |
 | A step that only takes one of those as a [reference](several-files.md#references) | Still runs, with an empty reference. |
-| A gate that tests one of those | Takes neither exit. See [When neither exit runs](gates.md#when-neither-exit-runs). |
+| A switch that tests one of those | Takes no path. See [When no path is taken](switches.md#when-no-path-is-taken). |
 
 Everything in front of the Filter is not affected. An output fed by the step whose results were filtered is written as usual.
 
@@ -197,6 +225,8 @@ Suppose the classifier answers `lab report` for 21 of the 150 pages. The Filter 
 ### The estimate for a Filter
 
 How many items a Filter keeps is only known once the earlier step has answered. Until the flow has run once, the estimate assumes a quarter of the items are kept (at least one), and marks the number with `~`: for 150 items, `150 → ~38`. The flow panel then shows **Filters are estimated at 25% until the flow has run.** After a run, the estimate uses the share that was kept in the most recent run of that flow.
+
+A Filter that reads what it kept in windows, or all at once, is estimated with the same share kept and fewer calls: one per window of the kept items, or one.
 
 > **Screenshot to add:** `images/builder-filter-input-tab.png`. The step "Extract lab values" of the sample flow selected, with the Input tab showing Instruction set to Filter, the rule "page_type equals lab report" under Keep items where, and What each call receives set to Their pages.
 

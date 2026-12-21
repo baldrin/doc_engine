@@ -215,7 +215,7 @@ class Worker:
 
             async def go(conn: psycopg.AsyncConnection, r=r) -> None:
                 cur = await conn.execute("SELECT * FROM jobs WHERE job_id = %s FOR UPDATE", (r["job_id"],))
-                job = await cur.fetchone()
+                job = flows.stored(await cur.fetchone())
                 cur = await conn.execute(
                     "SELECT * FROM tasks WHERE task_id = %s AND state = 'lost' FOR UPDATE", (r["task_id"],))
                 task = await cur.fetchone()
@@ -309,9 +309,10 @@ class Worker:
     async def _job(self, job_id: str) -> dict:
         j = self._jobs.get(job_id)
         if j is None:
-            j = await self.db.fetchone(
+            # A job submitted before the switch block holds a gate in its own graph: it is read as a switch.
+            j = flows.stored(await self.db.fetchone(
                 "SELECT job_id, flow_id, graph, document_id, document_name, pages, documents, priority_rank, submitted_at "
-                "FROM jobs WHERE job_id = %s", (job_id,))
+                "FROM jobs WHERE job_id = %s", (job_id,)))
             if j is None:
                 raise KeyError(f"job {job_id} not found")
             j["nodes"] = flows.nodes_by_id(j["graph"])
@@ -427,7 +428,10 @@ class Worker:
                                            pages=pages, pdf=None, material=material, sources=sources, refs=refs,
                                            input_name=title(src_id) if multi else None,
                                            instruction=payload.get("instruction"), max_tokens=task["max_tokens"],
-                                           selected=bool(doc.get("selection")))
+                                           # "gaps": the planner found that the pages of this call are not
+                                           # neighbours (a switch sorted them or a Filter thinned them out, at
+                                           # this step or an earlier one). See planner.plan_target.
+                                           selected=bool(doc.get("selection")) or bool(payload.get("gaps")))
             thinking = flows.thinking_label(step["thinking"])
 
         size = prompts.request_bytes(params)
@@ -492,7 +496,7 @@ class Worker:
 
         async def go(conn: psycopg.AsyncConnection) -> None:
             cur = await conn.execute("SELECT * FROM jobs WHERE job_id = %s FOR UPDATE", (job_id,))
-            job = await cur.fetchone()
+            job = flows.stored(await cur.fetchone())
             if is_warmup:      # calls of other jobs may be waiting for this warm-up; see planner.warm_lock
                 await planner.warm_lock(conn, model, (task.get("payload") or {}).get("prefix_hash"))
             await conn.execute(

@@ -206,7 +206,7 @@ The fourteen sample files are all fictional:
 | `Purchase order (text export).txt`, `Delivery note, page 1 (scan).png` | The same order as a text file, and its delivery note's first page as an image | No sample flow; they are there to try a text file and an image as a source |
 | `Prior authorization record (fictional).pdf` | 30 | **Medical record summary for prior authorization** and **Fax urgency** |
 | `Patient record with other pages.pdf` | 16 | **Medical record summary, screened** |
-| `Claim appeal letter.pdf`, `Claim denial notice.pdf` | 2 each | **Medical record summary, screened**, to see a run stop at its gate |
+| `Claim appeal letter.pdf`, `Claim denial notice.pdf` | 2 each | **Medical record summary, screened**, to see a run stop at its switch |
 
 On the real gateway, the 150-page sample file through **Medical record summary** finished in 0:55 with no
 rejections on production limits (measured on the real gateway, November 2026).

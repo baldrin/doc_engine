@@ -190,7 +190,7 @@ adaptive thinking. Two lines look different from a real run because the replies 
 
 The sample flow [**Medical record summary, screened**](../guide/flows-screen.md#medical-record-summary-screened)
 ends in one of three ways, and which one depends on the category its first step gives each page. Random
-categories would stop nearly every run at the gate. So the fake gateway gives each page of that flow's three
+categories would stop nearly every run at the switch. So the fake gateway gives each page of that flow's three
 sample files the category the file was written to show:
 
 | File | What the fake gateway answers |
@@ -224,8 +224,8 @@ python -m pytest -q
 The tests in `tests/` are unit tests. They need neither a database nor a gateway, real or fake; they read
 `config.example.yaml` for the model settings. `pytest` is installed with `requirements.txt`.
 
-They cover, among other things, how pages are grouped into windows, flow validation, filter rules, schema
-handling, estimates, the form of each request, how a rejection's message is read, value inputs, file kinds and
+They cover, among other things, how pages are grouped into windows, flow validation, filter rules, switches
+(`tests/test_switch.py`), schema handling, estimates, the form of each request, how a rejection's message is read, value inputs, file kinds and
 the public endpoint's naming rules.
 
 Everything that involves the database, the workers and the scheduler together is exercised by the end-to-end

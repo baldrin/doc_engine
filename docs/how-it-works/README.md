@@ -79,7 +79,7 @@ Nothing the engine needs is held only in process memory. A process can stop at a
 | `flows`, `flow_versions` | Each flow's working draft and its saved versions |
 | `documents` | Every [file](../glossary.md#file), including its content. Instances share no disk, so files live in the database. |
 | `jobs` | One row per job, with the job's own copy of the flow |
-| `job_steps` | One row per source, step, output and gate of a job: its state and progress, why it did not run when it was skipped, and for a gate the exit it took |
+| `job_steps` | One row per source, step, output and switch of a job: its state and progress, why it did not run when it was skipped, and for a switch what it decided. `node_type` is `switch` for a switch, and `gate` in jobs from before the Switch block. The column `switch_result` holds what the switch decided, as JSON: how it decided, the path taken and why, and every path with how many items went there and their pages. The columns `gate_exit` and `gate_why` keep their earlier names: they hold the id of the path taken and why, for a switch that decides for the whole document. |
 | `tasks` | One row per model call to make. The rows in state `ready` are the queue. |
 | `quota` | One row per model: its limits and the ledger's current level. This row is the single authority on what may be sent. |
 | `reservations` | One row per admitted call: what the ledger counts for it while it is in flight |

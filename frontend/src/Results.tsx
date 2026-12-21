@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { api, EXIT_LABEL, fmtInt, fmtSecs, fmtWhen, Job, navigate, pageRanges } from "./lib";
-import { Icon, Link, toast, TopBar } from "./ui";
+import { api, fmtInt, fmtSecs, fmtWhen, Job, navigate, pageRanges, upgradeGraph } from "./lib";
+import { Icon, Link, PathPages, toast, TopBar } from "./ui";
 
 interface OutItem { pages: number[]; text: string | null; data: any; truncated: boolean; input: string | null }
 /** `pages` is the file's page count. `selection` names the pages that were sent when the source selected some. */
@@ -25,8 +25,14 @@ function PageView({ doc, page }: { doc: Input; page: number }) {
 /** A page of one of the job's documents: which input, and the page number. */
 interface Ref { input: string; page: number }
 interface Output { node_id: string; title: string; state: string; format: string; items: OutItem[]; table: { columns: string[]; rows: Record<string, any>[] } | null }
-/** A gate of the flow: the exit it took ("if", "otherwise", or none) and why. */
-interface GateResult { node_id: string; title: string; state: string; exit: string | null; reason: string | null }
+/** A switch of the flow and what it decided. Whole document: `exit` and `path` are the path it took, `reason`
+ *  why. Each page: those are null, and `paths` says how many pages went down each path, and which. A switch that
+ *  took no path, or failed, has no mode and its `reason` says why. A job from before the switch block has no
+ *  counts: each path's `items` and `pages` are null. */
+interface SwitchResult {
+  node_id: string; title: string; state: string; mode: "document" | "item" | null; exit: string | null; path: string | null; reason: string | null;
+  paths: { id: string; name: string; items: number | null; pages: number[] | null }[];
+}
 /** One step's use of the prompt cache, counted from the record of calls. The figures on the step are its ordinary
  *  calls; its warm-up call is in `warmup` and nowhere else. `read_share` is null when no call came back. */
 interface CacheStep {
@@ -83,7 +89,7 @@ function CacheTable({ c }: { c: CacheUse }) {
   );
 }
 
-interface Outputs { document_id: string; document_name: string; state: string; multi: boolean; inputs: Input[]; outputs: Output[]; values?: { name: string; text: string }[]; gates?: GateResult[] }
+interface Outputs { document_id: string; document_name: string; state: string; multi: boolean; inputs: Input[]; outputs: Output[]; values?: { name: string; text: string }[]; switches?: SwitchResult[] }
 
 // [p. 12], [pp. 12-14], with several files [Invoice p. 2], and more than one in a bracket: [p. 8; p. 22],
 // [Invoice p. 2, Order p. 5].
@@ -251,13 +257,17 @@ export default function Results({ jobId }: { jobId: string }) {
   const [loadTry, setLoadTry] = useState(0);
   useEffect(() => {
     setLoadErr("");
-    api<Job>(`/api/jobs/${jobId}?events=false`).then(setJob).catch((e) => toast(e.message, true));
+    api<Job>(`/api/jobs/${jobId}?events=false`).then((j) => setJob({ ...j, graph: upgradeGraph(j.graph) })).catch((e) => toast(e.message, true));
     // The cache table is an extra: when it cannot be loaded the results are shown without it.
     api<CacheUse>(`/api/jobs/${jobId}/cache`).then(setCache).catch(() => setCache(null));
     api<Outputs>(`/api/jobs/${jobId}/outputs`).then(setData).catch((e) => { toast(e.message, true); setLoadErr(e.message || "Could not be loaded."); });
   }, [jobId, loadTry]);
 
   const out = data?.outputs[tab];
+  // The switches that have something to say: they decided, took no path, or failed.
+  const decided = (data?.switches || []).filter((g) => g.state === "done" || g.state === "skipped" || g.state === "failed");
+  /** Whether a line leaves this switch by this path. */
+  const leads = (switchId: string, exit: string) => (job?.graph?.edges || []).some((e) => e.source === switchId && e.data?.exit === exit);
   const inputs = data?.inputs || [];
   const multi = inputs.length > 1;
   const shownDoc = page ? inputs.find((i) => i.input === page.input) || inputs[0] : undefined;
@@ -326,12 +336,22 @@ export default function Results({ jobId }: { jobId: string }) {
           {data?.values?.length ? (
             <div className="vals"><span>Ran with</span>{data.values.map((v) => <span className="pill gray" key={v.name} title={`${v.name}: ${v.text}`}>{v.name}: {v.text}</span>)}</div>
           ) : null}
-          {data?.gates?.some((g) => g.state === "done" || g.state === "skipped" || g.state === "failed") ? (
-            <div className="gates-took">
-              {data.gates.filter((g) => g.state === "done" || g.state === "skipped" || g.state === "failed").map((g) => (
-                // A gate of a run that failed before it could decide: it took no exit, and says which step failed.
-                g.state === "failed" ? <span key={g.node_id}>Gate <b>{g.title}</b> <b>failed</b>{g.reason ? `. ${g.reason}.` : "."}</span>
-                  : <span key={g.node_id}>Gate <b>{g.title}</b> {g.exit ? <>took <b>{EXIT_LABEL[g.exit] || g.exit}</b></> : <>took <b>neither exit</b></>}{g.reason ? `: ${g.reason}.` : "."}</span>
+          {decided.length ? (
+            <div className="switch-took">
+              {decided.map((g) => (
+                // A switch of a run that failed before it could decide: it took no path, and says which step failed.
+                g.state === "failed" ? <span key={g.node_id}>Switch <b>{g.title}</b> <b>failed</b>{g.reason ? `. ${g.reason}.` : "."}</span>
+                  : g.mode === "item" ? (
+                    <div key={g.node_id}>
+                      <span>Switch <b>{g.title}</b> sent each page down one path.</span>
+                      <PathPages paths={g.paths} note={(id, items) => (items && job?.graph && !leads(g.node_id, id) ? ". No steps are on this path." : "")} />
+                    </div>
+                  )
+                  : !g.exit ? <span key={g.node_id}>Switch <b>{g.title}</b> took <b>no path</b>{g.reason ? `: ${g.reason}.` : "."}</span>
+                  // The path taken has nothing on it: the run is finished, not failed. Steps elsewhere in the flow
+                  // may still have run, so the line speaks for this path only.
+                  : job?.graph && !leads(g.node_id, g.exit) ? <span key={g.node_id}>Switch <b>{g.title}</b>: this document went to <b>{g.path}</b>. No steps are on that path, so nothing ran after it.{g.reason ? ` ${g.reason}.` : ""}</span>
+                  : <span key={g.node_id}>Switch <b>{g.title}</b> took the path <b>{g.path}</b>.{g.reason ? ` ${g.reason}.` : ""}</span>
               ))}
             </div>
           ) : null}

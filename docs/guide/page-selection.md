@@ -135,7 +135,7 @@ When a window has a gap, the call tells the model so, and names the pages that l
 
 `These pages are not consecutive: pages 5-8 of the file are not in this request. Do not read a page as the continuation of the page before it unless its content shows that it is.`
 
-A window whose pages are neighbours gets no such sentence. A flow with no pages set never gets it.
+A window whose pages are neighbours gets no such sentence. A flow with no pages set gets it only where a [Filter](instructions.md#filter) or a [switch](switches.md) that sorts each page has left a call with pages that are not neighbours.
 
 ## What a run looks like
 

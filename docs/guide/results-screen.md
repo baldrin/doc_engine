@@ -102,16 +102,25 @@ output fed by that step, or by a step that works through it, still has its tab. 
 written.** followed by the reason, for example
 `Final summary did not run, because no results matched category is medical (0 of 16).`
 
-When the flow has a [gate](gates.md), one line per gate appears above the outputs: **Gate** *name* **took If**
-(or **took Otherwise**, or **took neither exit**), followed by the reason. An output on the branch that did not
-run still has its tab. It reads **This output was not written.** followed by the reason, which names the gate
-and the exit it took.
+When the flow has a [switch](switches.md), the screen says above the outputs what each switch decided:
 
-For a run that failed before a gate could decide, the line reads **Gate** *name* **failed**, followed by the
-reason, which names the step that failed and gives its error. An output behind that gate reads **This output
+| The switch | The line reads |
+|---|---|
+| Set to **whole document** | **Switch** *name* **took the path** *path***.** followed by the reason. |
+| Set to **whole document**, and nothing is connected to the path it took | **Switch** *name***: this document went to** *path***. No steps are on that path, so nothing ran after it.** followed by the reason. The run is finished, not failed. Steps that are not behind the switch may still have run. |
+| Set to **each page** | **Switch** *name* **sent each page down one path.** Under it is a list of every path, **Everything else** included, with how many pages went there and which, for example **Medical: 12 pages (2 to 6, 9 to 15)**. A path that received pages and has nothing connected to it adds **No steps are on this path.** |
+| Could not test its rules | **Switch** *name* **took no path:** followed by the reason. |
+
+For a job that ran before the switch block existed, the line gives the path taken and the reason only. The paths are **If** and **Everything else**.
+
+An output behind a path that did not run still has its tab. It reads **This output was not written.** followed
+by the reason. The reason names the switch, and the path it took or the path that no pages went to.
+
+For a run that failed before a switch could decide, the screen says that the switch failed, followed by the
+reason, which names the step that failed and gives its error. An output behind that switch reads **This output
 was not written.** with the same reason.
 
-> **Not yet confirmed:** gates have been tested against the fake gateway only.
+> **Not yet confirmed:** switches have been tested against the fake gateway only.
 
 A run started with **Test this step** has a single output, named after the tested step followed by **output**.
 See [Test a single step](test-runs.md#test-a-single-step).

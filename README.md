@@ -25,7 +25,7 @@ hosted on Databricks Apps with Lakebase in a staging workspace. Measured on the 
 Not yet confirmed on the real system: `ledger.capacity_mode: duration`; `worker.warmup_settle_s` and
 `worker.first_wave_size`; recovery after a worker process is killed (tested against the fake gateway only);
 several hosted instances sharing one database under load; Opus under heavy load; Lakebase waking from
-scale-to-zero; gates and page selection (both tested against the fake gateway only); the cache table of the Results screen (unit tests and the fake gateway only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
+scale-to-zero; switches and page selection (both tested against the fake gateway only); the cache table of the Results screen (unit tests and the fake gateway only). [Limits and what is not confirmed](docs/operations/limits.md) has the detail.
 
 The tests in this repository run against the fake gateway in `fake_gateway/`. Nothing the fake gateway shows
 is evidence about the real gateway. It only shows the code runs.
@@ -106,7 +106,7 @@ The **API** button in the flow builder shows these commands for the flow on the 
 | `fake_gateway/` | A stand-in for the gateway, for development and tests |
 | `client/` | The two outside clients described above |
 | `tools/lakebase_check/` | A small stand-alone app that reports whether a Databricks workspace gives an app what the engine needs. See its [README](tools/lakebase_check/README.md). |
-| `samples/` | `medical-summary/`: the fictional 30-page prior authorization record and its answer key. `gate/`: a flow to import that uses a [gate](docs/guide/gates.md) |
+| `samples/` | `medical-summary/`: the fictional 30-page prior authorization record and its answer key. `switch/`: a flow to import that uses a [switch](docs/guide/switches.md) |
 | `scripts/` | `dev_up.sh`: local Postgres, Python environment, `config.yaml`, schema and sample material |
 | `docs/` | The documentation |
 | `tests/` | Unit tests and the end-to-end check. See [Tests](#tests). |
@@ -122,8 +122,8 @@ The modules of `doc_engine/`:
 | `db.py` | The connection to Postgres, and applying the schema |
 | `api.py` | The web application and the addresses the screens use |
 | `public_api.py` | The public endpoint, `/api/v1` |
-| `flows.py` | What a flow is: validation, windows, filter rules, gates, value inputs, the estimate |
-| `planner.py` | Turns a job into tasks as its steps finish; decides gates and marks the steps that do not run; works out which pages each source sends; submits and cancels jobs |
+| `flows.py` | What a flow is: validation, windows, filter rules, switches, value inputs, the estimate |
+| `planner.py` | Turns a job into tasks as its steps finish; decides switches and marks the steps that do not run; works out which pages each source sends; submits and cancels jobs |
 | `page_selection.py` | Page selection on a source: reads pages written as `1-5, 9, 56-60` or `10-`, and works them out against a file's length |
 | `worker.py` | Sends admitted tasks to the model and records the results |
 | `gateway.py` | One call to the gateway, its result and its cost |
@@ -136,13 +136,13 @@ The modules of `doc_engine/`:
 | `samples.py` | The sample flows and sample files |
 | `medical_summary_flow.py` | The sample flow **Medical record summary for prior authorization** |
 | `fax_urgency_flow.py` | The sample flow **Fax urgency** |
-| `screened_summary_flow.py` | The sample flow **Medical record summary, screened**: a classifying pass, a gate and a Filter in front of the summary, and a table of every page as classified |
+| `screened_summary_flow.py` | The sample flow **Medical record summary, screened**: a classifying pass, a switch and a Filter in front of the summary, and a table of every page as classified |
 | `sample_pa_record.py` | Generates the fictional prior authorization record those two flows run on |
 
 ## Tests
 
 ```bash
-python -m pytest -q        # 141 unit tests
+python -m pytest -q        # 163 unit tests
 python tests/e2e.py        # the end-to-end check: 156 checks against the fake gateway
 ```
 

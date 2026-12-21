@@ -13,7 +13,7 @@ The flow builder shows, in the bar under its canvas, how many model calls a run 
 - [Tokens per page, by file type](#tokens-per-page-by-file-type)
 - [Cost](#cost)
 - [Before and after a step has real runs](#before-and-after-a-step-has-real-runs)
-- [Gates](#gates)
+- [Switches](#switches)
 - [What the estimate leaves out](#what-the-estimate-leaves-out)
 - [How far to trust it](#how-far-to-trust-it)
 
@@ -41,7 +41,7 @@ builder reports the problem separately.
 |---|---|
 | Map | The number of [windows](jobs-and-tasks.md#windows) over the items arriving, from the window size and overlap |
 | Reduce | One |
-| Filter | The items arriving, times the share the filter is expected to keep, and at least one |
+| Filter | The items arriving, times the share the filter is expected to keep, and at least one. That is the number of kept items, and each is one call. A Filter set to read what it kept in windows makes one call per window of the kept items. One set to read it all at once makes one call. See [How the kept items are read](../guide/instructions.md#how-the-kept-items-are-read). |
 
 For Map and Reduce the count is exact once the file is known, because it follows from the number of pages.
 
@@ -62,7 +62,7 @@ The input of one call is the sum of:
 | Part | How it is estimated |
 |---|---|
 | The static prompt | The characters of the static prompt as it is sent, divided by 3.6, plus an allowance of 150 tokens. That is the step's **System** and **Task** texts, and the output contract (for a Schema output) or the rule for citing pages (for a Text output with **Cite pages in the text** on). |
-| Pages | The pages in one call, times the tokens per page of the file. A Map call holds one window of pages, a Filter call the pages of one item of the step before it, and a Reduce step that reads pages directly holds all of them. |
+| Pages | The pages in one call, times the tokens per page of the file. A Map call holds one window of pages, a Filter call the pages of one item of the step before it (or of every kept item in the call, when the Filter reads in windows or all at once), and a Reduce step that reads pages directly holds all of them. |
 | Earlier outputs | The items in one call, times the output per call of the step they come from |
 | References | A source used as a reference: all its pages, times its tokens per page. A step used as a reference: all its outputs, times its output per call. |
 
@@ -115,24 +115,39 @@ What is learned is kept per flow, step, model and thinking level together. This 
 
 The same learned mean is what the [quota ledger](quota-ledger.md#learned-expected-output-and-duration) counts for a call in flight. A step whose estimate has become accurate is also a step the scheduler handles well.
 
-## Gates
+## Switches
 
-A [gate](../guide/gates.md) runs one of its two branches, and which one is not known before the run. So the estimate does not add the two branches together.
+A [switch](../guide/switches.md) sends data down its paths, and which path gets what is not known before the run. So the estimate does not add the paths together.
 
-- A gate makes no call. It adds no calls, no tokens and no cost.
-- A step on an exit is sized exactly as if it were connected to the step before the gate: the same items arrive, with the line's own instruction and its own **What each call receives**.
-- A branch is everything that works through an exit: the steps on it, the steps that work through those, and so on. The cost of each branch is added up. The totals count everything outside the gate plus the **dearer** branch. The calls and the tokens in the totals are those of that same branch.
-- A gate inside a branch is handled the same way first, so a branch counts the dearer side of any gate within it.
-- A gate with no line in yet, or one whose step is not connected, adds nothing. The steps on its exits cannot be sized until it is connected, so they are left out, and the rest of the flow is estimated as usual.
-- An exit with no line costs nothing.
+- A switch makes no call. It adds no calls, no tokens and no cost.
+- A step on a path is sized exactly as if it were connected to the step before the switch, with the line's own instruction and its own **What each call receives**. Each path is sized as if every item went down it. This is done the same way for a switch that decides for the whole document and for one that sorts each page.
+- The cost of a path is the cost of everything that works through it: the steps on it, the steps that work through those, and so on. The totals count everything outside the switch plus its **dearest** path. The calls and the tokens in the totals are those of that same path.
+- When two paths cost the same, the first of them in order is counted.
+- A switch behind a path is handled the same way first, so a path counts the dearest path of any switch within it.
+- A switch with no line in yet, or one whose step is not connected, adds nothing. The steps on its paths cannot be sized until it is connected, so they are left out, and the rest of the flow is estimated as usual.
+- A path with no line costs nothing.
 
-The estimate with a gate is therefore the most a run should cost. A run that takes the cheaper exit costs less. The builder writes `at most about` before the cost, names the gate, and gives the cost of each exit. `python -m doc_engine load --dry-run` prints one line per gate with the same figures.
+For a switch that decides for the whole document, one path runs, so the estimate is the most a run should cost. A run that takes a cheaper path costs less. The builder gives the cost as "at most", names the switch, and gives the cost of each path.
 
-One thing is counted high. A step that takes both branches as references is estimated as if both had run, although one of the two references will be empty.
+A switch that sorts each page is counted in the same way: as if every page went down the dearest path. In a run, several of its paths can run, each on its own share of the pages. The estimate does not guess those shares.
+
+The estimate returns a list named `switches`, one entry per switch in the order they run:
+
+```json
+{ "node_id": "sw", "title": "Sort pages", "mode": "item", "counted": "medical",
+  "exits": [ { "id": "medical", "name": "Medical", "cost": 0.16, "counted": true },
+             { "id": "else", "name": "Everything else", "cost": 0.01, "counted": false } ] }
+```
+
+`counted` is the id of the path whose figures are in the totals. `else` is the id of **Everything else**. The costs here only show the form.
+
+`python -m doc_engine load --dry-run` prints one line per switch with the same figures. See [Commands](../operations/commands.md#load).
+
+One thing is counted high. A step that takes the steps of several paths as references is estimated as if all of them had run, although some of those references may be empty.
 
 The cost of a finished run is not an estimate. It is the cost of the calls that were made.
 
-> **Not yet confirmed:** gates have been tested against the fake gateway only.
+> **Not yet confirmed:** switches have been tested against the fake gateway only.
 
 ## What the estimate leaves out
 

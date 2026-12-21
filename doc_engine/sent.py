@@ -25,8 +25,8 @@ async def request_of(cfg: Section, db: Db, docs: DocumentCache, job_id: str, tas
         "WHERE task_id = %s AND job_id = %s", (task_id, job_id))
     if task is None:
         return None
-    job = await db.fetchone(
-        "SELECT job_id, graph, document_id, document_name, pages, documents FROM jobs WHERE job_id = %s", (job_id,))
+    job = flows.stored(await db.fetchone(
+        "SELECT job_id, graph, document_id, document_name, pages, documents FROM jobs WHERE job_id = %s", (job_id,)))
     if job is None:
         return None
     nodes = flows.nodes_by_id(job["graph"])
@@ -82,7 +82,7 @@ async def request_of(cfg: Section, db: Db, docs: DocumentCache, job_id: str, tas
                                        pages=pages, pdf=None, material=material, sources=sources, refs=refs,
                                        input_name=title(src_id) if multi else None,
                                        instruction=payload.get("instruction"), max_tokens=task["max_tokens"],
-                                       selected=bool(doc.get("selection")))
+                                       selected=bool(doc.get("selection")) or bool(payload.get("gaps")))
 
     rebuilt = prompts.request_bytes(params)
     # A request above this size is refused by the worker before it is sent (worker.Worker._call), though its size

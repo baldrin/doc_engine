@@ -292,13 +292,13 @@ values: <name> = <value>, ...          (only when the flow has value inputs)
 jobs: <N> interactive + <K> bulk
 per job: <calls> calls, about <tokens> output tokens, about $<cost>
 total:   <calls> calls, about <tokens> output tokens, about $<cost>
-gate <name>: one exit runs. Counted: <If or Otherwise> (If about $<cost>, Otherwise about $<cost>).
+switch <name>: the figures count its dearest path, <path> (<path> about $<cost>, ..., Everything else about $<cost>).
 ```
 
 The estimate is the builder's [estimate](../how-it-works/estimates.md): it uses the share each filter kept in
-the flow's most recent run, and each file's own tokens per page. The `gate` line is printed once for each
-[gate](../guide/gates.md) of the flow. One branch of a gate runs, and the figures above it count the dearer one,
-so they are the most a job should cost.
+the flow's most recent run, and each file's own tokens per page. The `switch` line is printed once for each
+[switch](../guide/switches.md) of the flow. It lists every path with its cost, and **Everything else** last. The
+figures above it count the dearest path, as if every page went down it.
 
 When a source [selects pages](../guide/page-selection.md), its entry on the first line reads
 `document: <file name> (<pages> pages, sending pages <the pages sent>)`, and the estimate counts only those
@@ -471,7 +471,7 @@ python tests/e2e.py [--rounds N] [--speed X] [--quota-scale X] [--keep]
 
 Runs the whole application against the [fake gateway](fake-gateway.md) and checks that it still does what it
 did: the commands, the screens' API, the public endpoint, ten jobs at once, a cancelled job, a flow with a
-[gate](../guide/gates.md) down each of its exits, down neither and in a job that fails, a Filter that keeps
+[switch](../guide/switches.md) down each of its paths, down no path and in a job that fails, a Filter that keeps
 nothing, the sample flow with a screening pass on each of its sample files, [page selection](../guide/page-selection.md)
 from the screens' API, the public endpoint and `load`, a killed worker,
 a gateway that rejects calls, and streamed replies that fail part-way. It is not a command of `python -m doc_engine` and is not collected by

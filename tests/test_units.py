@@ -998,4 +998,4 @@ def test_review5_a_reference_that_arrives_through_another_step_is_sound():
     assert c["totals"]["sent_again"] == 1 and c["totals"]["calls"] == 2
 
 
-# The gate block has its own file: tests/test_gate.py.
+# The switch block has its own file: tests/test_switch.py.

@@ -305,9 +305,9 @@ def _data_pages(data: Any) -> list[tuple[str, int]]:
 
 
 async def check_job(db: Db, job_id: str) -> dict | None:
-    job = await db.fetchone(
+    job = flows.stored(await db.fetchone(
         "SELECT job_id, state, graph, document_id, document_name, pages, documents, flow_id, flow_name, flow_version, "
-        "label, submitted_at FROM jobs WHERE job_id = %s", (job_id,))
+        "label, submitted_at FROM jobs WHERE job_id = %s", (job_id,)))
     if job is None:
         return None
     graph = job["graph"]
@@ -515,8 +515,8 @@ async def check_job(db: Db, job_id: str) -> dict | None:
 
 async def other_runs(db: Db, job_id: str) -> list[dict] | None:
     """Finished runs that read a file this run read: the runs it can be compared with, newest first."""
-    job = await db.fetchone("SELECT job_id, flow_id, graph, document_id, document_name, pages, documents FROM jobs "
-                            "WHERE job_id = %s", (job_id,))
+    job = flows.stored(await db.fetchone(
+        "SELECT job_id, flow_id, graph, document_id, document_name, pages, documents FROM jobs WHERE job_id = %s", (job_id,)))
     if job is None:
         return None
     ids = sorted({d.get("document_id") for d in planner.job_documents(job).values() if d.get("document_id")})

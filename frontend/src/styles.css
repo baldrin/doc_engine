@@ -50,7 +50,7 @@
   --ins-filter: #b4500b;
   --ins-fold: #6b3fc9;
   --ins-ref: #4a5361;
-  --ins-gate: #8a6100;
+  --ins-switch: #8a6100;
   --ok-bg: #e3f6ea;
   --schema-bg: #fdf0e6;
   --schema-text: #9a4309;
@@ -99,7 +99,7 @@
   --ins-map: #8cb4ff;
   --ins-reduce: #5ed8c7;
   --ins-filter: #ffb26b;
-  --ins-gate: #f2c14e;
+  --ins-switch: #f2c14e;
   --ins-fold: #c3aeff;
   --ins-ref: #c9d1dc;
   --ok-bg: rgba(61, 214, 140, 0.12);
@@ -291,6 +291,9 @@ button.foot-est.choose:hover { text-decoration: underline; }
 .scrim { position: fixed; inset: 0; background: rgba(16, 24, 40, 0.45); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 20px; }
 .modal { background: var(--surface); color: var(--text); border-radius: 14px; box-shadow: var(--shadow-lg); width: 520px; max-width: 100%; max-height: 90vh; overflow: auto; padding: 22px; display: flex; flex-direction: column; gap: 16px; border: 1px solid var(--line); }
 .modal.wide { width: 860px; }
+/* A window that sits in the lower left corner: nothing behind it is dimmed or blocked. */
+.scrim.aside { background: none; pointer-events: none; align-items: flex-end; justify-content: flex-start; padding: 20px 20px 64px; }
+.scrim.aside .modal { pointer-events: auto; width: 440px; max-height: 50vh; }
 .modal h2 { font-size: 20px; }
 .modal .foot { display: flex; justify-content: flex-end; gap: 8px; }
 .notice { border: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-text); border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45; }
@@ -522,21 +525,39 @@ pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono
 .seg.small { width: 150px; }
 .seg.small button { height: 26px; font-size: 12px; }
 
-/* The gate block: one line in on the left, two named exits on the right. */
-.fnode.t-gate { width: 190px; min-height: 104px; border-color: #a8790b; padding-right: 76px; }
-.fnode.t-gate.selected { border-color: var(--accent); padding-right: 75px; }
-.fnode.t-gate .kind { color: var(--ins-gate); }
-.fnode.t-gate .rule { font-size: 11.5px; color: var(--text-2); line-height: 1.3; word-break: break-word; }
-.gate-exit { position: absolute; right: 12px; transform: translateY(-50%); font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--ins-gate); pointer-events: none; white-space: nowrap; }
-.gate-exit.none { color: var(--muted); font-weight: 600; }
-.gate-exit.taken { color: var(--green); }
-.gate-exit.not-taken { color: var(--muted); font-weight: 600; text-decoration: line-through; }
+/* The switch block: one line in on the left, one named exit for each path down the right. */
+.fnode.t-switch { width: 190px; min-height: 104px; border-color: #a8790b; }
+.fnode.t-switch.selected { border-color: var(--accent); }
+.fnode.t-switch .kind { color: var(--ins-switch); }
+/* The rows reach the block's right edge, so each path's dot sits on the border beside its name. */
+.sw-paths { display: flex; flex-direction: column; margin: 2px -14px 0 0; }
+.fnode.selected .sw-paths, .rnode .sw-paths { margin-right: -13px; }
+.sw-path { position: relative; min-height: 24px; display: flex; flex-direction: column; justify-content: center; align-items: flex-end; padding: 2px 14px 2px 0; font-size: 11.5px; font-weight: 700; line-height: 1.25; color: var(--ins-switch); }
+.sw-path > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-path.else { color: var(--muted); font-weight: 600; }
+.sw-path.taken { color: var(--green); }
+.sw-path.not-taken { color: var(--muted); font-weight: 600; }
+.sw-path.not-taken > span:first-child { text-decoration: line-through; }
+.sw-path .pg { font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--muted); }
 .react-flow__handle.port.exit { border-color: #a8790b; }
-.rnode.t-gate { width: 240px; height: auto; min-height: 110px; padding-right: 84px; position: relative; }
-.rnode.t-gate .row { justify-content: flex-start; }
-.rnode.t-gate .why { font-size: 10.5px; color: var(--muted); line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
-.gates-took { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
-.gates-took b { color: var(--text); }
+.rnode.t-switch { width: 240px; height: auto; min-height: 110px; position: relative; cursor: pointer; }
+.rnode.t-switch .row { justify-content: flex-start; }
+.rnode.t-switch .name, .rnode.t-switch .row span { white-space: normal; overflow-wrap: anywhere; }
+.rnode.t-switch .why { font-size: 10.5px; color: var(--muted); line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+/* A path in the switch's panel: its name, its place in the order, its rule and where it leads. */
+.path-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.path-card + .path-card { margin-top: 6px; }
+.path-card.else { background: var(--surface-2); }
+.path-head { display: grid; grid-template-columns: 18px 1fr 28px 28px 28px; gap: 4px; align-items: center; }
+.path-head .ord { font-family: var(--mono); font-size: 11px; color: var(--muted); text-align: center; }
+.path-head .icon-btn:disabled { opacity: 0.35; cursor: default; background: transparent; }
+.path-leads { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.path-leads b { color: var(--text-2); font-weight: 600; }
+/* What each switch of a run decided, above the outputs on the Results screen. */
+.switch-took { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
+.switch-took b { color: var(--text); }
+.switch-took ul { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.switch-took .pg { font-family: var(--mono); font-size: 12px; }
 /* The cache table under the results: closed until asked for. */
 .cache-use { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .cache-use summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-2); }

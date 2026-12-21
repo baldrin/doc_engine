@@ -4,22 +4,21 @@ import {
   Position, ReactFlow, ReactFlowProvider,
 } from "@xyflow/react";
 import {
-  api, AppConfig, EngineEvent, EXIT_LABEL, EXIT_TOP, feederId, fmtClock, fmtCost, fmtInt, fmtK, fmtSecs, fmtWhen, GATE_EXITS, ruleText, Job, modelLabel,
-  navigate, pageRanges, Quota, QuotaModel, useConfig,
+  api, AppConfig, EngineEvent, feederId, fmtClock, fmtCost, fmtInt, fmtK, fmtSecs, fmtWhen, Job, modelLabel, modeWords,
+  navigate, pageCount, pageRanges, Quota, QuotaModel, switchExits, SwitchRecord, upgradeGraph, useConfig,
 } from "./lib";
-import { Icon, Link, Modal, toast, TopBar } from "./ui";
+import { Icon, Link, Modal, PathPages, toast, TopBar } from "./ui";
 
 // ---------------------------------------------------------------- state built from events
 
 interface NState {
   state: "idle" | "run" | "done" | "failed" | "skipped";
-  /** Why it did not run: it is behind the exit a gate did not take, its Filter kept nothing, or what it works
-   *  through did not run. In a run that failed, for a gate that had not decided and the blocks behind it: the
-   *  step that really failed, and its error. */
+  /** Why it did not run: it is behind a path its switch did not take or sent no pages down, its Filter kept
+   *  nothing, or what it works through did not run. In a run that failed, for a switch that had not decided and
+   *  the blocks behind it: the step that really failed, and its error. */
   reason?: string;
-  /** For a gate: the exit it took, and why. */
-  exit?: string;
-  why?: string;
+  /** For a switch: what it decided. */
+  sw?: SwitchRecord;
   total: number;
   done: number;
   inflight: number;
@@ -139,10 +138,12 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
       if (n) n.inflight = Math.max(0, n.inflight - 1);
       say(`${title} · a lost call was returned to the queue`, C.orange);
       break;
-    case "gate_decided":
+    case "switch_decided":
       if (n) {
-        n.state = "done"; n.exit = d.exit; n.why = d.why;
-        say(`${title} · took ${EXIT_LABEL[d.exit] || d.exit}: ${d.why}`, GATE);
+        const rec = d as SwitchRecord;
+        n.state = "done"; n.sw = rec;
+        if (rec.mode === "item") say(`${title} · ${(rec.paths || []).filter((x) => x.items).map((x) => `${x.name}: ${pageCount(x.items || 0)}`).join(", ") || "no pages to sort"}`, SWITCH);
+        else say(`${title} · took the path ${rec.taken?.name || ""}${rec.why ? `: ${rec.why}` : ""}`, SWITCH);
       }
       break;
     case "step_skipped":
@@ -150,18 +151,18 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
         n.state = "skipped"; n.reason = d.reason;
         // A step whose Filter kept nothing says so itself; what follows it is only marked.
         const first = !!d.filter || !/ did not run/.test(String(d.reason || "").split(", because ")[0]);
-        // A gate that could not test its rule says so. The gate's choice is said once, by each step on the exit
-        // it did not take; what follows those steps is only marked.
-        if (d.gate && first) say(`${title} · took neither exit: ${d.reason}`, C.orange);
+        // A switch that could not test its rules says so. A switch's choice is said once, by each step on a
+        // path it did not take; what follows those steps is only marked.
+        if (d.switch && first) say(`${title} · took no path: ${d.reason}`, C.orange);
         else if (!d.output && first) say(`${title} · not run: ${d.reason}`, C.orange);
       }
       break;
     case "step_failed":
-      // The run failed before this gate could decide. It and the blocks behind its exits are failed, and each
-      // holds the step that really failed. The gate says it once; the blocks behind it are only marked.
+      // The run failed before this switch could decide. It and the blocks behind its paths are failed, and each
+      // holds the step that really failed. The switch says it once; the blocks behind it are only marked.
       if (n) {
         n.state = "failed"; n.reason = d.reason;
-        if (d.gate) say(`${title} · ${String(d.reason || "did not run").replace(/^D/, "d")}`, C.red);
+        if (d.switch) say(`${title} · ${String(d.reason || "did not run").replace(/^D/, "d")}`, C.red);
       }
       break;
     case "step_done":
@@ -199,15 +200,17 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
   return out;
 }
 const INS = (i: string | null) => (i === "reduce" ? C.teal : i === "filter" ? C.orange : C.blue);
-const GATE = "var(--ins-gate)";
+const SWITCH = "var(--ins-switch)";
 const modelName = (m: string | null) => (m ? m[0].toUpperCase() + m.slice(1) : "model");
 
 // ---------------------------------------------------------------- canvas
 
 interface RunCtxT {
   st: RState; cfg: AppConfig | null; docName: string; pages: number; docs: NonNullable<Job["documents"]>; multi: boolean;
-  /** For each gate, the step before it: the step whose data the lines leaving the gate carry. */
+  /** For each switch, the step before it: the step whose data the lines leaving the switch carry. */
   tested: Record<string, string>;
+  /** For each switch, the names of its paths by id. */
+  exits: Record<string, Record<string, string>>;
 }
 const RunCtx = createContext<RunCtxT | null>(null);
 
@@ -252,38 +255,76 @@ function RunNode({ id, type, data }: NodeProps<Node<any>>) {
     </div>
   );
 }
-/** A gate on the Run screen: which exit it took, and why. It makes no call, so it has no progress bar. */
-function RunGate({ id, data }: NodeProps<Node<any>>) {
+/** A switch on the Run screen. Whole document: the path it took, and why. Each page: every path with how many
+ *  pages went there, and which. It makes no call, so it has no progress bar. */
+function RunSwitch({ id, data }: NodeProps<Node<any>>) {
   const ctx = useContext(RunCtx)!;
   const n: Partial<NState> = ctx.st.nodes[id] || { state: "idle" };
-  const took = n.state === "done" ? n.exit : undefined;
-  const status = n.state === "idle" ? "Waiting" : n.state === "skipped" ? "Neither exit" : n.state === "failed" ? "Failed" : `Took ${EXIT_LABEL[took || ""] || "an exit"}`;
-  const why = n.state === "skipped" || (n.state === "failed" && n.reason) ? n.reason : n.state === "done" ? n.why : `${data.over === "all" ? "every result: " : ""}${ruleText(data.rule)}`;
+  const rec = n.state === "done" ? n.sw : undefined;
+  const item = (rec?.mode || data.mode) === "item";
+  const sorted = (rec?.paths || []).reduce((a, x) => a + (x.items || 0), 0);
+  const status = n.state === "idle" ? "Waiting" : n.state === "skipped" ? "No path taken" : n.state === "failed" ? "Failed"
+    : item ? `Sorted ${pageCount(sorted)}` : `Took the path ${rec?.taken?.name || ""}`;
+  const why = n.state === "skipped" || (n.state === "failed" && n.reason) ? n.reason : n.state === "done" && !item ? rec?.why : "";
   return (
-    <div className={`rnode t-gate ${n.state}`} title={n.state === "skipped" ? `Took neither exit: ${n.reason || ""}` : n.state === "done" ? `Took ${EXIT_LABEL[took || ""] || ""}: ${n.why || ""}` : n.state === "failed" && n.reason ? `Failed. ${n.reason}` : undefined}
-      style={{ ["--c" as any]: GATE, ["--g" as any]: mix(GATE, 40) }}>
+    <div className={`rnode t-switch ${n.state}`} title={n.state === "skipped" ? `Took no path: ${n.reason || ""}` : n.state === "failed" && n.reason ? `Failed. ${n.reason}` : "Select to see the paths"}
+      style={{ ["--c" as any]: SWITCH, ["--g" as any]: mix(SWITCH, 40) }}>
       <Handle type="target" position={Position.Left} className="rport" isConnectable={false} />
-      <div className="top"><span className="lab" style={{ color: GATE }}>GATE</span></div>
+      <div className="top"><span className="lab" style={{ color: SWITCH }}>SWITCH · {modeWords(data).toUpperCase()}</span></div>
       <span className="name">{data.title}</span>
       <div className="row"><span style={{ color: n.state === "idle" ? "var(--faint)" : n.state === "skipped" ? C.orange : n.state === "failed" ? C.red : C.green }}>{status}</span></div>
-      <span className="why">{why}</span>
-      {GATE_EXITS.map((x) => (
-        <span key={x}>
-          <span className={"gate-exit" + (n.state === "done" ? (took === x ? " taken" : " not-taken") : n.state === "skipped" ? " not-taken" : "")} style={{ top: EXIT_TOP[x] }}>{EXIT_LABEL[x].toUpperCase()}</span>
-          <Handle id={x} type="source" position={Position.Right} className="rport" isConnectable={false} style={{ top: EXIT_TOP[x] }} />
-        </span>
-      ))}
+      {why ? <span className="why">{why}</span> : null}
+      <div className="sw-paths">
+        {switchExits(data).map((x) => {
+          const went = rec?.paths?.find((q) => q.id === x.id);
+          // A job from before the switch block has no counts: only the path taken is known.
+          const got = rec ? (item ? (went?.items || 0) > 0 : rec.taken?.id === x.id) : false;
+          return (
+            <div key={x.id} className={"sw-path" + (rec ? (got ? " taken" : " not-taken") : n.state === "skipped" ? " not-taken" : "")}>
+              <span>{x.name}{rec && item && went?.items != null ? ` · ${pageCount(went.items)}` : ""}</span>
+              {rec && item && went?.pages?.length ? <span className="pg" title={`Pages ${pageRanges(went.pages)}`}>{pageRanges(went.pages)}</span> : null}
+              <Handle id={x.id} type="source" position={Position.Right} className="rport" isConnectable={false} />
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
-const nodeTypes = { source: RunNode, step: RunNode, output: RunNode, gate: RunGate };
+const nodeTypes = { source: RunNode, step: RunNode, output: RunNode, switch: RunSwitch };
+
+/** What a switch of this run decided, in full: the path taken and why, or every path with its pages. */
+function SwitchDetail({ title, n, onClose }: { title: string; n?: NState; onClose: () => void }) {
+  const rec = n?.state === "done" ? n.sw : undefined;
+  return (
+    <Modal title={title} onClose={onClose} aside>
+      {!n || n.state === "idle" || n.state === "run" ? <p className="empty">This switch has not decided yet.</p>
+        : n.state === "skipped" ? <p>Took no path{n.reason ? `: ${n.reason}.` : "."}</p>
+        : n.state === "failed" ? <p>Failed{n.reason ? `. ${n.reason}.` : "."}</p>
+        : rec?.mode === "item" ? (
+          <div className="switch-took">
+            <span>Each page went down one path.</span>
+            <PathPages paths={rec.paths} />
+          </div>
+        ) : (
+          <div className="switch-took">
+            <span>Took the path <b>{rec?.taken?.name}</b>.</span>
+            {rec?.why ? <span>{rec.why}.</span> : null}
+          </div>
+        )}
+    </Modal>
+  );
+}
 
 function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, target, source }: EdgeProps<Edge<any>>) {
   const ctx = useContext(RunCtx)!;
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   const tn = ctx.st.nodes[target];
-  // A line that leaves a gate carries the data of the step before the gate: its counts are that step's.
-  const gate = ctx.tested[source] ? ctx.st.nodes[source] : undefined;
+  // A line that leaves a switch carries the data of the step before the switch: its counts are that step's,
+  // or, when the switch sorts each page, the pages that went down the line's path.
+  const sw = ctx.tested[source] ? ctx.st.nodes[source] : undefined;
+  const rec = sw?.state === "done" ? sw.sw : undefined;
+  const went = rec?.mode === "item" ? rec.paths?.find((x) => x.id === data?.exit)?.items : undefined;
   const sn = ctx.st.nodes[ctx.tested[source] || source];
   const ref = data?.role === "reference";
   const ins: string | undefined = ref ? undefined : data?.instruction;
@@ -291,9 +332,9 @@ function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
   const bright = ref ? "var(--ins-ref)" : ins === "reduce" ? "var(--ins-reduce)" : ins === "filter" ? "var(--ins-filter)" : "var(--ins-map)";
   const st = !tn ? "idle" : tn.state === "run" ? "run" : tn.state === "done" ? "done" : "idle";
   const active = st === "run";
-  const exit = gate && data?.exit ? `${EXIT_LABEL[data.exit] || data.exit} · ` : "";
-  // The gate has chosen, and not this exit; or it could not test its rule and took neither.
-  const notTaken = !!gate && (gate.state === "skipped" || (gate.state === "done" && gate.exit !== data?.exit));
+  const exit = sw && data?.exit ? `${ctx.exits[source]?.[data.exit] || "No path"} · ` : "";
+  // The switch has decided, and nothing came this way; or it could not test its rules and took no path.
+  const notTaken = !!sw && (sw.state === "skipped" || (!!rec && (rec.mode === "item" ? went === 0 : rec.taken?.id !== data?.exit)));
   let title = "", line = "";
   if (ref) {
     title = "Reference";
@@ -303,13 +344,13 @@ function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
     line = tn?.total ? `${fmtInt(tn.done)} / ${fmtInt(tn.total)} ${(data.window ?? 1) > 1 ? "windows" : "pages"}` : "waiting";
   } else if (ins === "reduce") {
     title = "Reduce";
-    const k = sn?.total ?? 0;
+    const k = went ?? sn?.total ?? 0;
     line = st === "idle" ? `${k ? fmtInt(k) : "many"} → 1` : st === "run" ? `merging ${fmtInt(k)}` : `${fmtInt(k)} → 1 done`;
   } else if (ins === "filter") {
     title = "Filter";
-    line = tn?.kept != null ? `${fmtInt(tn.kept)} of ${fmtInt(sn?.total ?? 0)} kept` : "waiting";
+    line = tn?.kept != null ? `${fmtInt(tn.kept)} of ${fmtInt(went ?? sn?.total ?? 0)} kept` : "waiting";
   }
-  if (notTaken) line = "exit not taken";
+  if (notTaken) line = rec?.mode === "item" ? "no pages came this way" : "path not taken";
   return (
     <>
       <BaseEdge id={id} path={path} style={{ stroke: st === "idle" ? "var(--line-2)" : color, strokeWidth: ref ? 1.75 : 2, strokeDasharray: ref ? "2 6" : undefined, opacity: st === "done" ? 0.7 : 1, filter: active && !ref ? `drop-shadow(0 0 4px ${color})` : "none" }} />
@@ -330,7 +371,7 @@ function RunEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
             borderColor: st === "run" ? color : st === "done" ? mix(color, 60) : "var(--line-2)",
             boxShadow: st === "run" ? `0 0 14px ${mix(color, 33)}` : "none",
           }}>
-            <span className="t" style={{ color: bright }}>{exit ? <span style={{ color: GATE }}>{exit}</span> : null}{title}</span>
+            <span className="t" style={{ color: bright }}>{exit ? <span style={{ color: SWITCH }}>{exit}</span> : null}{title}</span>
             <span className="s">{line}</span>
           </div>
         </EdgeLabelRenderer>
@@ -611,9 +652,10 @@ function RunInner({ jobId }: { jobId: string }) {
   const [replay, setReplay] = useState<null | { clock: number; playing: boolean; speed: number }>(null);
   // A step's outputs in this run, and the end-of-run card moved aside so the steps behind it can be selected.
   const [outputsOf, setOutputsOf] = useState<string | null>(null);
+  const [switchOf, setSwitchOf] = useState<string | null>(null);
   const [cardAside, setCardAside] = useState(false);
   const [checksOpen, setChecksOpen] = useState(false);
-  useEffect(() => { setCardAside(false); setOutputsOf(null); }, [jobId]);
+  useEffect(() => { setCardAside(false); setOutputsOf(null); setSwitchOf(null); }, [jobId]);
   const [now, setNow] = useState(Date.now() / 1000);
   const [settling, setSettling] = useState(false);   // calls are still finishing after a failure or a cancel
   const [streamDown, setStreamDown] = useState(false);    // live updates were refused; being reconnected
@@ -628,8 +670,9 @@ function RunInner({ jobId }: { jobId: string }) {
     let closed = false;
     let again: number | undefined;
     setJob(null); setSt(null); setReplay(null); setStreamDown(false); setLoadFailed(null);
-    api<Job>(`/api/jobs/${jobId}`).then((j) => {
+    api<Job>(`/api/jobs/${jobId}`).then((loaded) => {
       if (closed) return;
+      const j: Job = { ...loaded, graph: upgradeGraph(loaded.graph) };
       titles.current = Object.fromEntries((j.graph?.nodes || []).map((n) => [n.id, n.type === "source" && Object.keys(j.documents || {}).length < 2 ? j.document_name : n.data?.title || n.id]));
       allEvents.current = j.events || [];
       let s = initial(j);
@@ -733,10 +776,12 @@ function RunInner({ jobId }: { jobId: string }) {
 
   const rfNodes = useMemo(() => (job?.graph?.nodes || []).map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data || {}, draggable: false, selectable: false })), [job]);
   const rfEdges = useMemo(() => (job?.graph?.edges || []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.data?.exit || null, type: "run", data: e.data || {} })), [job]);
-  const tested = useMemo(() => {
-    const gates = new Set((job?.graph?.nodes || []).filter((n) => n.type === "gate").map((n) => n.id));
+  const { tested, exits } = useMemo(() => {
+    const switches = (job?.graph?.nodes || []).filter((n) => n.type === "switch");
+    const ids = new Set(switches.map((n) => n.id));
     const edges = job?.graph?.edges || [];
-    return Object.fromEntries([...gates].map((g) => [g, feederId(edges, gates, { source: g })]));
+    return { tested: Object.fromEntries([...ids].map((g) => [g, feederId(edges, ids, { source: g })])),
+             exits: Object.fromEntries(switches.map((n) => [n.id, Object.fromEntries(switchExits(n.data).map((x) => [x.id, x.name]))])) };
   }, [job]);
 
   if (!job || !shown || !st) {
@@ -783,7 +828,7 @@ function RunInner({ jobId }: { jobId: string }) {
   const notWritten = outputNodes.filter((n) => shown.nodes[n.id]?.state === "skipped").length;    // their step did not run
   const outputs = outputNodes.length - notWritten;
   const multi = Object.keys(job.documents || {}).length > 1;
-  const ctx: RunCtxT = { st: shown, cfg, docName: job.document_name, pages: job.pages, docs: job.documents || {}, multi, tested };
+  const ctx: RunCtxT = { st: shown, cfg, docName: job.document_name, pages: job.pages, docs: job.documents || {}, multi, tested, exits };
 
   const cancel = async () => {
     if (!window.confirm("Cancel this run? Calls already sent will finish and be paid for; their replies are not used.")) return;
@@ -836,7 +881,7 @@ function RunInner({ jobId }: { jobId: string }) {
             <div className="run-flow">
               <ReactFlow nodes={rfNodes} edges={rfEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.1, maxZoom: 1.15 }}
                 nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} zoomOnDoubleClick={false} minZoom={0.3} maxZoom={1.6}
-                onNodeClick={(_, n) => { if (n.type === "step") setOutputsOf(n.id); }}
+                onNodeClick={(_, n) => { if (n.type === "step") setOutputsOf(n.id); if (n.type === "switch") setSwitchOf(n.id); }}
                 proOptions={{ hideAttribution: true }}>
                 <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="rgba(140,160,190,0.22)" />
               </ReactFlow>
@@ -860,7 +905,7 @@ function RunInner({ jobId }: { jobId: string }) {
               <span><i style={{ background: C.teal }} />Reduce</span>
               <span><i style={{ background: C.orange }} />Filter</span>
               <span><b style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--blue)", boxShadow: "0 0 8px var(--blue)", display: "block" }} />Items in motion</span>
-              <span>Select a step to see its outputs</span>
+              <span>Select a step to see its outputs{Object.keys(tested).length ? ", or a switch to see its paths" : ""}</span>
               {replay ? <span style={{ marginLeft: "auto" }}>Replay of a recorded run.</span> : null}
             </div>
           </main>
@@ -908,6 +953,7 @@ function RunInner({ jobId }: { jobId: string }) {
         </div>
       </div>
       {checksOpen ? <ChecksWindow jobId={jobId} onClose={() => setChecksOpen(false)} /> : null}
+      {switchOf ? <SwitchDetail title={(job.graph?.nodes || []).find((n: any) => n.id === switchOf)?.data?.title || "Switch"} n={shown.nodes[switchOf]} onClose={() => setSwitchOf(null)} /> : null}
       {outputsOf ? <StepOutputs jobId={jobId} nodeId={outputsOf} title={(job.graph?.nodes || []).find((n: any) => n.id === outputsOf)?.data?.title} onClose={() => setOutputsOf(null)} /> : null}
     </RunCtx.Provider>
   );

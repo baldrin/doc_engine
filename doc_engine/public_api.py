@@ -132,8 +132,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             raise ApiError(409, "flow_name_ambiguous", f'{len(hit)} published flows are named "{ref}". Use a flow id.',
                            flow_ids=[r["flow_id"] for r in hit])
         flow = hit[0]
-        v = await db.fetchone("SELECT graph FROM flow_versions WHERE flow_id = %s AND version = %s",
-                              (flow["flow_id"], flow["published_version"]))
+        v = flows.stored(await db.fetchone("SELECT graph FROM flow_versions WHERE flow_id = %s AND version = %s",
+                                           (flow["flow_id"], flow["published_version"])))
         if v is None:
             raise ApiError(404, "flow_not_published", f'The published version of "{flow["name"]}" is missing. Publish it again.')
         return flow, v["graph"]
@@ -147,7 +147,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                       v.graph FROM flows f
                JOIN flow_versions v ON v.flow_id = f.flow_id AND v.version = f.published_version
                WHERE f.published_version IS NOT NULL ORDER BY lower(v.name)""")
-        return J({"flows": [contract(r, r["graph"], base_url(request)) for r in rows]})
+        return J({"flows": [contract(r, flows.stored(r)["graph"], base_url(request)) for r in rows]})
 
     @app.get("/api/v1/flows/{flow:path}")
     async def v1_flow(flow: str, request: Request) -> Response:
@@ -376,20 +376,19 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         job = await db.fetchone(
             """SELECT j.job_id, j.flow_name, j.flow_version, j.state, j.priority, j.label, j.error, j.graph, j.documents,
                       j.document_id, j.document_name, j.pages, j.input_values, j.submitted_at, j.started_at, j.finished_at,
-                      coalesce(s.planned, 0) AS planned, coalesce(s.done, 0) AS done, s.steps, s.gates
+                      coalesce(s.planned, 0) AS planned, coalesce(s.done, 0) AS done, s.steps
                FROM jobs j LEFT JOIN LATERAL (
                    SELECT sum(tasks_total) AS planned, sum(tasks_done) AS done,
                           jsonb_agg(jsonb_build_object('node_id', node_id, 'step', title, 'instruction', instruction,
                                                        'status', state, 'calls_done', tasks_done, 'calls_planned', tasks_total,
                                                        'reason', skip_reason))
-                              FILTER (WHERE node_type = 'step') AS steps,
-                          jsonb_agg(jsonb_build_object('node_id', node_id, 'gate', title, 'status', state,
-                                                       'exit', gate_exit, 'reason', coalesce(gate_why, skip_reason)))
-                              FILTER (WHERE node_type = 'gate') AS gates
+                              FILTER (WHERE node_type = 'step') AS steps
                    FROM job_steps WHERE job_id = j.job_id) s ON true
                WHERE j.job_id = %s""", (job_id,))
         if job is None:
             raise ApiError(404, "job_not_found", f'No job has the id "{job_id}".')
+        flows.stored(job)                    # a job from before the switch block holds a gate in its own graph
+        job["switches"] = await db.fetch(planner.SWITCH_ROWS_SQL, (job_id,))
         return job
 
     def status_of(job: dict, base: str) -> dict:
@@ -399,11 +398,14 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         by_id = {s["node_id"]: s for s in (job.get("steps") or [])}
         order = flows.topo_order(job["graph"])
         steps = [{k: v for k, v in by_id[n].items() if k != "node_id"} for n in order if n in by_id]
-        # Each gate of the flow: the exit it took ("if" or "otherwise") and why. A gate that has not been reached
-        # is "waiting" with no exit; one that took neither exit is "skipped", with the reason; one that could not
-        # decide because the job failed is "failed", and its reason names the step that failed.
-        gate_by = {g["node_id"]: g for g in (job.get("gates") or [])}
-        gates = [{k: v for k, v in gate_by[n].items() if k != "node_id"} for n in order if n in gate_by]
+        # Each switch of the flow and what it decided (planner.switch_summary): its mode, the path it took and why
+        # when it decides for the whole document, and every path with how many items went down it and their
+        # pages. A switch that has not been reached is "waiting"; one that took no path is "skipped", with the
+        # reason; one that could not decide because the job failed is "failed", and its reason names the step
+        # that failed.
+        switch_by = {g["node_id"]: g for g in (job.get("switches") or [])}
+        switches = [{"switch": switch_by[n]["title"], "status": switch_by[n]["state"],
+                     **planner.switch_summary(switch_by[n])} for n in order if n in switch_by]
         return {
             "job_id": job["job_id"], "status": job["state"], "flow": job["flow_name"], "flow_version": job["flow_version"],
             "priority": job["priority"], "label": job["label"],
@@ -411,7 +413,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
             # Calls are planned as earlier steps finish, so "planned" grows while a job runs.
             "progress": {"calls_done": int(job["done"]), "calls_planned": int(job["planned"]),
                          "steps_done": sum(1 for s in steps if s["status"] in ("done", "skipped")), "steps_total": len(steps),
-                         "steps": steps, "gates": gates},
+                         "steps": steps, "switches": switches},
             "error": job["error"],
             # "pages" is the number of pages in the file. "pages_sent" is how many of them the run sends, and
             # "selected_pages" names them ("1-5, 9"), or is null when every page is sent.
@@ -458,8 +460,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         st = status_of(job, base_url(request))
         return J({"job_id": job_id, "status": "done", "flow": st["flow"], "flow_version": st["flow_version"],
                   "finished_at": st["finished_at"], "files": st["files"], "values": st["values"],
-                  # The exit each gate took and why, as in the job's status: it explains a skipped output.
-                  "gates": st["progress"]["gates"], "outputs": outs})
+                  # What each switch decided and why, as in the job's status: it explains a skipped output.
+                  "switches": st["progress"]["switches"], "outputs": outs})
 
     @app.post("/api/v1/jobs/{job_id}/cancel")
     async def v1_cancel(job_id: str, request: Request) -> Response:

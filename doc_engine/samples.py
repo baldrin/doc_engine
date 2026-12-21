@@ -880,18 +880,19 @@ SAMPLE_DOCS = [("medical", 150), ("medical", 24), ("contract", 60)]
 
 async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
     """Creates the sample flows and documents if they are missing. Safe to run again."""
+    from . import flows as _flows
     made = {"flows": 0, "documents": 0, "updated": [], "kept": []}
     for flow_id, name, desc, fn in SAMPLE_FLOWS:
-        row = await db.fetchone("SELECT name, description, graph, version, published_version FROM flows WHERE flow_id = %s", (flow_id,))
+        row = _flows.stored(await db.fetchone(
+            "SELECT name, description, graph, version, published_version FROM flows WHERE flow_id = %s", (flow_id,)))
         if row and not force:
             continue
         graph = fn()
         if row:
             # An existing sample is never overwritten in place. A changed sample arrives as a new version, and
             # only when nobody has unsaved edits in its draft.
-            from . import flows as _flows
-            last = await db.fetchone("SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s",
-                                     (flow_id, row["version"]))
+            last = _flows.stored(await db.fetchone(
+                "SELECT name, graph, description FROM flow_versions WHERE flow_id = %s AND version = %s", (flow_id, row["version"])))
             if last is not None and _flows.meaning(last["graph"]) == _flows.meaning(graph):
                 continue                                    # already at this sample
             # A changed name counts as an unsaved edit too: callers reach a flow by the name of its published version.

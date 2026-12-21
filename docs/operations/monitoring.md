@@ -302,14 +302,30 @@ ORDER BY event_id;
 
 The kinds are `job_submitted`, `job_started`, `step_planned`, `filter_applied`, `task_admitted`,
 `task_progress`, `task_done`, `task_rejected`, `task_retry`, `task_failed`, `task_recovered`,
-`task_late_reply`, `step_done`, `gate_decided`, `step_skipped`, `step_failed`, `job_done`, `job_failed` and
+`task_late_reply`, `step_done`, `switch_decided`, `step_skipped`, `step_failed`, `job_done`, `job_failed` and
 `job_cancelled`. A
 `task_late_reply` is the reply of a call that had already been returned to the queue: the call is kept in
-`calls`, because it was paid for, and changes nothing else. A `gate_decided` event holds the exit a
-[gate](../guide/gates.md) took and why. A `step_skipped` event holds the reason a step, an output or a gate did
-not run: a gate took another exit, or a Filter kept nothing (the event then has `"filter": true`). A
-`step_failed` event is written when a job fails before a gate could decide, once for the gate and once for each
-block behind its exits. It holds the reason, which names the step that failed.
+`calls`, because it was paid for, and changes nothing else.
+
+A `switch_decided` event holds what a [switch](../guide/switches.md) decided. Its data is:
+
+| Field | What it holds |
+|---|---|
+| `mode` | `document` for a switch that decides for the whole document, `item` for one that sorts each page |
+| `taken` | The path taken, as `{id, name}`. `null` for a switch that sorts each page. |
+| `why` | The reason in words: the rule and how many results met it. `null` for a switch that sorts each page. |
+| `results` | How many results were tested |
+| `paths` | Every path in order, with **Everything else** last: `{id, name, items, pages, matched}`. `items` is how many items went down the path, `pages` their page numbers, and `matched` how many results met the path's rule. |
+
+A `step_skipped` event holds the reason a step, an output or a switch did not run: a switch took another path
+or sent no pages down this one, or a Filter kept nothing (the event then has `"filter": true`). A
+`step_failed` event is written when a job fails before a switch could decide, once for the switch and once for
+each block behind its paths. It holds the reason, which names the step that failed. Both events carry
+`"switch"`, which is `true` when the block is a switch. A `step_planned` event of a Filter step carries
+`"read"`: how the kept items are read.
+
+A job that ran with the earlier gate block left events in the gate's words. They are given as a switch's events
+when a job is read, so a reader meets one form only.
 
 ### Calls recovered after a lost worker
 

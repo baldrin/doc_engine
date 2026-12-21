@@ -78,12 +78,13 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS documents jsonb NOT NULL DEFAULT '{}':
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS input_values jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 -- (Further down: job_steps.skip_reason, and the state 'skipped' for a step that did not run because it is behind
--- the exit a gate did not take, because its Filter kept nothing, or because what it works through did not run.)
--- One row per source, step, output or gate node of a job's flow.
+-- a path its switch did not take or sorted nothing to, because its Filter kept nothing, or because what it works
+-- through did not run.)
+-- One row per source, step, output or switch node of a job's flow.
 CREATE TABLE IF NOT EXISTS job_steps (
     job_id      text NOT NULL REFERENCES jobs ON DELETE CASCADE,
     node_id     text NOT NULL,
-    node_type   text NOT NULL,                   -- source | step | output | gate
+    node_type   text NOT NULL,                   -- source | step | output | switch ('gate' in jobs from before the switch)
     title       text NOT NULL,
     instruction text,                            -- map | reduce | filter (how its input arrives)
     model       text,
@@ -97,14 +98,21 @@ CREATE TABLE IF NOT EXISTS job_steps (
     finished_at timestamptz,
     PRIMARY KEY (job_id, node_id)
 );
--- Why a step, an output or a gate did not run: the gate that took another exit, the Filter that kept none of the
--- results, or the step before it that did not run (state 'skipped'). In a job that failed, a gate that had not
--- decided and the blocks behind its exits are 'failed', and this names the step that really failed.
+-- Why a step, an output or a switch did not run: the switch that took another path or sorted no page to this
+-- one, the Filter that kept none of the results, or the step before it that did not run (state 'skipped'). In
+-- a job that failed, a switch that had not decided and the blocks behind its paths are 'failed', and this names
+-- the step that really failed.
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS skip_reason text;
--- For a gate (node_type 'gate'): the exit it took, 'if' or 'otherwise', and why, in words. Both stay empty when
--- it took neither exit (state 'skipped'). A gate makes no call; its items are those of the step before it.
+-- For a switch that decides for the whole document: the id of the path it took ('else' for Everything else)
+-- and why, in words. Both stay empty when it took no path (state 'skipped') and when it sorts item by item.
+-- The columns keep the names the earlier gate block gave them; a job from then holds 'if' or 'otherwise' here
+-- and node_type 'gate', and is read as a switch (flows.switch_result). A switch makes no call.
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS gate_exit text;
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS gate_why text;
+-- For a switch that decided, in either mode: {mode, taken: {id, name} | null, why, results,
+-- paths: [{id, name, items, pages, matched}]} (flows.switch_record). When it sorts item by item, each of its
+-- items carries the "exit" it was sorted to.
+ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS switch_result jsonb;
 
 -- Set when a step's tasks have been created. A step is planned once its input and every reference are done.
 ALTER TABLE job_steps ADD COLUMN IF NOT EXISTS planned boolean NOT NULL DEFAULT false;

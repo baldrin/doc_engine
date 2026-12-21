@@ -241,31 +241,31 @@ This flow declares one [value input](value-inputs.md), which the **Check each pa
 
 The summary branch of **Medical record summary**, with a cheap check of every page in front of it. It is there
 to save money on files that hold pages nobody needs summarized, and on files that should not be summarized at
-all. It uses a [gate](gates.md) and a [Filter](instructions.md#filter) on one of the gate's exits.
+all. It uses a [switch](switches.md) and a [Filter](instructions.md#filter) on one of the switch's paths.
 
 | Block | What it does |
 |---|---|
 | **Patient record** | The file. Its **Pages** setting is **Run chooses**, with nothing written: a run sends every page unless it names the pages to send. See [Page selection](page-selection.md). |
 | **Classify page** | One call per page, on Claude Haiku ([Map](instructions.md) with a window of 1). Schema output: `category`, one of `medical`, `claim_appeal`, `claim_denial` or `other`; and `reason`, one short sentence. |
-| **Appeal or denial?** | The gate. Rule: `category` **in** `claim_appeal, claim_denial`, which reads "is one of", with **Any result**. Nothing is connected to its **If** exit. |
-| **Summarize page** | On the **Otherwise** exit, behind a Filter that keeps the results whose `category` is `medical`. **What each call receives** is **Their pages**, so each kept page is sent by itself. Claude Sonnet. |
+| **Appeal or denial?** | The switch. It decides for the **whole document**. It has one path, **Appeal or denial found**: `category` **in** `claim_appeal, claim_denial`, which reads "is one of", met when **any** result matches. Nothing is connected to that path. |
+| **Summarize page** | On **Everything else**, behind a Filter that keeps the results whose `category` is `medical`. **What each call receives** is **Their pages**, so each kept page is sent by itself. Claude Sonnet. |
 | **Final summary** | Merges the page notes into one summary ([Reduce](instructions.md)). Claude Opus, with the settings of the same step in **Medical record summary**. |
 | **Summary with citations** | The first output, shown as text. |
 | **Page categories** | The second output, shown as a table. It is fed by **Classify page** and has one row per page: the page number, its `category` and the `reason`. It shows which pages were left out and why. |
 
-The gate and the Filter read the same field, `category`. One answer for each page decides both, so the two
+The switch and the Filter read the same field, `category`. One answer for each page decides both, so the two
 cannot disagree about a page.
 
-**Page categories** is in front of the gate. It is written however the run ends, also when the gate stops the
-run.
+**Page categories** is in front of the switch. It is written however the run ends, also when the switch stops
+the run.
 
 A run ends in one of three ways.
 
 | What the pages are | What happens | What the run shows |
 |---|---|---|
-| At least one page is a claim appeal or a claim denial. | The gate takes **If**. Nothing is connected there, so the run stops. The only calls made are the classify calls. | The gate reads **Took If**. **Summarize page** and **Final summary** are marked **Not run**. **Summary with citations** is reported as not written, with the reason. **Page categories** is written. The run finishes as complete. |
-| No page is an appeal or a denial, and some pages are medical. | The gate takes **Otherwise**. The Filter keeps the medical pages. Each is summarized by itself, and the summary is written. | The gate reads **Took Otherwise**. **Summarize page** shows how many pages were kept. The summary cites the pages by the numbers they have in the file. |
-| No page is an appeal or a denial, and no page is medical. | The gate takes **Otherwise**. The Filter keeps nothing, so neither summary step makes a call. | The gate reads **Took Otherwise**. **Summarize page** and **Final summary** are marked **Not run**. **Summary with citations** is reported as not written, with the reason. **Page categories** is written. The run finishes as complete. |
+| At least one page is a claim appeal or a claim denial. | The switch takes the path **Appeal or denial found**. Nothing is connected there, so the run stops. The only calls made are the classify calls. | The switch shows that it took **Appeal or denial found**, and why. **Summarize page** and **Final summary** are marked **Not run**. **Summary with citations** is reported as not written, with the reason. **Page categories** is written. The run finishes as complete. |
+| No page is an appeal or a denial, and some pages are medical. | The switch takes **Everything else**. The Filter keeps the medical pages. Each is summarized by itself, and the summary is written. | The switch shows that it took **Everything else**. **Summarize page** shows how many pages were kept. The summary cites the pages by the numbers they have in the file. |
+| No page is an appeal or a denial, and no page is medical. | The switch takes **Everything else**. The Filter keeps nothing, so neither summary step makes a call. | The switch shows that it took **Everything else**. **Summarize page** and **Final summary** are marked **Not run**. **Summary with citations** is reported as not written, with the reason. **Page categories** is written. The run finishes as complete. |
 
 **When no medical pages were found.** The third case reads as follows for a file of 16 pages. The reason
 names the Filter's rule and the count, in the words the engine uses for any
@@ -284,7 +284,8 @@ Four things to know before relying on it:
 
 - **What it saves.** A page that is not medical costs one small Haiku call and nothing more. A file with an
   appeal or a denial in it costs the classify calls only: no Sonnet call and no Opus call is made.
-- **One page stops the whole file.** The gate is set to **Any result**. A single page classified as a claim
+- **One page stops the whole file.** The switch decides for the whole document, and its path is met when any
+  result matches. A single page classified as a claim
   appeal or a claim denial stops the run, however many medical pages the file also holds. Nothing is summarized.
 - **Pages are summarized one at a time.** **Medical record summary** reads four pages together, with one page of
   overlap. This flow sends each page by itself. A page that continues from the page before it is read without
@@ -299,8 +300,8 @@ It runs on three sample files, one for each way a run can end:
 | File | Pages | Expected result |
 |---|---|---|
 | `Patient record with other pages.pdf` (chosen by default) | 16 | Twelve medical pages are summarized. Pages 1, 7, 8 and 16 are a fax cover sheet, a billing statement, a separator sheet and a fax transmission report, and are dropped. |
-| `Claim appeal letter.pdf` | 2 | The run stops at the gate. |
-| `Claim denial notice.pdf` | 2 | The run stops at the gate. |
+| `Claim appeal letter.pdf` | 2 | The run stops at the switch. |
+| `Claim denial notice.pdf` | 2 | The run stops at the switch. |
 
 To compare, run **Medical record summary** on the same file and read the two summaries side by side.
 

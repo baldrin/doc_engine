@@ -1,14 +1,15 @@
 """The sample flow "Medical record summary, screened": classify every page first, then summarize only the
 medical pages.
 
-A cheap model looks at each page by itself and says what it is. A gate then decides for the whole document:
-if any page is a claim appeal or a claim denial, the run stops there and nothing is summarized. Otherwise a
-Filter on the gate's Otherwise exit keeps the pages classified as medical, and each kept page is sent on by
-itself to be summarized. A last step combines the page notes into one summary with page citations.
+A cheap model looks at each page by itself and says what it is. A switch then decides for the whole document:
+if any page is a claim appeal or a claim denial, the run takes the path "Appeal or denial found", which leads
+to nothing, so the run stops there and nothing is summarized. If not, a Filter on the switch's last path,
+Everything else, keeps the pages classified as medical, and each kept page is sent on by itself to be
+summarized. A last step combines the page notes into one summary with page citations.
 
-The gate and the Filter read the same field, the page's category, so they cannot disagree about a page. A
+The switch and the Filter read the same field, the page's category, so they cannot disagree about a page. A
 second output, fed by the classifying step, lists every page with its category and the reason: it shows which
-pages were left out and why. It is in front of the gate, so it is written however the run ends.
+pages were left out and why. It is in front of the switch, so it is written however the run ends.
 
 It is the sample flow "Medical record summary" (samples.medical_flow) with a screening pass in front, and it
 leaves that flow as it is, so the two can be run on the same record and compared. Its summarizing prompts are
@@ -28,9 +29,10 @@ FLOW_DESCRIPTION = ("Classifies every page first. One claim appeal or claim deni
 DEFAULT_DOCUMENT = "doc_sample_medical_mixed"
 
 CATEGORIES = ["medical", "claim_appeal", "claim_denial", "other"]
-# The gate and the Filter both read `category`. "in" is the comparison "is one of": its value is a list with
+# The switch and the Filter both read `category`. "in" is the comparison "is one of": its value is a list with
 # commas between the items.
-GATE_RULE = {"field": "category", "op": "in", "value": "claim_appeal, claim_denial"}
+STOP_RULE = {"field": "category", "op": "in", "value": "claim_appeal, claim_denial"}
+STOP_PATH = "Appeal or denial found"
 FILTER_RULE = {"field": "category", "op": "equals", "value": "medical"}
 PAGES_OUTPUT = "Page categories"
 
@@ -156,9 +158,10 @@ def flow() -> dict:
                 {"name": "category", "type": "enum", "values": list(CATEGORIES),
                  "description": "What this page is"},
                 {"name": "reason", "type": "string", "description": "One short sentence naming what the page is"}]}}),
-        _node("gate", "gate", 660, 180, {
-            "title": "Appeal or denial?", "over": "any",
-            "rule": dict(GATE_RULE)}),
+        # One decision for the whole document. Its one path is taken when any page is an appeal or a denial.
+        _node("switch", "switch", 660, 180, {
+            "title": "Appeal or denial?", "mode": "document",
+            "paths": [{"id": "stop", "name": STOP_PATH, "rule": dict(STOP_RULE), "over": "any"}]}),
         _node("summarize", "step", 940, 240, {
             "title": "Summarize page", "system": PAGE_SUMMARIZE_SYSTEM, "instructions": PAGE_SUMMARIZE_INSTR,
             "model": "sonnet", "max_tokens": 1500, "expected_output": 450, "thinking": "off",
@@ -172,10 +175,11 @@ def flow() -> dict:
         _node("out_pages", "output", 660, 420, {"title": PAGES_OUTPUT, "format": "table"}),
     ], "edges": [
         _edge("e1", "source", "classify", {"instruction": "map", "window": 1, "overlap": 0}),
-        _edge("e2", "classify", "gate"),
-        # Nothing is connected to the If exit: when a page is an appeal or a denial, the run stops there.
-        _edge("e3", "gate", "summarize", {"exit": "otherwise", "instruction": "filter", "consume": "pages",
-                                          "rule": dict(FILTER_RULE)}),
+        _edge("e2", "classify", "switch"),
+        # Nothing is connected to the path "Appeal or denial found": when a page is an appeal or a denial, the
+        # run stops there. Everything else goes on to be filtered and summarized.
+        _edge("e3", "switch", "summarize", {"exit": "else", "instruction": "filter", "consume": "pages",
+                                            "rule": dict(FILTER_RULE)}),
         _edge("e4", "summarize", "final", {"instruction": "reduce"}),
         _edge("e5", "final", "out_summary"),
         _edge("e6", "classify", "out_pages"),
