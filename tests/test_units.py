@@ -999,3 +999,32 @@ def test_review5_a_reference_that_arrives_through_another_step_is_sound():
 
 
 # The switch block has its own file: tests/test_switch.py.
+
+
+def test_the_flow_description_says_what_each_output_holds():
+    """An output written by a step with a schema lists its fields and the table's columns, as the table is built;
+    an output written by a text step says it is text and lists none. The example reply follows the description."""
+    from doc_engine import flows as F, screened_summary_flow
+    from doc_engine.api import _table
+    from doc_engine.public_api import contract, results_example
+
+    g = screened_summary_flow.flow()
+    g = g.get("graph", g)
+    c = contract({"flow_id": "f", "name": "Screened", "published_version": 2}, g)
+    by = {o["name"]: o for o in c["outputs"]}
+    text, table = by["Summary with citations"], by["Page categories"]
+    assert text == {"name": "Summary with citations", "format": "text", "step": "Final summary", "result": "text"}
+    assert table["result"] == "fields" and table["step"] == "Classify page" and table["columns"] == ["page", "category", "reason"]
+    assert [f["name"] for f in table["fields"]] == ["category", "reason"] and table["fields"][0]["choices"][0] == "medical"
+
+    # the columns are the ones the table itself starts with
+    step = next(n for n in g["nodes"] if F.node_title(n) == "Classify page")
+    built = _table([{"pages": [3], "output_data": {"category": "medical", "reason": "r", "extra": 1}}], F.step_data(step)["output"]["fields"])
+    assert built["columns"][:3] == table["columns"] and built["columns"][3:] == ["extra"]
+
+    ex = results_example(c)
+    assert [o["name"] for o in ex["outputs"]] == [o["name"] for o in c["outputs"]]
+    ex_by = {o["name"]: o for o in ex["outputs"]}
+    assert "table" not in ex_by["Summary with citations"] and ex_by["Summary with citations"]["items"][0]["data"] is None
+    assert ex_by["Page categories"]["items"][0]["data"] == {"category": "medical", "reason": "…"}
+    assert ex_by["Page categories"]["table"] == {"columns": ["page", "category", "reason"], "rows": [{"page": "…", "category": "…", "reason": "…"}]}

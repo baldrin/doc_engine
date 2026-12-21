@@ -109,7 +109,7 @@ The estimate is recalculated a moment after anything that changes the flow's mea
 
 Both save the draft first, so the version holds what is on the canvas. Both are unavailable while the top bar shows **Changed somewhere else**.
 
-**API** opens the panel titled **Run "…" from code**. All three are described in [Publishing](publishing.md).
+**API** opens the panel titled **Run "…" from code**. It lists what the flow needs, the three commands that run it, and under **What comes back** each output with what it holds: text, or the fields of the step's schema and the columns of its table. The fields and an example of the whole results reply stay closed until you select them, so a flow with many fields does not fill the panel. All three are described in [Publishing](publishing.md).
 
 ## The library
 

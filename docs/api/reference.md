@@ -59,8 +59,28 @@ Describes one published flow: what to send and what comes back.
 | `description` | string | The flow's description as stored with the published version, or `""` |
 | `files` | array | One entry per source of the flow. Each needs a file on every run. See the next table. |
 | `values` | array | The flow's value inputs. See the next table. |
-| `outputs` | array | One entry per Output block: `{ "name": "Invoice verdict", "format": "text" }`. `format` is `text` or `table`. |
+| `outputs` | array | One entry per Output block, in the order the results return them. See the table below. |
+| `results_example` | object | A results reply of the shape [`GET /api/v1/jobs/{job_id}/results`](#get-apiv1jobsjob_idresults) gives for this flow, with placeholder values (`"…"`, `0`, `true`). It shows what comes back before anything is run. The list of every flow (`GET /api/v1/flows`) does not carry it. |
 | `submit_url` | string | The address that starts a job on this flow, by flow id |
+
+Each entry of `outputs`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The Output block's name. The results use the same name. |
+| `format` | string | `text` or `table`: how the Results screen shows the output. It does not change what a caller receives. |
+| `step` | string | The step that writes this output |
+| `result` | string | `fields` when that step has a schema: every item of the output then has `data` with the fields below, and the output has a `table`. `text` otherwise: the items hold text only and there is no table. |
+| `fields` | array | Present when `result` is `fields`. One entry per field of the step's schema: `name`, `type` (`string`, `number`, `boolean`, `enum`, `list` or `table`), `description`, `choices` for an `enum`, and `columns` for a `table`. |
+| `columns` | array | Present when `result` is `fields`. The columns of the output's `table`, in order: `page` first, then the columns of the table fields, then the other fields. A model's reply can hold a key the schema does not name. Such a key becomes a column after these, so treat this list as what you can count on. |
+
+```json
+{ "name": "Page categories", "format": "table", "step": "Classify page", "result": "fields",
+  "fields": [
+    { "name": "category", "type": "enum", "choices": ["medical", "claim_appeal", "claim_denial", "other"], "description": "What this page is" },
+    { "name": "reason", "type": "string", "description": "One short sentence naming what the page is" } ],
+  "columns": ["page", "category", "reason"] }
+```
 
 Each entry of `files`:
 

@@ -291,6 +291,8 @@ button.foot-est.choose:hover { text-decoration: underline; }
 .scrim { position: fixed; inset: 0; background: rgba(16, 24, 40, 0.45); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 20px; }
 .modal { background: var(--surface); color: var(--text); border-radius: 14px; box-shadow: var(--shadow-lg); width: 520px; max-width: 100%; max-height: 90vh; overflow: auto; padding: 22px; display: flex; flex-direction: column; gap: 16px; border: 1px solid var(--line); }
 .modal.wide { width: 860px; }
+/* A window taller than the screen scrolls. Its parts keep their height: a box that hides its overflow would otherwise be squeezed flat. */
+.modal > * { flex-shrink: 0; }
 /* A window that sits in the lower left corner: nothing behind it is dimmed or blocked. */
 .scrim.aside { background: none; pointer-events: none; align-items: flex-end; justify-content: flex-start; padding: 20px 20px 64px; }
 .scrim.aside .modal { pointer-events: auto; width: 440px; max-height: 50vh; }
@@ -594,3 +596,13 @@ pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono
 .move-list button { display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: none; color: var(--text); padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
 .move-list button:hover:not(:disabled) { background: var(--chip); }
 .move-list button:disabled { color: var(--muted); cursor: default; }
+
+/* The API window: what a caller gets back */
+.api-back { display: flex; flex-direction: column; gap: 10px; }
+.api-back details > summary { cursor: pointer; font-size: 12px; color: var(--accent-dark); padding: 2px 0; }
+.api-back details[open] > summary { margin-bottom: 6px; }
+.api-back code { font-family: var(--mono); font-size: 12px; }
+.api-back .code-box pre { max-height: 320px; overflow: auto; }
+.api-fields { border-collapse: collapse; font-size: 12px; width: 100%; }
+.api-fields td { padding: 3px 10px 3px 0; vertical-align: top; color: var(--text-2); overflow-wrap: anywhere; }
+.api-fields td:first-child { white-space: nowrap; color: var(--text); }

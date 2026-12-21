@@ -49,6 +49,64 @@ class ApiError(Exception):
         self.status, self.code, self.message, self.extra = status, code, message, extra
 
 
+def output_contract(graph: dict, nodes: dict, n: dict) -> dict:
+    """What one Output block gives a caller: its name and format, the step that writes it, and what each of its
+    results holds. "result" is "fields" when that step has a schema: every item of the output then has "data"
+    with the "fields" listed here, and the output has a "table" with these "columns" first (flows.table_columns).
+    It is "text" otherwise: the items hold text only, and there is no table. The format ("text" or "table") is
+    how the Results screen shows the output; it does not change what a caller receives."""
+    inc = flows.incoming(graph, n["id"])
+    feeder = nodes.get(inc[0]["source"]) if inc else None
+    out = flows.step_data(feeder)["output"] if feeder and feeder["type"] == "step" else {"type": "text", "fields": []}
+    fields = [f for f in out.get("fields") or [] if (f.get("name") or "").strip()] if out.get("type") == "schema" else []
+    entry: dict[str, Any] = {"name": flows.node_title(nodes[n["id"]]), "format": (n.get("data") or {}).get("format", "text"),
+                             "step": flows.node_title(feeder) if feeder else None,
+                             "result": "fields" if fields else "text"}
+    if fields:
+        entry["fields"] = [{"name": f["name"].strip(), "type": f.get("type", "string"),
+                            **({"choices": [str(v) for v in f.get("values") or []]} if f.get("type") == "enum" else {}),
+                            **({"columns": [str(c) for c in f.get("columns") or []]} if f.get("type") == "table" else {}),
+                            "description": (f.get("description") or "").strip()} for f in fields]
+        entry["columns"] = flows.table_columns(fields)
+    return entry
+
+
+def _example_value(f: dict) -> Any:
+    t = f["type"]
+    if t == "number":
+        return 0
+    if t == "boolean":
+        return True
+    if t == "enum":
+        return (f.get("choices") or ["…"])[0]
+    if t == "list":
+        return ["…"]
+    if t == "table":
+        return [{c: "…" for c in f.get("columns") or []}]
+    return "…"
+
+
+def results_example(c: dict) -> dict:
+    """A results reply of the shape GET /api/v1/jobs/{id}/results gives for this flow, with placeholder values.
+    Made from the flow's description alone, so a caller can see what comes back before running anything."""
+    outs = []
+    # With more than one file, each item says which file input its pages are from.
+    which = {"input": c["files"][0]["name"]} if len(c["files"]) > 1 else {}
+    for o in c["outputs"]:
+        fields = o.get("fields") or []
+        data = {f["name"]: _example_value(f) for f in fields} if fields else None
+        entry: dict[str, Any] = {"name": o["name"], "format": o["format"], "text": "…",
+                                 "items": [{"pages": [1], **which, "text": "…", "data": data, "truncated": False}], "skipped": False}
+        if fields:
+            entry["table"] = {"columns": o["columns"], "rows": [{col: "…" for col in o["columns"]}]}
+        outs.append(entry)
+    return {"job_id": "job_…", "status": "done", "flow": c["name"], "flow_version": c["version"],
+            "finished_at": "2026-01-01T00:00:00Z",
+            "files": [{"input": f["name"], "file_id": "doc_…", "name": "…", "kind": "pdf", "pages": 1, "pages_sent": 1,
+                       "selected_pages": None, "notes": []} for f in c["files"]],
+            "values": {v["name"]: v["default"] for v in c["values"]}, "switches": [], "outputs": outs}
+
+
 def contract(flow: dict, graph: dict, base: str = "") -> dict:
     """What a caller needs to know to run a published flow."""
     nodes = flows.nodes_by_id(graph)
@@ -65,8 +123,7 @@ def contract(flow: dict, graph: dict, base: str = "") -> dict:
         "values": [{"name": i["name"], "type": i["type"], "required": i["default"] is None, "default": i["default"],
                     **({"choices": i["choices"]} if i["type"] == "choice" else {}),
                     "description": i.get("description") or ""} for i in flows.value_inputs(graph)],
-        "outputs": [{"name": flows.node_title(nodes[n["id"]]), "format": (n.get("data") or {}).get("format", "text")}
-                    for n in outs],
+        "outputs": [output_contract(graph, nodes, n) for n in outs],
         "submit_url": f"{base}/api/v1/flows/{flow['flow_id']}/jobs",
     }
 
@@ -152,7 +209,9 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
     @app.get("/api/v1/flows/{flow:path}")
     async def v1_flow(flow: str, request: Request) -> Response:
         f, graph = await published(flow)
-        return J(contract(f, graph, base_url(request)))
+        c = contract(f, graph, base_url(request))
+        # One flow asked for by name also gets an example of the results reply. The list of every flow does not.
+        return J({**c, "results_example": results_example(c)})
 
     # ------------------------------------------------------------ files
 

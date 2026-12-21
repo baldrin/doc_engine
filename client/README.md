@@ -18,6 +18,37 @@ export DOC_ENGINE_URL=http://localhost:8000          # PowerShell: $env:DOC_ENGI
 If a sign-in stands in front of the application, put a bearer token in `DOC_ENGINE_TOKEN`. The client sends it
 with every request and never prints it.
 
+## For an agent: the MCP server
+
+`docengine_mcp.py` lets an agent run flows. It is a thin layer over the same public endpoint and uses this
+client's code, so the two files must sit side by side. Unlike the client it needs a package and a newer Python:
+
+```
+pip install "mcp>=2,<3"                      # Python 3.11 or newer
+export DOC_ENGINE_URL=http://localhost:8000
+export DOC_ENGINE_MCP_ROOT=/path/to/inbox
+python docengine_mcp.py
+```
+
+It speaks MCP over standard input and output, so an agent program starts it as a command. It offers six tools:
+
+| Tool | What it does |
+|---|---|
+| `list_flows` | The published flows: what each needs and what each returns. |
+| `describe_flow` | One flow, with an example of its results. |
+| `run_flow` | Starts a job on files and answers with the job id. It does not wait. |
+| `job_status` | A job's status. With `wait_seconds` (at most 50) it answers as soon as the job ends. |
+| `job_results` | A finished job's outputs. Long text is cut to 20,000 characters and long tables to 200 rows, and the reply says so. With `save_to` the full results are also written as files. |
+| `cancel_job` | Stops a job. |
+
+**Which files it will touch.** The server sends a file, and saves results, only inside the one folder named by
+`DOC_ENGINE_MCP_ROOT`. A path outside it is refused, and so is a link inside it that points outside. Without
+that setting it reads and writes no file on its machine, and a job can be started only on a file the engine
+already holds, by its id. The reason is that an agent reads documents, and a document can hold text that tries
+to steer the agent into sending a file nobody meant to send.
+
+`DOC_ENGINE_TOKEN` works as for the client. It is never given to the agent, printed or logged.
+
 ## Commands
 
 | Command | What it does |

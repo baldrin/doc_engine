@@ -563,6 +563,18 @@ def window_count(n: int, size: int, overlap: int) -> int:
 
 # ---------------------------------------------------------------- output contract
 
+def table_columns(fields: list[dict]) -> list[str]:
+    """The columns of the table made from a step's schema output, in order: the page first, then the columns of
+    its table fields, then its other fields. A reply may hold keys the schema does not name; those are added
+    after these when the table is built (api._table), so this is what a caller can count on, not a limit."""
+    cols: list[str] = ["page"]
+    for f in fields:                       # each column once: tables of one step often share "page" and other names
+        if f.get("type") == "table":
+            cols.extend(c for c in map(str, f.get("columns") or []) if c not in cols)
+    cols.extend(f["name"] for f in fields if f.get("type") != "table" and f.get("name") and f["name"] not in cols)
+    return cols
+
+
 def json_schema(fields: list[dict]) -> dict:
     props: dict[str, Any] = {}
     required = []

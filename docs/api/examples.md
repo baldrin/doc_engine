@@ -258,7 +258,7 @@ model endpoint would otherwise have. See [Under heavy load](../how-it-works/heav
 
 ## Ready-made clients
 
-The repository has two finished callers in its `client/` folder. Both use nothing but the addresses of this
+The repository has finished callers in its `client/` folder. The two below use nothing but the addresses of this
 API.
 
 - [`client/docengine_client.py`](../../client/README.md) is a command-line client in one file that needs only

@@ -133,6 +133,7 @@ The panel says that the flow is not published, so it cannot be run from code yet
 | **1. Start a job. The reply holds the job id.** | A `curl` command that sends one file per source, and the values, to the flow's address. |
 | **2. Check its status until it is done.** | A `curl` command for the job's status. |
 | **3. Fetch the results.** | A `curl` command for the job's results. |
+| **What comes back** | Each output of the flow and what it holds: text, or the fields of the step's schema with the columns of its table. Select the line under an output to see its fields, and **An example of the results reply** to see the whole reply with placeholder values. |
 | Closing note | **Replace the file names and JOB_ID.** The file names in the first command stand for your own files, and `JOB_ID` for the id in the reply to step 1. |
 | **Unpublish** | See [Unpublish](#unpublish). |
 

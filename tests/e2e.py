@@ -521,6 +521,41 @@ def main() -> int:
                   "status ends at done and results are returned", f"{st.get('status')} {res.status_code}")
             check(early.status_code == 409 or early_state == "done",
                   "results asked for early answer 409 until the job is done", f"{early.status_code}, job then {early_state}")
+        # What a flow says comes back is what comes back: the description of each output and the example reply are
+        # held against the real results of a job, for a flow with a text output and one with a table.
+        said_ = a.http.get("/api/v1/flows/contract-file-review").json()
+        ex_ = said_.get("results_example") or {}
+        graph_ = a.http.get("/api/flows/flow_sample_contract").json()["graph"]
+        titles_ = {n_["id"]: (n_.get("data") or {}).get("title") for n_ in graph_["nodes"]}
+        r = a.http.post("/api/v1/flows/contract-file-review/jobs",
+                        json={"files": {titles_[k_]: v_ for k_, v_ in a.sample_files("flow_sample_contract").items()}})
+        real_ = {}
+        if r.status_code == 202:
+            a.wait_jobs([r.json()["job_id"]])
+            real_ = a.http.get(f"/api/v1/jobs/{r.json()['job_id']}/results").json()
+        def as_said(real: dict, said: dict) -> tuple[bool, set]:
+            """Whether real results have the shape the flow's description and its example reply give."""
+            ex = said.get("results_example") or {}
+            same = bool(real.get("outputs")) and set(real) == set(ex) and len(real["outputs"]) == len(said["outputs"])
+            kinds = set()
+            for o_, e_, c_ in zip(real.get("outputs") or [], ex.get("outputs") or [], said.get("outputs") or []):
+                kinds.add(c_["result"])
+                same = (same and o_["name"] == c_["name"] == e_["name"] and set(o_) == set(e_) and bool(o_["items"])
+                        and all(set(i_) == set(e_["items"][0]) for i_ in o_["items"])
+                        and (c_["result"] == "text") == (o_.get("table") is None) == (o_["items"][0]["data"] is None))
+                if same and c_["result"] == "fields":
+                    same = (o_["table"]["columns"][:len(c_["columns"])] == c_["columns"] == e_["table"]["columns"]
+                            and set(o_["items"][0]["data"]) >= {f_["name"] for f_ in c_["fields"]} == set(e_["items"][0]["data"]))
+            return same, kinds
+
+        same_, kinds_ = as_said(real_, said_)
+        # A flow with several files: each item of the results names the file input its pages are from.
+        many_ = as_said(res.json(), d.json())[0] if ok else False
+        check(many_ and "input" in d.json()["results_example"]["outputs"][0]["items"][0] and "input" not in ex_["outputs"][0]["items"][0],
+              "the example reply of a flow with several files has the shape of its real results too", str(d.json().get("results_example"))[:300])
+        check(same_ and kinds_ == {"text", "fields"} and "results_example" not in a.http.get("/api/v1/flows").json()["flows"][0],
+              "a published flow says what each output holds, and its example reply has the shape of the real results",
+              f"{r.status_code} {sorted(real_)} {sorted(ex_)} {kinds_} {str(real_.get('outputs'))[:300]}")
         before = a.sql("SELECT count(*) FROM jobs")[0][0]
         r = a.http.post(f"/api/v1/flows/{slug}/jobs", json={"files": {"Purchase order": "doc_sample_trade_po"}})
         check(400 <= r.status_code < 500 and a.sql("SELECT count(*) FROM jobs")[0][0] == before,

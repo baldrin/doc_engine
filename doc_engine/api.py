@@ -91,11 +91,7 @@ def checked_graph(graph: Any) -> dict:
 def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
     """Rows from schema outputs: table fields are flattened, other fields repeat on each row.
     Columns follow the order of the step's schema (stored JSON does not keep key order)."""
-    cols: list[str] = ["page"]
-    for f in fields:                       # each column once: tables of one step often share "page" and other names
-        if f.get("type") == "table":
-            cols.extend(c for c in map(str, f.get("columns") or []) if c not in cols)
-    cols.extend(f["name"] for f in fields if f.get("type") != "table" and f.get("name") and f["name"] not in cols)
+    cols = flows.table_columns(fields)
     rows: list[dict] = []
     for t in tasks:
         d = t["output_data"]

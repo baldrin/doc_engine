@@ -7,8 +7,12 @@ interface Contract {
   /** page_selection: "all", "fixed" (the flow's own pages, in selected_pages) or "caller" (a caller may send pages). */
   files: { name: string; page_selection?: "all" | "fixed" | "caller"; selected_pages?: string }[];
   values: { name: string; type: string; required: boolean; default: unknown; choices?: string[]; description: string }[];
-  outputs: { name: string; format: string }[];
+  /** result: "fields" when the step that writes the output has a schema (each item then has data, and the output a table). */
+  outputs: { name: string; format: string; step: string | null; result: "text" | "fields";
+    fields?: { name: string; type: string; choices?: string[]; columns?: string[]; description: string }[]; columns?: string[] }[];
+  results_example?: unknown;
 }
+const FIELD: Record<string, string> = { string: "text", number: "number", boolean: "yes or no", enum: "one of", list: "list", table: "table" };
 const TYPE: Record<string, string> = { text: "Text", number: "Number", choice: "Choice", yesno: "Yes or no", json: "JSON" };
 
 /** The flow's name as it can be written in an address: "Contract file review" -> contract-file-review. */
@@ -90,6 +94,38 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
         <Code label="2. Check its status until it is done." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID`)}`} />
         <Code label="3. Fetch the results." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID/results`)}`} />
         <p className="hint">Replace the file names and JOB_ID.</p>
+        <div className="api-back">
+          <span className="caps">What comes back</span>
+          <p className="hint" style={{ margin: 0 }}>The results hold one entry in <code>outputs</code> for each output of the flow, in this order.
+            Every entry has <code>text</code> and <code>items</code>. An output whose step did not run is still listed, with <code>skipped</code> and a <code>reason</code>.</p>
+          {c.outputs.length === 0 ? <div className="api-row"><span>This flow has no outputs.</span></div> : null}
+          {c.outputs.map((o, i) => (
+            <div key={i} className="api-row">
+              <strong>{o.name}</strong>
+              <span>{o.step ? `written by ${o.step} · ` : ""}{o.result === "fields"
+                ? <>each item has <code>data</code> with the fields below, and the output has a <code>table</code></>
+                : <>text only, with page references where the step gives them</>}</span>
+              {o.fields?.length ? (
+                <details>
+                  <summary>{o.fields.length} field{o.fields.length === 1 ? "" : "s"} · table columns: {(o.columns || []).join(", ")}</summary>
+                  <table className="api-fields"><tbody>
+                    {o.fields.map((f) => (
+                      <tr key={f.name}><td><code>{f.name}</code></td>
+                        <td>{FIELD[f.type] || f.type}{f.choices?.length ? ` ${f.choices.join(", ")}` : ""}{f.columns?.length ? ` with columns ${f.columns.join(", ")}` : ""}</td>
+                        <td>{f.description}</td></tr>
+                    ))}
+                  </tbody></table>
+                </details>
+              ) : null}
+            </div>
+          ))}
+          {c.results_example ? (
+            <details>
+              <summary>An example of the results reply</summary>
+              <Code label="The shape of the reply, with placeholder values." text={JSON.stringify(c.results_example, null, 2)} />
+            </details>
+          ) : null}
+        </div>
         <div style={{ display: "flex", justifyContent: "flex-end" }}>
           <button className="btn danger" onClick={unpublish}>Unpublish</button>
         </div>

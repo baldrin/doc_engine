@@ -88,10 +88,12 @@ The **API** button in the flow builder shows these commands for the flow on the 
 
 ## Outside clients
 
-`client/` holds two programs that use only `/api/v1`, as any other system would:
+`client/` holds three programs that use only `/api/v1`, as any other system would:
 
 - [`client/docengine_client.py`](client/README.md): a command-line client in one file, standard library only.
   It lists flows, runs one job and follows it, and runs one job per file for a set of files.
+- [`client/docengine_mcp.py`](client/README.md#for-an-agent-the-mcp-server): an MCP server over the same endpoint, so that an agent can
+  list flows, run one on a file and read the results. It needs the `mcp` package and Python 3.11.
 - [`client/web/`](client/web/README.md): **Record Review**, a small web application that uploads a medical
   record, follows the job and shows the summary with each page reference opening its source page.
 
@@ -104,7 +106,7 @@ The **API** button in the flow builder shows these commands for the flow on the 
 | `sql/` | `001_schema.sql`: the tables and the ledger functions (`de_admit`, `de_release`, `de_reap`). `reset.sql`: removes them. |
 | `frontend/` | Frontend source: React, TypeScript, Vite, React Flow |
 | `fake_gateway/` | A stand-in for the gateway, for development and tests |
-| `client/` | The two outside clients described above |
+| `client/` | The three outside clients described above |
 | `tools/lakebase_check/` | A small stand-alone app that reports whether a Databricks workspace gives an app what the engine needs. See its [README](tools/lakebase_check/README.md). |
 | `samples/` | `medical-summary/`: the fictional 30-page prior authorization record and its answer key. `switch/`: a flow to import that uses a [switch](docs/guide/switches.md) |
 | `scripts/` | `dev_up.sh`: local Postgres, Python environment, `config.yaml`, schema and sample material |
@@ -142,8 +144,8 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 169 unit tests
-python tests/e2e.py        # the end-to-end check: 200 checks against the fake gateway
+python -m pytest -q        # 177 unit tests
+python tests/e2e.py        # the end-to-end check: 202 checks against the fake gateway
 ```
 
 The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and
