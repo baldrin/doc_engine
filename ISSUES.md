@@ -533,6 +533,40 @@ flows, so its prompt, model, input and output settings are set up once.
   the simplest case of this feature and a possible place to start it. Saved steps (below) would not grow
   into it, because they copy. Agreed with the owner on 2026-12-21: when this is built it starts with the
   one-step case, and saved steps are not built as a first stage.
+- **On hold, by the owner's decision of 2026-12-21.** The design below was described and the owner agreed
+  with every recommendation in it, then chose to wait: it is a significant change and other changes come
+  first. Nothing is built. Do not start it until the owner picks it back up.
+- **The agreed design:**
+  - A new block on the canvas, Flow, that stands in for a step. The author picks a published flow. When a
+    job starts, the called flow's step is copied into the job's own copy of the graph in place of the
+    block, so the scheduler, the worker, caching and old jobs are unchanged. The job records the flow and
+    version it took. A called flow of many steps is later the same copy with more blocks.
+  - Stage one calls only a flow with one file input, one step and one output. Refused, each with a plain
+    message: several file inputs, a reference line, a Switch, several outputs, a flow that itself calls a
+    flow (which also rules out loops), and a flow with no published version.
+  - 1. Version: the one published at the moment the job starts, so a fix reaches every caller. Known cost:
+    a published outer flow can change behaviour without a new version of its own.
+  - 2. Line settings: the outer line into the block decides Map, Reduce, Filter, window and overlap. The
+    called flow's own line is ignored.
+  - 3. Value inputs of the called flow: shown on the block as fields, each holding fixed text or one of
+    the outer flow's `{{Name}}` values. One with no default must be filled, or Validate reports it.
+  - 4. Page selection on the called flow's file input is ignored. The outer flow chooses pages.
+  - 5. Changes underneath: deleting or unpublishing a flow that others call is refused, with the callers
+    named. If its output fields change, Validate on the outer flow reports any filter or Switch rule that
+    reads a missing field, and a job started in that state is refused with the same message.
+  - 6. The document rule comes from the called flow. The block's shield shows that flow's state, "Turn on
+    for every step" leaves Flow blocks alone, and the warning names the called flow.
+  - 7. Cost: the estimate reads the called step as if drawn in place. Learned cost history stays per outer
+    flow.
+  - Screens: the block shows its own icon, the called flow's name, the version it would run today and a
+    link to that flow, with step settings read only. Run and Results name the step by the block's title
+    with a line such as "from Extract the text, version 3". The API window and the MCP `describe_flow`
+    tool take the output fields from the called flow.
+  - The block points at the called flow by id. A flow made on screen has a different id in each
+    installation, so an outer flow moved between walled-off staging and production needs its blocks
+    pointed again. To be settled with the separate test and production work.
+  - Size: about the folders work plus the document rule work together, mostly in Validate, the estimate
+    and the flow description, which see one graph today and would need the called flow fetched.
 - **A smaller alternative:** saved steps (a step with its settings kept in the library and dropped into any
   flow). It covers "do not set this up again" with much less work, but it copies: a later fix does not reach
   flows already using it.
