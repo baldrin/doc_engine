@@ -157,7 +157,7 @@ See [Results screen](guide/results-screen.md).
 ## Outside client
 
 A program that runs published flows through the API and uses nothing else of the application. The repository
-holds two in its `client/` folder: a command-line client and [Record Review](#record-review).
+holds three in its `client/` folder: a command-line client, [Record Review](#record-review), and an MCP server that lets an agent run flows.
 See [Examples](api/examples.md#ready-made-clients).
 
 ## Overlap

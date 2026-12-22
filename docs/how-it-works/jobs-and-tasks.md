@@ -32,7 +32,7 @@ A [task](../glossary.md#task) is one model call within a job. It is the thing th
 Submitting a job does all of the following in one database transaction, so a job either exists completely or not at all.
 
 1. **The flow is checked.** A flow with errors cannot run, and the message lists them.
-2. **Value inputs are filled in.** Each `{{Name}}` in a prompt or a filter rule is replaced by its value. A missing or wrong value refuses the run before any job is created. See [Value inputs](../guide/value-inputs.md).
+2. **Value inputs are filled in.** Each `{{Name}}` in a prompt, a filter rule or the rule of a switch's path is replaced by its value. A missing or wrong value refuses the run before any job is created. See [Value inputs](../guide/value-inputs.md).
 3. **Pages are selected.** For each source that [selects pages](../guide/page-selection.md), the pages are worked out against the file: the flow's own pages, or the run's where the flow lets a run choose. A range past the end of the file is trimmed and a note is kept with the job. A single page the file does not have, a selection that leaves no page, or pages sent for a source that does not take them, refuse the run. Only the selected pages become items; the others are never planned, sent or counted.
 4. **References are checked for size.** For a source that selects pages, the pages that count are the selected ones. A source that is attached whole to a step as a reference may have at most `worker.max_reference_pages` pages (configured default 100).
 5. **The job is stored with its own copy of the flow.** Later edits to the flow do not change a job that is already running, and the copy already holds the values, so nothing later sees a placeholder.
@@ -52,9 +52,9 @@ A step works through its input by its [instruction](../guide/instructions.md). T
 |---|---|---|
 | Map | One per [window](../glossary.md#window) of the items arriving | The pages or earlier outputs in that window |
 | Reduce | One | All the items arriving |
-| Filter | One per item whose earlier output matches the rule | The pages of that item |
+| Filter | Over the items whose earlier output matches the rule: one per kept item, one per window of kept items, or one for all of them, as the line's **read** setting says | The pages of those items, their earlier outputs, or both, as set on the line |
 
-An [item](../glossary.md#item) is anything a step can work on: a page of a file, or the output of one call of an earlier step. A step connected to a source receives pages. A step connected to another step receives that step's outputs, and a Filter step receives the pages its kept items cover.
+An [item](../glossary.md#item) is anything a step can work on: a page of a file, or the output of one call of an earlier step. A step connected to a source receives pages. A step connected to another step receives that step's outputs, and a Filter step receives the pages its kept items cover, their earlier outputs, or both.
 
 When a Filter keeps none of the items, the step behind it has nothing to do. It is marked `skipped` at once with no tasks, and with a reason that gives the rule and the count, for example `No results matched category is medical (0 of 16), so Summarize page did not run`. What comes after it is settled as for any skipped step: see [Switches and steps that do not run](#switches-and-steps-that-do-not-run). The job still finishes as `done`.
 

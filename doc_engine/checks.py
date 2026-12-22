@@ -68,9 +68,9 @@ def page_numbers(spec: str) -> list[int]:
         m = re.fullmatch(r"(\d+)\s*(?:-|–|to)\s*(\d+)", part.strip(), re.I)
         if m:
             a, b = int(m.group(1)), int(m.group(2))
-            # A range written backwards, or an absurdly long one, is taken as its two ends.
-            # A long forward range is kept whole (up to a sane limit), so it is seen as one broad reference.
-            out += list(range(a, b + 1)) if a <= b and b - a <= 100_000 else [a, b]
+            # A range written backwards, or a long one, is taken as its two ends: a reply of a few hundred
+            # characters could otherwise name millions of pages and hold the whole process while they are listed.
+            out += list(range(a, b + 1)) if a <= b and b - a <= 200 else [a, b]
         elif part.strip().isdigit():
             out.append(int(part.strip()))
     return out
@@ -275,9 +275,10 @@ def nothing_found_lines(text: str) -> list[str]:
     return unreferenced_lines(text)[1]
 
 
-def _data_pages(data: Any) -> list[tuple[str, int]]:
-    """(field, page) for every value in a structured reply that sits in a field called page or pages."""
-    found: list[tuple[str, int]] = []
+def _data_pages(data: Any) -> list[tuple[str, int, str]]:
+    """(field, page, file name) for every value in a structured reply that sits in a field called page or pages.
+    The name is the one written before "p." ("Invoice p. 2"), or "" when none is written."""
+    found: list[tuple[str, int, str]] = []
 
     def walk(v: Any, key: str = "") -> None:
         if isinstance(v, dict):
@@ -288,17 +289,25 @@ def _data_pages(data: Any) -> list[tuple[str, int]]:
                 walk(x, key)
         elif key.lower() in ("page", "pages") and v is not None and not isinstance(v, bool):
             if isinstance(v, (int, float)):
-                pages = [int(v)]
+                pages = [(int(v), "")]
             else:
                 # "12", "9-10", "p. 6", "Invoice p. 2": the numbers after "p." when it is written, else a value
                 # that is nothing but numbers. A range counts as every page in it. A digit in a file's name
                 # ("Form 2 p. 5") is not a page.
                 text = str(v).strip()[:300]
-                marked = [m.group(2) for m in _PAGES.finditer(text)]
-                specs = marked or ([text] if re.fullmatch(r"[\d\s,\-–]+|\d+\s+to\s+\d+", text) else [])
-                pages = [p for spec in specs for a, b in page_spans(spec) for p in (range(a, b + 1) if b - a < 200 else (a, b))]
-            for n in pages[:60]:
-                found.append((key, int(n)))
+                marked, at = [], 0
+                for m in _PAGES.finditer(text):
+                    name = text[at:m.start() + len(m.group(1))]
+                    name = (_LEAD.sub("", name) if marked else name.lstrip()).rstrip(" ,:\t")
+                    if not name and marked:
+                        name = marked[-1][1]             # "Invoice p. 2; p. 5": the second belongs to the same file
+                    marked.append((m.group(2), name if len(name) <= 60 else ""))
+                    at = m.end()
+                specs = marked or ([(text, "")] if re.fullmatch(r"[\d\s,\-–]+|\d+\s+to\s+\d+", text) else [])
+                pages = [(p, name) for spec, name in specs for a, b in page_spans(spec)
+                         for p in (range(a, b + 1) if b - a < 200 else (a, b))]
+            for n, name in pages[:60]:
+                found.append((key, int(n), "" if name.lower() == "original document" else name))
 
     walk(data)
     return found
@@ -443,18 +452,22 @@ async def check_job(db: Db, job_id: str) -> dict | None:
                     if len(absent) < MAX_LISTED:
                         absent.append({"step": title, "task_id": t["task_id"], "line": line})
         elif data is not None:
-            for field, page in _data_pages(data):
+            for field, page, name in _data_pages(data):
+                # Judged as a reference in a text reply is: a name points at that file, also one handed over
+                # whole as a reference, and a bare number at the step's own file.
                 data_total += 1
-                if page in seen:
+                ok, why, src = judge(name.lower(), page)
+                if ok:
                     data_ok += 1
                     mine["references"] += 1
-                    if own_src in cited:
-                        mine["pages"].setdefault(own_src, set()).add(page)
-                    if t["node_id"] in shown and own_src in cited:
-                        cited[own_src].add(page)
+                    if src in cited:
+                        mine["pages"].setdefault(src, set()).add(page)
+                    if t["node_id"] in shown and src in cited:
+                        cited[src].add(page)
                 elif len(bad) < MAX_LISTED:
-                    bad.append({"step": title, "task_id": t["task_id"], "reference": f"{field}: {page}", "page": page,
-                                "why": "this call was not shown that page", "shown_pages": shown_to, "before": ""})
+                    bad.append({"step": title, "task_id": t["task_id"],
+                                "reference": f"{field}: {name + ' ' if name else ''}{page}", "page": page,
+                                "why": why, "shown_pages": shown_to, "before": ""})
 
     never = []
     for sid, pages in cited.items():

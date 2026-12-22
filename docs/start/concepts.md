@@ -90,7 +90,7 @@ More: [Switches](../guide/switches.md).
 ## Value input
 
 A **value input** is a small value that a run supplies alongside its files: a number, a choice, a yes or no, a
-short text or a piece of JSON. The flow's author declares it and writes `{{Name}}` in a prompt or a filter rule
+short text or a piece of JSON. The flow's author declares it and writes `{{Name}}` in a prompt, a filter rule or a switch's rule
 where the value should appear. A tolerance, a language or a report date are typical.
 More: [Value inputs](../guide/value-inputs.md).
 

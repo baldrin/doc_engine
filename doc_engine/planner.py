@@ -221,7 +221,7 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
             await conn.execute(
                 "INSERT INTO job_steps (job_id, node_id, node_type, title, instruction, model, state, items_in, planned) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (job_id, n["id"], n["type"], d.get("title") or n["type"].title(), ins, model,
+                (job_id, n["id"], n["type"], flows.node_title(n), ins, model,
                  "done" if is_src else "waiting", sent_count(documents[n["id"]]) if is_src else None, is_src))
         await emit(conn, "job_submitted", job_id=job_id,
                    data={"flow": flow_name, "document": names, "pages": total_pages,
@@ -658,7 +658,8 @@ async def release_gated(conn: psycopg.AsyncConnection, cfg: Section, task: dict)
     first_wave = int(cfg.worker.get("first_wave_size", 0) or 0)
     if task["kind"] == "warmup" and first_wave > 0:
         cur = await conn.execute(
-            "SELECT task_id FROM tasks WHERE gate_task_id = %s AND state = 'waiting' ORDER BY seq", (task["task_id"],))
+            "SELECT task_id FROM tasks WHERE gate_task_id = %s AND state = 'waiting' "
+            "ORDER BY priority_rank, job_submitted_at, seq, task_id", (task["task_id"],))   # the queue's own order
         ids = [r["task_id"] for r in await cur.fetchall()]
         wave, rest = ids[:first_wave], ids[first_wave:]
         if wave:

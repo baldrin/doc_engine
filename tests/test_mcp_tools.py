@@ -30,7 +30,7 @@ class FakeEngine:
         self.submitted.append((flow, files, values, priority, label, pages))
         return {"job_id": "job_1", "status": "queued", "flow": "Sort faxes", "flow_version": 2}
 
-    def status(self, job_id):
+    def status(self, job_id, timeout=None):
         s = self.states.pop(0) if len(self.states) > 1 else self.states[0]
         return {"job_id": job_id, "status": s, "flow": "Sort faxes", "flow_version": 2, "error": None, "notes": [],
                 "progress": {"steps_done": 1, "steps_total": 2, "calls_done": 3, "calls_planned": 4,
@@ -59,7 +59,7 @@ def test_flows_are_described_for_an_agent(box):
     tools, _, _ = box
     (f,) = tools.list_flows()
     assert f["name"] == "Sort faxes" and "flow_id" not in f and "submit_url" not in f
-    assert f["files"] == [{"input": "Fax", "pages": 'the caller may choose pages, for example "1-5, 9"'}]
+    assert f["files"] == [{"input": "Fax", "pages": 'the caller may choose pages, for example "1-5, 9". Without a choice, every page is sent'}]
     assert f["outputs"] == [{"name": "Note", "format": "text", "result": "text"}]
     assert "results_example" in tools.describe_flow("sort-faxes") and "results_example" not in f
     with pytest.raises(M.Problem, match="No published flow"):
@@ -127,7 +127,7 @@ def test_results_are_cut_to_size_and_say_so(box):
     assert note["text"] == "x" * 10 and "10 of 50" in note["text_cut"] and "cut short by the model" in note["warning"]
     assert rows["skipped"] is True and rows["reason"] == "no pages" and len(rows["table"]["rows"]) == M.MAX_ROWS and "250" in rows["table_cut"]
     assert sorted(Path(p).name for p in res["saved"]) == ["Note.md", "Rows.csv", "results.json"]
-    assert all(Path(p).parent == root.resolve() / "out" for p in res["saved"])
+    assert all(Path(p).parent == root.resolve() / "out" / "job_1" for p in res["saved"])
     assert [o["name"] for o in tools.job_results("job_1", output="rows")["outputs"]] == ["Rows"]
     with pytest.raises(M.Problem, match='no output named "Other"'):
         tools.job_results("job_1", output="Other")

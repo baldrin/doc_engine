@@ -21,7 +21,7 @@ The flow builder shows, in the bar under its canvas, how many model calls a run 
 
 The estimate is a calculation, not a trial. Nothing is sent to a model. The builder asks for it again whenever the flow changes in a way that matters: a step, a connection, a window, a model, or the file chosen for a source.
 
-It walks through the flow in order, from the sources to the outputs. For each step it works out the number of calls, the input and output tokens of one call, and the cost. The number of items a step produces becomes the input of the next step. The header shows the totals; each step's own figures appear in the builder beside the step.
+It walks through the flow in order, from the sources to the outputs. For each step it works out the number of calls, the input and output tokens of one call, and the cost. The number of items a step produces becomes the input of the next step. The bar under the canvas shows the totals; each step's own figures appear in the builder beside the step.
 
 The estimate is for one job on the files chosen for the sources. See [Flow builder](../guide/builder.md).
 

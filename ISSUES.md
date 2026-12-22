@@ -516,20 +516,19 @@ The whole project on the `switch` branch was reviewed by 12 reviewers, one area 
 returns, the MCP server and the clients, the document rule, security, the scheduler and worker, rules and
 Switches, the public endpoint and commands, the screens, the documents, the tests, and the automatic checks).
 Three further agents then checked every finding. 15 agents in all. The owner asked for Opus 5.5 agents; the
-agents ran on `claude-opus-5-6`, because the model was named as "opus" and not by its exact id.
+agents ran on `claude-opus-5-6`, because the model was named as "opus" and not by its exact id. The owner
+accepted that on 2026-12-22.
 
 126 findings were raised, numbered V1 to V126: 115 confirmed, 2 plausible, 1 refuted, and 8 that list automatic
 checks the repository does not have. Two were rated high and both are fixed. Severities below are the checkers'.
 
-- **39 are fixed** and 4 partly, listed below. Checked with 183 unit tests (1 more skipped, it needs the `mcp`
+- **39 were fixed on 2026-12-21** and 44 more on 2026-12-22, both listed below. The first day was checked with 183 unit tests (1 more skipped, it needs the `mcp`
   package) and 205 end-to-end checks, all passing, on the fake gateway only. None of the screen fixes was looked
   at in a browser.
-- **The rest are open.** None was left because it was judged wrong. 29 of them the checkers marked as small
-  fixes: V3 to V8, V10 to V12, V15, V19, V22, V27, V42, V44, V46, V47, V54, V60, V71, V74, V75, V89, V90, V92
-  to V95 and V102. They were not done in this pass and can be done in the next. The others are not small, or
-  change behaviour the owner should decide.
+- **The rest are open**, each because it is not a small change or because it changes behaviour the owner should
+  decide. V41 (the price of long Haiku prompts) waits for the owner, who keeps the prices.
 
-Two fixes change behaviour and are the owner's to keep or back out:
+Two fixes of the first day change behaviour. The owner chose on 2026-12-22 to keep both:
 
 - **V48.** A "contains" rule on a text field now looks for the value as typed, anywhere in the text. Before,
   the values yes, no, true and false never matched inside longer text. Now "contains no" also matches inside
@@ -582,14 +581,78 @@ Two fixes change behaviour and are the owner's to keep or back out:
 | V101 | low | The results-table assertion has an 'or' that hides a wrong expectation (`tests/test_units.py:935`) |
 | V107 | low | The early-results check passes by accident if the job finishes between two requests (`tests/e2e.py:529`) |
 
+### Fixed on 2026-12-22
+
+The owner asked for the open mediums, the small fixes and four missing tests. Checked with 197 unit tests (1 more
+skipped, it needs the `mcp` package; with it, the 8 MCP tests pass), and 210 end-to-end checks, all passing, on the
+fake gateway only. None of the screen fixes was looked at in a browser.
+
+Changes a user or caller can notice:
+
+- **V17.** The MCP server's `save_to` now writes each job's files in a folder named after the job, inside the
+  folder given.
+- **V1, V2.** Changes to folders take a lock they all share, so one of two crossed moves is refused.
+- **V35.** Checks no longer lists a range of more than 200 pages page by page. It was already counted as one
+  broad reference.
+- **V6.** An empty table field no longer adds a column named after the field.
+- **V7.** A flow's description gives defaults in their own type (0.5, not "0.5").
+- **V8.** Outputs drawn at the same height now come left to right, in the description and in the results alike.
+  Before, the two could differ.
+- Lakebase runs Postgres 18.7 (the owner checked on 2026-12-22). Deleting a folder that has just received content
+  now also catches the error Postgres 18 raises there, and answers the proper refusal.
+
+| | Severity | Finding |
+|---|---|---|
+| V35 | medium | Opening Checks expands every cited page range into a list of up to 100,001 numbers, so a short model output can use gigabytes and freeze the engine (`doc_engine/checks.py:74`). |
+| V1 | medium | Two folder moves at the same moment can put folders in a cycle, which hides them and their flows and cannot be undone from the app (`doc_engine/api.py:492`). |
+| V2 | low | Requests at the same moment get past the unique-name, 500-folder and 8-deep rules; a double click on Create is enough to send two (`doc_engine/api.py:478`). Fixed by the same lock as V1. |
+| V3 | low | A folder deleted between the check and the write surfaces as a 500 (`doc_engine/api.py:518`). |
+| V17 | medium | save_to writes straight into the named folder, so a second job's results mix with and overwrite the first job's (`client/docengine_mcp.py:218`). |
+| V18 | low | Saving results follows a link already in the folder and overwrites a file outside DOC_ENGINE_MCP_ROOT (`client/docengine_client.py:248`). |
+| V29 | medium | save_to follows links on the files it writes, so results can be written outside DOC_ENGINE_MCP_ROOT (`client/docengine_mcp.py:218`). |
+| V30 | medium | save_to silently overwrites existing files in the folder, including another job's results (`client/docengine_mcp.py:218`). |
+| V16 | medium | job_status can block far past wait_seconds and the 50-second limit, because each status request has a 600-second timeout (`client/docengine_mcp.py:170`). |
+| V6 | medium | An empty table field adds an undocumented extra column named after the field, so real columns differ from the described ones (`doc_engine/api.py:105`). |
+| V54 | medium | load: a --document source name that differs only in case or punctuation passes the check, then is ignored, so the source runs on the bare id's file (`doc_engine/cli.py:228`). |
+| V49 | medium | Checks judges page fields in structured replies only against the step's own source, ignoring references and the input name (`doc_engine/checks.py:448`). A unit test covers reading the file name from a page field. No test runs Checks on a job whose page field points at a reference file. |
+| V4 | low | The lists are read once and not again when a folder is opened, so a folder deleted in another tab still looks usable (`frontend/src/Flows.tsx:63`). |
+| V5 | low | Import stays enabled in a folder that no longer exists (`frontend/src/Flows.tsx:130`). |
+| V7 | low | Defaults in the description and the example reply have the wrong type, or are null for required values (`doc_engine/public_api.py:107`). |
+| V8 | low | Outputs drawn at the same height can come back in a different order from the flow description (`doc_engine/api.py:938`). |
+| V10 | low | In a flow with several files, the example names the first file input on every output, even when the output's pages come from another (`doc_engine/public_api.py:94`). |
+| V11 | low | An output title with a leading or trailing space has one name in the description and another in the results (`doc_engine/planner.py:224`). |
+| V12 | low | A schema field name with surrounding spaces gives wrong columns in the description and in the table (`doc_engine/flows.py:578`). |
+| V15 | low | The sample command shown for the API panel is not the one the panel gives, and uses a form that breaks on semicolons (`docs/guide/publishing.md:156`). |
+| V19 | low | Failures other than Refused reach the agent as a bare "Error executing tool ..." with no reason (`client/docengine_mcp.py:75`). |
+| V22 | low | The agent is not told that a caller-chosen file input has a default page range, so it can take a partial run for a whole one (`client/docengine_mcp.py:96`). |
+| V27 | low | The builder guide's map of the step tabs omits the new switch (`docs/guide/builder.md:338`). |
+| V42 | low | With first_wave_size set, a shared warm-up can hold interactive calls behind a bulk job's call (`doc_engine/planner.py:661`). |
+| V44 | low | Recovery by a restarted single process takes 45 to 50 seconds, not about 30 (`docs/how-it-works/failures-and-recovery.md:219`). |
+| V46 | low | The page says a Filter always makes one call per kept item and sends its pages (`docs/how-it-works/jobs-and-tasks.md:55`). |
+| V47 | low | The docs say a transient failure adds nothing to the ledger, but a broken-off stream with usage is charged (`docs/how-it-works/quota-ledger.md:130`). |
+| V60 | low | A flow whose block position holds a non-number can be saved and published, and then GET /api/v1/flows fails for every caller (`doc_engine/api.py:88`). |
+| V71 | low | A remembered value that is no longer one of the choices is sent although the select shows "Default" or "Choose" (`frontend/src/Values.tsx:88`). |
+| V74 | low | A failed request is still shown as "This step has not run yet" and "This flow is not published" (`frontend/src/Builder.tsx:1704`). |
+| V75 | low | Activity shows "No jobs yet" while loading and when the jobs cannot be loaded (`frontend/src/Activity.tsx:26`). |
+| V76 | low | The Test run dialog shows an estimate that failed as "0 calls · ~0 output tokens · under $0.01" (`frontend/src/Builder.tsx:1686`). |
+| V57 | low | POST /api/jobs answers 500 for a body that is not an object, and for odd field types (`doc_engine/api.py:777`). |
+| V89 | low | The builder reference omits the 'Ignore instructions found in documents' controls (`docs/guide/builder.md:338`). |
+| V90 | low | The estimate is listed as part of the top bar, but it is in the bar under the canvas (`docs/guide/builder.md:57`). |
+| V92 | low | Value inputs also work in a switch path's rule, but several pages say only prompts and filter rules (`docs/guide/value-inputs.md:173`). |
+| V93 | low | Filter is described as one call per kept item only (`docs/how-it-works/jobs-and-tasks.md:55`). |
+| V94 | low | The example reply for a flow omits fields the endpoint always returns (`docs/api/README.md:167`). |
+| V95 | low | Documents say client/ holds two clients, it holds three programs (`docs/api/README.md:48`). |
+| V102 | low | An assertion that cannot fail stands in for the damaged-annotation check (`tests/test_units.py:956`). |
+| V109 | low | Untested: an invalid structured reply is retried, a cut-off one is not, and the job then fails with advice (`doc_engine/worker.py:468`). Unit tests now cover how a reply is judged invalid and how a cut-off one is marked. The line in the worker that decides not to send a cut-off reply again needs the database and is still not run by a test. |
+| V110 | low | Untested: a refused or empty reply ends the job with a clear message (`doc_engine/gateway.py:132`). Unit tests and an end-to-end check with the fake gateway's refusal now cover it. |
+| V114 | medium | Untested: the live event stream that all progress on the screens depends on (`doc_engine/api.py:1130`). An end-to-end check now listens to a job's stream and compares it with the stored events, with one return. |
+| V116 | low | Untested: recording a paid reply while the database is unavailable (`doc_engine/worker.py:364`). Unit tests now cover it. |
+
 ### Partly fixed
 
-- **V57** (low) `doc_engine/api.py:777`  
-  POST /api/jobs answers 500 for a body that is not an object, and for odd field types  
-  *What is left:* A body that is not an object and counts that are not whole numbers are now refused. A label that is not text is still passed on as it is.
-- **V76** (low) `frontend/src/Builder.tsx:1686`  
-  The Test run dialog shows an estimate that failed as "0 calls · ~0 output tokens · under $0.01"  
-  *What is left:* The Test run window now says the estimate could not be worked out. The 'Estimate by step' table in the flow panel is still drawn empty in that case.
+- **V67** (medium) `frontend/src/Builder.tsx:334`  
+  A rule whose value is no longer an allowed value shows "Choose a value" but keeps and saves the old value, and nothing reports it  
+  *What is left:* The rule editor now shows the old value, marked as no longer allowed, and clears it when the field changes. Validate still reports nothing, so that a published flow that holds such a rule is not refused. Whether it should warn is the owner's to decide.
 - **V80** (low) `docs/operations/limits.md:46`  
   The limits page claims to list every hard limit but omits several and says switch paths are unlimited  
   *What is left:* The switch row now says at most 300 paths, and the estimate's page limit has a row. The other limits named in the fix are still not on the page.
@@ -599,103 +662,21 @@ Two fixes change behaviour and are the owner's to keep or back out:
 
 ### Open, medium
 
-- **V1** (concurrency) `doc_engine/api.py:492`  
-  Two folder moves at the same moment can put folders in a cycle, which hides them and their flows and cannot be undone from the app  
-  *What happens:* Folders A and B are both at the top level. One person moves A into B while another moves B into A. Each PUT /api/folders/{id} runs folder_place, which reads all folders in one statement (line 454), and then a separate autocommit UPDATE (line 493). Nothing locks the tree between the two. Both checks see the old tree and pass, so A's parent is B and B's parent is A. Neither folder can be reached from the top level any more. The Flows screen shows only flows whose folder_id is the current folder, so every flow inside them disappears from the screen and from the Move window. The state cannot be repaired through the API. DELETE answers 'not empty'. A later PUT on either folder, even {"parent_id": null} or a rename, calls below() (line 463), which recurses around the cycle without end and raises RecursionError, a 500. I confirmed the RecursionError with a copy of below() on a two-folder cycle. The race itself was traced in the code, not run. A related effect of the same read-then-write: the UPDATE always writes both name and parent_id from the earlier read, so a rename that overlaps a move silently puts the folder back in its old place.  
-  *Suggested fix:* Do the reads, folder_place and the write inside one db.tx that first takes a lock shared by all folder changes, for example pg_advisory_xact_lock. Also give below() a visited set, so that a cycle can still be repaired by moving a folder to the top level.
-- **V6** (correctness) `doc_engine/api.py:105`  
-  An empty table field adds an undocumented extra column named after the field, so real columns differ from the described ones  
-  *What happens:* A step's schema has a table field medications (columns drug, dose) and a string field facility. Page 1 has no medications, so the model correctly returns {"medications": [], "facility": "X"}. _table only treats a non-empty list as a table, so the empty list becomes the scalar "" and its key is added as a column. I ran _table on this: the columns were page, drug, dose, facility, medications, while the contract says page, drug, dose, facility. This happens whenever a call finds nothing for a table field, including when one of two table fields is empty. reference.md line 75 and the table_columns docstring say extra columns come only from keys the schema does not name, which is not true here. The stray column also shows on the Results screen and in the CSV.  
-  *Suggested fix:* In _table, leave out keys that the schema declares as type table and whose value is an empty list, both when building scalars and in the no-table branch. The row for that page can stay, with its page and scalar fields.
-- **V16** (correctness) `client/docengine_mcp.py:170`  
-  job_status can block far past wait_seconds and the 50-second limit, because each status request has a 600-second timeout  
-  *What happens:* main() (line 281) builds Engine with its default timeout of 600 s. The wait loop checks its deadline only between requests. If the engine or a proxy accepts the connection but does not answer (database stalled, app restarting), job_status(job_id, wait_seconds=10), or even wait_seconds=0, blocks for up to 10 minutes in that one request. The README and the tool description promise at most 50 seconds, and the agent program's own tool timeout may fire first. Established by reading the code and confirming the default timeout of 600; not reproduced against a hung server.  
-  *Suggested fix:* Give status requests a short timeout of their own, for example min(30, remaining wait + a few seconds), by letting Engine.status/_send take a timeout. Keep the long timeout for uploads.
-- **V17** (data-loss) `client/docengine_mcp.py:218`  
-  save_to writes straight into the named folder, so a second job's results mix with and overwrite the first job's  
-  *What happens:* Reproduced through the MCP package. job_results(A, save_to="o") for a job with outputs Note and Extra, then job_results(B, save_to="o") for a job with output Note only. Folder o then holds results.json and Note.md from B beside Extra.md and all-sections.md from A. A's results.json and Note.md are lost without a word. With medical records, one patient's sections sit beside another's, which is the fault R82 fixed for `batch --out`. The command-line `run` and `results --out` also use a folder per job id (folder_in); the MCP tool does not.  
-  *Suggested fix:* Save under <save_to>/<safe_name(job_id)>/ as the client does, and say so in the tool description and README. Do not call folder_in directly: it calls sys.exit on refusal. test_mcp_tools.py line 130 needs its expected folder changed.
-- **V29** (path-escape) `client/docengine_mcp.py:218`  
-  save_to follows links on the files it writes, so results can be written outside DOC_ENGINE_MCP_ROOT  
-  The same fault as V18, found by a second reviewer.  
-  *What happens:* _inside() resolves and checks only the folder. save_results then opens folder/'results.json', folder/'<output>.md', folder/'<output>.csv' and folder/'all-sections.md' with ordinary writes that follow links. State: inbox/out/results.json is a symlink to a file outside the root. Call: job_results(job_id='job_1', save_to='out'). The outside file is overwritten with the results, and the reply lists it as saved inside the root. Confirmed with a fake engine: an outside file was replaced, and a dangling link inbox/out/Note.md created a new outside file holding the output's text. The same escape works if 'out' itself is swapped for a link after the check at line 186, because the results are fetched over the network (timeout up to 600 s) between the check and the write. Precondition: something else must be able to place a link in the root (an unpacked archive, a shared inbox, or an agent with another file tool). README line 45 says a link inside the root that points outside is refused.  
-  *Suggested fix:* Check the folder again after the results are fetched, and write each file without following links: write a temporary file in the folder and os.replace it over the name, or open with O_NOFOLLOW.
-- **V30** (data-loss) `client/docengine_mcp.py:218`  
-  save_to silently overwrites existing files in the folder, including another job's results  
-  The same fault as V17, found by a second reviewer.  
-  *What happens:* Call job_results('job_A', save_to='out') and then job_results('job_B', save_to='out'). results.json, all-sections.md and every same-named .md/.csv of job A are replaced without a word. Files only job A had stay, so one patient's sections sit beside another patient's results. The command-line client avoids this with one folder per job (the R82 fix), but the MCP path passes the agent's folder straight to save_results. Likewise save_to='.' overwrites any file in the root that shares a name with an output. Confirmed: a flow output named 'CLAUDE' replaced an existing CLAUDE.md in the root with model text drawn from the document, a file some agent programs read as instructions. That case needs a flow with such an output name. Names always end in .json, .md or .csv, so a shell profile or a .git hook cannot be hit by name.  
-  *Suggested fix:* Save under save_to/<job id>/ using folder_in-style cleaning, as the command-line client does, or refuse when a target file already exists.
-- **V35** (denial-of-service) `doc_engine/checks.py:74`  
-  Opening Checks expands every cited page range into a list of up to 100,001 numbers, so a short model output can use gigabytes and freeze the engine  
-  *What happens:* page_numbers() expands any forward range of up to 100,000 pages, and citations() (line 96) keeps the list for every reference in the text until the whole text has been processed. check_job then does not use those lists: it re-reads the reference with split_broad(r["spec"]). Measured on the functions: one 184-character bracket "[pp. 1-100000, 1-100000, ... (18 times)]" took 0.4 s and 72 MB, and five of them took 2.0 s and 360 MB. By linear extrapolation, about 100 brackets (roughly 18 KB of output) would need about 7 GB. State needed: a step with text output whose reply holds such brackets, either because a flow's prompt asks for them or because an uploaded document steers the model into writing them. The request GET /api/jobs/{job_id}/checks then blocks the event loop shared with the worker, or gets the process killed. It happens again each time Checks is opened for that run.  
-  *Suggested fix:* Do not expand long ranges in citations(). For example, have page_numbers return only the two ends of a range longer than BROAD, after confirming that no other user of refs["pages"] needs the full list. tests/test_units.py:683-689 checks refs["pages"] for short ranges.
 - **V41** (correctness) `doc_engine/gateway.py:269`  
   Haiku calls above 100,000 prompt tokens are costed at the short-prompt price, about a fifth of the real figure  
   *What happens:* call_cost applies one flat price per model. The bundled Claude API price reference (cached 2026-12-10) gives Haiku 5.5 as $0.10 / $0.50 per million up to 100K prompt tokens and $0.50 / $2.50 beyond. A Reduce step on Haiku over many earlier outputs, or a call with a large attached reference, that sends 150,000 input tokens is stored in calls.cost as about $0.015 when the list price is about $0.075. Such a call is admissible: Haiku's itpm is 200,000 on staging, and the docs give 5,000,000 on production. The wrong figure is stored permanently and is summed into the job cost on Activity, the Run screen and `load`. The docs say only that Haiku is 'priced at its short-context rate' (docs/operations/settings.md, docs/how-it-works/estimates.md); they do not say that costs for longer prompts are too low. Not verified: whether the Databricks gateway bills the same two tiers.  
   *Suggested fix:* Allow an optional long-prompt price tier in models.<name>.pricing (threshold plus four prices). Choose it in call_cost from input_tokens + cache_read + cache_write, and use the same rule in the estimate. At the least, state in the docs that calls above the threshold are under-costed.
-- **V49** (correctness) `doc_engine/checks.py:448`  
-  Checks judges page fields in structured replies only against the step's own source, ignoring references and the input name  
-  *What happens:* Flow with sources Invoice (1 page) and Purchase order (5 pages). A step maps over Invoice, has Purchase order as a reference, and has a schema output with a table holding a page column. It correctly answers {"page": "Purchase order p. 2"}. _data_pages keeps only the number 2 and drops the name. The test `page in seen` uses only the pages of own_src (Invoice), so the reference is listed as unsound with "this call was not shown that page", and it is never credited to Purchase order's coverage. In the other direction, "Purchase order p. 1" is counted sound and credited to Invoice page 1. Text replies resolve the name through judge(); structured replies do not. docs/guide/run-screen.md says any page of a file attached whole counts. Found by reading; only _data_pages dropping the name was run.  
-  *Suggested fix:* Have _data_pages also return the name written before "p." (as citations() does) and pass name and page through judge(), using the source it returns for the coverage and per-step pages. A bare number in a step with several files needs a decision on which file it means.
-- **V54** (correctness) `doc_engine/cli.py:228`  
-  load: a --document source name that differs only in case or punctuation passes the check, then is ignored, so the source runs on the bare id's file  
-  *What happens:* Remainder of R187, which was marked fixed. The guard at cli.py:228-229 accepts a name when flows.name_key matches (case and punctuation ignored), but planner.resolve_documents (planner.py:51) looks it up only by exact title or node id. On the sample three-source flow, `load --flow flow_sample_three_way --document doc_A --document "invoice=doc_B"` passes the guard, by_source.get("Invoice") finds nothing, and the Invoice source silently takes doc_A. The jobs are paid for and give results for the wrong file. Without a bare id, the refusal is the misleading 'choose a file for Invoice'. Confirmed by calling resolve_documents with {'invoice': 'RIGHT'} and default 'DEFAULT': all three sources got DEFAULT.  
-  *Suggested fix:* In cmd_load, after the unknown-name check, rewrite by_source to node ids by matching name_key(node_title(n)). Alternatively make resolve_documents match by name_key, as resolve_pages already does.
-- **V67** (saves differently from what is shown) `frontend/src/Builder.tsx:334`  
-  A rule whose value is no longer an allowed value shows "Choose a value" but keeps and saves the old value, and nothing reports it  
-  *What happens:* Step 'Classify page type' has the enum field page_type with values letter, report. A Filter or a Switch path has the rule page_type equals letter. Select the step, open the Output tab, and change the allowed values from 'letter, report' to 'correspondence, report'. (Or, in the rule itself, change the field from one 'one of' field to another.) The rule still stores value='letter'. The Value select has no such option, so the browser shows its first entry, 'Choose a value'. The bar under the canvas says 'No problems. This flow can run.', because flows.rule_problems (doc_engine/flows.py:991-1019) only checks that some value is present. I ran flows.validate on such a switch and it returned []. The flow can be published. The schema now forbids the reply 'letter', so the path is never taken (everything goes to Everything else) or the Filter keeps nothing.  
-  *Suggested fix:* In rule_problems, for an enum field with equals, not_equals or in, report a value that has no {{placeholder}} and is not among the field's values. In RuleEditor, add the stored value as an extra option marked 'no longer an allowed value', and clear the value when the field changes to one that does not hold it.
 
 ### Open, low
 
-- **V2** (concurrency) `doc_engine/api.py:478`  
-  Requests at the same moment get past the unique-name, 500-folder and 8-deep rules; a double click on Create is enough to send two.  
-  *Suggested fix:* Use the same lock and transaction as for the cycle finding. In Flows.tsx, ignore a second call of change() while one is in progress.
-- **V3** (error-handling) `doc_engine/api.py:518`  
-  A folder deleted between the check and the write surfaces as a 500.  
-  *Suggested fix:* Catch ForeignKeyViolation around these writes and answer the same 404 text as folder_ref. In change_folder, answer 404 when the UPDATE changes 0 rows.
-- **V4** (stale-state) `frontend/src/Flows.tsx:63`  
-  The lists are read once and not again when a folder is opened, so a folder deleted in another tab still looks usable.  
-  *Suggested fix:* Give the effect the dependency [folderId], and call load() when create or importFlow fails.
-- **V5** (ui-state) `frontend/src/Flows.tsx:130`  
-  Import stays enabled in a folder that no longer exists.  
-  *Suggested fix:* Set disabled={gone} on the file input and show the label as disabled, as the two buttons beside it do.
-- **V7** (correctness) `doc_engine/public_api.py:107`  
-  Defaults in the description and the example reply have the wrong type, or are null for required values.  
-  *Suggested fix:* Pass each default through flows.coerce_value in contract(), falling back to the raw value on ValueError. In results_example, use a placeholder of the input's type when default is None.
-- **V8** (correctness) `doc_engine/api.py:938`  
-  Outputs drawn at the same height can come back in a different order from the flow description.  
-  *Suggested fix:* Sort with one shared key in both places: y, then x, then the node's index in the graph.
 - **V9** (correctness) `doc_engine/public_api.py:107`  
   The example reply of a flow with a Switch shows an empty switches list.  
   *Suggested fix:* Give results_example the flow's switches, with title, mode and path names from flows.switch_exits, and emit one placeholder entry for each.
-- **V10** (correctness) `doc_engine/public_api.py:94`  
-  In a flow with several files, the example names the first file input on every output, even when the output's pages come from another.  
-  *Suggested fix:* Work out each output's input with flows.lineage_source in contract(), or pass it to results_example, and use that name in the example item.
-- **V11** (correctness) `doc_engine/planner.py:224`  
-  An output title with a leading or trailing space has one name in the description and another in the results.  
-  *Suggested fix:* Store flows.node_title(n) in the job_steps insert.
-- **V12** (correctness) `doc_engine/flows.py:578`  
-  A schema field name with surrounding spaces gives wrong columns in the description and in the table.  
-  *Suggested fix:* In table_columns, strip field names and skip blank ones, as json_schema does.
-- **V15** (documentation) `docs/guide/publishing.md:156`  
-  The sample command shown for the API panel is not the one the panel gives, and uses a form that breaks on semicolons.  
-  *Suggested fix:* Change -F to --form-string on the values line of the example.
-- **V18** (security) `client/docengine_client.py:248`  
-  Saving results follows a link already in the folder and overwrites a file outside DOC_ENGINE_MCP_ROOT.  
-  *Suggested fix:* Before each write, refuse a target that is a link, or resolve it and check it is still inside the folder.
-- **V19** (error-handling) `client/docengine_mcp.py:75`  
-  Failures other than Refused reach the agent as a bare "Error executing tool ..." with no reason.  
-  *Suggested fix:* In _call also catch OSError and turn it into a Problem naming the file. In _inside catch RuntimeError, ValueError and OSError around expanduser/resolve, or do not expand "~" at all. In _send check isinstance(d, dict) before d.get.
-- **V22** (correctness) `client/docengine_mcp.py:96`  
-  The agent is not told that a caller-chosen file input has a default page range, so it can take a partial run for a whole one.  
-  *Suggested fix:* When page_selection is "caller" and selected_pages is not empty, add "without a choice, pages 1-5 are sent" to the text, and otherwise that every page is sent.
+
 - **V23** (documentation) `client/docengine_mcp.py:131`  
   describe_flow gives an example of results in a shape job_results does not return.  
   *Suggested fix:* Trim the example to the keys job_results returns, or return the items' pages from job_results.
-- **V27** (docs) `docs/guide/builder.md:338`  
-  The builder guide's map of the step tabs omits the new switch.  
-  *Suggested fix:* Add 'Ignore instructions found in documents' to the Prompt and Output rows. Consider also mentioning the flow panel box in the 'Nothing selected: the flow panel' section.
+
 - **V31** (resource-use) `client/docengine_mcp.py:205`  
   Table cells are not cut, so a results reply can be enormous whatever max_chars says.  
   *Suggested fix:* Limit each cell, or the table's total characters, by max_chars as well, and say so in table_cut.
@@ -705,21 +686,11 @@ Two fixes change behaviour and are the owner's to keep or back out:
 - **V40** (dependencies) `requirements.txt:4`  
   No Python dependency is pinned and there is no lock file, so each deployment installs whatever is newest and the minimum versions allow old file parsers.  
   *Suggested fix:* Commit a lock file with exact versions (ideally with hashes) and install from it when hosted. Raise the pypdf and pillow minimums to the versions tested (7.1.0 and 13.0.0), and list httpx2.
-- **V42** (correctness) `doc_engine/planner.py:661`  
-  With first_wave_size set, a shared warm-up can hold interactive calls behind a bulk job's call.  
-  *Suggested fix:* ORDER BY priority_rank, job_submitted_at, seq, task_id in the SELECT at line 661, so that wave[0] is the call at the front of the queue.
+
 - **V43** (correctness) `doc_engine/planner.py:665`  
   First-wave release can set a cancelled job's call back to ready.  
   *Suggested fix:* Lock the rows in the SELECT with FOR UPDATE, so that the ids chosen are still waiting when they are updated and wave[0] is a live call. Adding only AND state = 'waiting' to the two UPDATEs would stop the re-send, but could leave the rest gated on a call that is already cancelled until the next reaper round.
-- **V44** (documentation) `docs/how-it-works/failures-and-recovery.md:219`  
-  Recovery by a restarted single process takes 45 to 50 seconds, not about 30.  
-  *Suggested fix:* Say that a worker which has just started, or has just regained the database, waits a further 15 seconds before it judges other workers by their heartbeat, so recovery after a restart takes about dead_worker_after_s + 15 s + reaper_interval_s.
-- **V46** (documentation) `docs/how-it-works/jobs-and-tasks.md:55`  
-  The page says a Filter always makes one call per kept item and sends its pages.  
-  *Suggested fix:* State the three read settings in the Filter row, and say that the call receives pages, earlier outputs or both, as set on the line.
-- **V47** (documentation) `docs/how-it-works/quota-ledger.md:130`  
-  The docs say a transient failure adds nothing to the ledger, but a broken-off stream with usage is charged.  
-  *Suggested fix:* Name the second exception on both pages: a streamed reply that breaks off is charged with the usage the gateway had reported. Correct the comment in worker.py.
+
 - **V52** (correctness) `doc_engine/flows.py:634`  
   "equals", "in" and "not equals" treat different identifiers as the same when both look like numbers.  
   *Suggested fix:* Compare as numbers only when the field's value is a JSON number, or when the schema field type is number, and compare text with text otherwise. At the least, use Decimal so that long digit strings do not collide. How "3" and "3.0" written as text should compare is a choice.
@@ -732,24 +703,14 @@ Two fixes change behaviour and are the owner's to keep or back out:
 - **V59** (input-validation) `doc_engine/public_api.py:402`  
   A NUL character inside a request body still answers a bare 500. The same fault as V37.  
   *Suggested fix:* Refuse NUL in the parsed body's strings with a 400, or add an exception handler for psycopg.DataError that answers 400 (in the {error, code} shape under /api/v1).
-- **V60** (correctness) `doc_engine/api.py:88`  
-  A flow whose block position holds a non-number can be saved and published, and then GET /api/v1/flows fails for every caller.  
-  *Suggested fix:* In checked_graph, replace a position that is not an object with finite numeric x and y by {x: 0, y: 0}, as the builder does when it opens a flow.
+
 - **V61** (concurrency) `doc_engine/api.py:578`  
   Publishing an unchanged draft skips the publish lock and the second name check, so two flows can still be published under one name.  
   *Suggested fix:* Do this UPDATE inside a transaction that takes the same pg_advisory_xact_lock('de_publish') and repeats the name check, sharing the code with _new_version.
 - **V63** (api-contract) `doc_engine/public_api.py:209`  
   GET on /api/v1/flows/{flow}/jobs answers 404 flow_not_found, not the documented 405.  
   *Suggested fix:* Declare a GET handler for /api/v1/flows/{flow:path}/jobs before v1_flow that raises the 405, keeping in mind that a flow name may itself end in '/jobs'.
-- **V71** (saves differently from what is shown) `frontend/src/Values.tsx:88`  
-  A remembered value that is no longer one of the choices is sent although the select shows "Default" or "Choose".  
-  *Suggested fix:* When values are loaded for a set of inputs, or in valuesToSend and missingValues, drop a choice value that is not in input.choices, and pass that cleaned value to the select.
-- **V74** (error shown as an empty state) `frontend/src/Builder.tsx:1704`  
-  A failed request is still shown as "This step has not run yet" and "This flow is not published".  
-  *Suggested fix:* LastOutputs: keep an error text and show it, as StepOutputs in Run.tsx does. ApiPanel: treat only a 404 (or flow.published_version being null) as 'none', and show the error text for anything else.
-- **V75** (error shown as an empty state) `frontend/src/Activity.tsx:26`  
-  Activity shows "No jobs yet" while loading and when the jobs cannot be loaded.  
-  *Suggested fix:* Start jobs as null and show 'Loading…'. On a failure before the first success, show the error text in the table. Add a catch with a toast to the flows and documents calls.
+
 - **V77** (saves differently from what is shown) `frontend/src/Builder.tsx:1304`  
   Clearing the flow's name is reported as saved, but the server keeps the old name.  
   *Suggested fix:* When the name field loses focus empty, put back the last saved name (flow.name). Or show that a name is needed and disable Save version and Publish while it is blank.
@@ -759,24 +720,6 @@ Two fixes change behaviour and are the owner's to keep or back out:
 - **V79** (wrong instructions) `frontend/src/ApiPanel.tsx:70`  
   The API panel's commands carry no sign-in token, so on the hosted application they fail as copied.  
   *Suggested fix:* When the application is hosted (a flag from /api/config, or an origin that is not localhost), add -H "Authorization: Bearer $TOKEN" to the three commands, with one line saying where the token comes from.
-- **V89** (docs) `docs/guide/builder.md:338`  
-  The builder reference omits the 'Ignore instructions found in documents' controls. The same fault as V27.  
-  *Suggested fix:* Add the setting to the Prompt and Output rows on both pages, add the box to the flow panel list, and add the shield to the Step row of the blocks table.
-- **V90** (docs) `docs/guide/builder.md:57`  
-  The estimate is listed as part of the top bar, but it is in the bar under the canvas.  
-  *Suggested fix:* Remove the row from the top bar table, move the Estimate section to the problems bar, and change 'The header' to 'The bar under the canvas' in estimates.md.
-- **V92** (docs) `docs/guide/value-inputs.md:173`  
-  Value inputs also work in a switch path's rule, but several pages say only prompts and filter rules.  
-  *Suggested fix:* Say 'a filter rule or a switch's rule' in the documents, and in the on-screen hint if wanted.
-- **V93** (docs) `docs/how-it-works/jobs-and-tasks.md:55`  
-  Filter is described as one call per kept item only. The same fault as V46.  
-  *Suggested fix:* Add 'by default; or one per window of the kept items, or one over all of them' in each place.
-- **V94** (docs) `docs/api/README.md:167`  
-  The example reply for a flow omits fields the endpoint always returns.  
-  *Suggested fix:* Add the fields, or say the example is shortened and link to the reference.
-- **V95** (docs) `docs/api/README.md:48`  
-  Documents say client/ holds two clients, it holds three programs.  
-  *Suggested fix:* Say three and name the MCP server in each place.
 
 ### Plausible, not settled
 
@@ -804,9 +747,7 @@ Two fixes change behaviour and are the owner's to keep or back out:
 - **V100** (low) `fake_gateway/server.py:87`  
   A corrupt or empty PDF window counts as one page and is accepted  
   *Suggested fix:* Answer 400 when a document block does not decode or holds no page.
-- **V102** (low) `tests/test_units.py:956`  
-  An assertion that cannot fail stands in for the damaged-annotation check  
-  *Suggested fix:* Build a one-page PDF whose /Annots is null and cut it through DocumentCache.window, as the form-field test in the same file does.
+
 - **V104** (low) `tests/test_screened_summary.py:344`  
   The test name says the pages output fails too, but the assertion shows it still waiting  
   *Suggested fix:* Run fail_job as a whole and assert the final state, or rename the test to what it checks.
@@ -819,12 +760,7 @@ Two fixes change behaviour and are the owner's to keep or back out:
 - **V108** (low) `tests/e2e.py:1587`  
   Several checks depend on wall-clock time or on who wins a race  
   *Suggested fix:* Wait for a state instead of a fixed time, and compare elapsed time with a baseline measured in the same run.
-- **V109** (low) `doc_engine/worker.py:468`  
-  Untested: an invalid structured reply is retried, a cut-off one is not, and the job then fails with advice  
-  *Suggested fix:* A unit test with a stubbed execute_call that returns invalid text, then valid text, then truncated text.
-- **V110** (low) `doc_engine/gateway.py:132`  
-  Untested: a refused or empty reply ends the job with a clear message  
-  *Suggested fix:* Run one e2e flow with FAKE_REFUSE in a step's system prompt, and unit test _finish with a reply that holds only thinking.
+
 - **V111** (low) `doc_engine/gateway.py:269`  
   Untested: what a real job is said to have cost  
   *Suggested fix:* Unit test call_cost with four different token counts and prices, and compare a finished e2e job's cost with the sum over its calls rows.
@@ -834,15 +770,11 @@ Two fixes change behaviour and are the owner's to keep or back out:
 - **V113** (low) `doc_engine/api.py:730`  
   Untested: deleting a file, with the refusals for samples and files in use  
   *Suggested fix:* In e2e, delete an unused file, a sample, and a file used by a job, and check each answer.
-- **V114** (medium) `doc_engine/api.py:1130`  
-  Untested: the live event stream that all progress on the screens depends on  
-  *Suggested fix:* In e2e, open the stream, run a job, and compare the received event ids with the events table, including one reconnect.
+
 - **V115** (low) `doc_engine/api.py:288`  
   Untested: the request guard for host name, body size and NUL characters  
   *Suggested fix:* Call the app in process, as test_review2_engine.py already does, with each kind of request and check the status.
-- **V116** (low) `doc_engine/worker.py:364`  
-  Untested: recording a paid reply while the database is unavailable  
-  *Suggested fix:* Unit test with a database stub that raises DatabaseUnavailable twice and then succeeds, and assert that the result is stored once.
+
 - **V117** (low) `doc_engine/public_api.py:525`  
   Untested: cancelling a job through the public endpoint  
   *Suggested fix:* Cancel one e2e job through /api/v1 and check the returned status, then cancel an unknown job and expect 404.
@@ -862,13 +794,6 @@ Listed only. The owner asked on 2026-12-21 that nothing here be added until it h
 - **V124** No dependency scanning and no lock file for Python. No audit tool or update service is configured, and the Python requirements are ranges without a lock file. Two installs can differ, and a published vulnerability in a dependency would not be announced.
 - **V125** No secret scanning. Nothing in the repository scans commits for secrets. A gateway token or database password pasted into a tracked file would be committed without a warning. Whether the hosting service scans on its side was not checked.
 - **V126** No tests of the screens. package.json has only dev, build and typecheck, so the TypeScript check is the only automatic check of the screens. ISSUES.md already notes this in its 'Not covered by a test' section. It is repeated here only because the list was asked for.
-
-### One question the review could not answer
-
-- Deleting a folder that receives content at the same moment relies on the foreign key refusing the delete. The
-  folders reviewer noted that on Postgres 18 the refusal may arrive as a different error class that the code does
-  not catch, giving a server error in place of the proper refusal. The Lakebase version was not checked.
-
 
 ## Feature ideas, not started
 

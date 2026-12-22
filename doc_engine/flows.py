@@ -70,7 +70,7 @@ import math
 import re
 import unicodedata
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from . import page_selection
 from .config import THINKING_LEVELS, Section
@@ -391,10 +391,23 @@ def reference_edges(graph: dict, node_id: str) -> list[dict]:
     return [e for e in incoming(graph, node_id) if e["source"] in nodes and is_reference(e)]
 
 
+def drawn_order(graph: dict) -> Callable[[str], tuple]:
+    """A sort key for node ids: top to bottom as drawn, then left to right, then the order in the graph. One key
+    for the flow's description and for a job's results, so that blocks drawn at one height come in one order in
+    both. A position that is missing or is not a number counts as 0."""
+    def num(v: Any) -> float:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else 0.0
+    at = {}
+    for i, n in enumerate(graph.get("nodes", [])):
+        pos = n.get("position") if isinstance(n.get("position"), dict) else {}
+        at[n["id"]] = (num(pos.get("y")), num(pos.get("x")), i)
+    return lambda node_id: at.get(node_id, (0.0, 0.0, len(at)))
+
+
 def sources(graph: dict) -> list[dict]:
     """Source nodes, top to bottom as drawn."""
-    out = [n for n in graph.get("nodes", []) if n["type"] == "source"]
-    return sorted(out, key=lambda n: ((n.get("position") or {}).get("y", 0), (n.get("position") or {}).get("x", 0)))
+    key = drawn_order(graph)
+    return sorted((n for n in graph.get("nodes", []) if n["type"] == "source"), key=lambda n: key(n["id"]))
 
 
 def multi_source(graph: dict) -> bool:
@@ -574,7 +587,10 @@ def table_columns(fields: list[dict]) -> list[str]:
     for f in fields:                       # each column once: tables of one step often share "page" and other names
         if f.get("type") == "table":
             cols.extend(c for c in map(str, f.get("columns") or []) if c not in cols)
-    cols.extend(f["name"] for f in fields if f.get("type") != "table" and f.get("name") and f["name"] not in cols)
+    for f in fields:                       # names as the schema sent to the model has them: without spaces around
+        name = str(f.get("name") or "").strip()
+        if f.get("type") != "table" and name and name not in cols:
+            cols.append(name)
     return cols
 
 

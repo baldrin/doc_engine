@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from docengine_client import ENDED, Engine, Refused, passing, save_results  # noqa: E402
+from docengine_client import ENDED, Engine, Refused, passing, safe_name, save_results  # noqa: E402
 
 MAX_WAIT_S = 50            # the longest one tool call waits for a job; the agent calls again for longer jobs
 POLL_S = 2.0
@@ -74,6 +74,8 @@ class Tools:
             return fn(*args, **kwargs)
         except Refused as e:
             raise Problem(str(e)) from None
+        except OSError as e:                     # a file that cannot be read: said in words, not as a crash
+            raise Problem(f"A file could not be read: {e}") from None
 
     def _inside(self, given: str, what: str) -> Path:
         """The path the agent gave, as a place inside the folder, or Problem. Links are followed first, so a link
@@ -81,8 +83,11 @@ class Tools:
         if self.root is None:
             raise Problem(f"No folder is set for this server (DOC_ENGINE_MCP_ROOT), so it reads and writes no files on "
                           f"this machine. {what}")
-        p = Path(given).expanduser()
-        p = (p if p.is_absolute() else self.root / p).resolve()
+        try:
+            p = Path(given).expanduser()
+            p = (p if p.is_absolute() else self.root / p).resolve()
+        except (RuntimeError, ValueError, OSError, TypeError):
+            raise Problem(f'"{given}" is not a path this server can use.') from None
         if p != self.root and self.root not in p.parents:
             raise Problem(f'"{given}" is outside the folder this server may use ({self.root}).')
         return p
@@ -93,7 +98,9 @@ class Tools:
         return {
             "name": c["name"], "description": c.get("description") or "", "version": c.get("version"),
             "files": [{"input": f["name"],
-                       **({"pages": "the caller may choose pages, for example \"1-5, 9\""} if f.get("page_selection") == "caller" else {}),
+                       **({"pages": "the caller may choose pages, for example \"1-5, 9\". Without a choice, "
+                                    + (f"only pages {f['selected_pages']} are sent" if f.get("selected_pages") else "every page is sent")}
+                          if f.get("page_selection") == "caller" else {}),
                        **({"pages": f"only pages {f.get('selected_pages')} are sent"} if f.get("page_selection") == "fixed" else {})}
                       for f in c.get("files", [])],
             "values": [{k: v for k, v in x.items() if k != "description" or v} for x in c.get("values", [])],
@@ -167,7 +174,7 @@ class Tools:
             raise Problem('"wait_seconds" must be a number.') from None
         while True:
             try:
-                st = self.engine.status(job_id)
+                st = self.engine.status(job_id, timeout=min(30.0, max(5.0, until - time.monotonic() + 5.0)))
             except Refused as e:
                 # One request that fails in passing does not end the wait: the job runs on the server either way.
                 if not passing(e) or time.monotonic() >= until:
@@ -183,8 +190,14 @@ class Tools:
             max_chars = max(0, int(max_chars))
         except (TypeError, ValueError):
             raise Problem('"max_chars" must be a whole number.') from None
-        folder = self._inside(save_to, "Leave save_to out to get the results in the reply.") if save_to else None
+        why = "Leave save_to out to get the results in the reply."
+        if save_to:
+            self._inside(save_to, why)           # refused before the results are fetched
         res = self._call(self.engine.results, job_id)
+        # Each job is saved in a folder of its own, named after the job, so that a folder used twice never mixes
+        # two jobs' files or writes one over the other. The place is worked out again after the results came,
+        # in case the folder was changed into a link meanwhile.
+        folder = self._inside(str(Path(save_to) / safe_name(job_id)), why) if save_to else None
         outs = res.get("outputs") or []
         if output:
             outs = [o for o in outs if (o.get("name") or "").casefold() == output.casefold()]
@@ -265,7 +278,8 @@ def build(tools: Tools) -> Any:
     @server.tool(description="The results of a job that is done: each output's text and, where it has one, its table. Long "
                              "text and long tables are cut, and the reply says so. `output` names one output to return. "
                              "`save_to` names a folder inside the server's folder: the full results are then also written "
-                             "there as files (results.json, a .md per text output, a .csv per table).")
+                             "there as files (results.json, a .md per text output, a .csv per table), in a folder of "
+                             "their own named after the job.")
     async def job_results(job_id: str, output: str | None = None, max_chars: int = MAX_CHARS, save_to: str | None = None) -> dict:
         return await run(tools.job_results, job_id, output, max_chars, save_to)
 

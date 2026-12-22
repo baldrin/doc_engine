@@ -170,7 +170,7 @@ The last case catches misspelled names: a value sent under the wrong name is not
 | Limit | Value |
 |---|---|
 | Length of a text or JSON value | 20,000 characters (the setting `worker.max_value_chars`) |
-| Where a placeholder works | A step's **System** and **Task** blocks, and the value of a filter rule. Not in block names or field descriptions. |
+| Where a placeholder works | A step's **System** and **Task** blocks, the value of a filter rule, and the value of the rule of a switch's path. Not in block names or field descriptions. |
 | Characters in a name | No braces. |
 | Types | Text, Number, Choice, Yes / no, JSON. |
 

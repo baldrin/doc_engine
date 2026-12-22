@@ -45,8 +45,8 @@ There are no callbacks. The engine never calls your program; your program asks.
 | `POST /api/v1/files` | Stores a file for reuse and returns its id |
 | `GET /api/v1/files/{file_id}/pages/{n}` | Returns one page of a stored file, to show beside a page reference |
 
-The [reference](reference.md) describes every field of every request and reply. The repository also holds two
-finished callers, a command-line client and a small web application: see
+The [reference](reference.md) describes every field of every request and reply. The repository also holds three
+finished callers, a command-line client, a small web application and an MCP server for agents: see
 [Examples](examples.md#ready-made-clients).
 
 ## Before you start
@@ -181,6 +181,10 @@ curl 'http://localhost:8000/api/v1/flows/check-an-invoice-against-its-order'
   "submit_url": "http://localhost:8000/api/v1/flows/flow_sample_three_way/jobs"
 }
 ```
+
+The example is shortened. Each file also carries `page_selection` and `selected_pages`, each output also carries
+`step`, `result` and, for a schema output, its `fields` and `columns`, and a flow asked for by name comes with a
+`results_example`. The [reference](reference.md) lists every field.
 
 - `files` are the flow's sources. Every one needs a file on every run.
 - `values` are the flow's [value inputs](../guide/value-inputs.md). One with `"required": true` has no default

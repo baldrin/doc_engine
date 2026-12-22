@@ -86,13 +86,35 @@ def _example_value(f: dict) -> Any:
     return "…"
 
 
-def results_example(c: dict) -> dict:
+def _example_input(v: dict) -> Any:
+    """A placeholder of the input's type, for a value that has no default and so is always sent."""
+    return {"number": 0, "yesno": True, "json": {}}.get(v["type"], (v.get("choices") or ["…"])[0] if v["type"] == "choice" else "…")
+
+
+def _default(i: dict) -> Any:
+    """An input's default as the engine reads it: 5 and not "5" for a number, true and not "yes" for a yes or no."""
+    if i["default"] is None:
+        return None
+    try:
+        return flows.coerce_value(i, i["default"])
+    except ValueError:
+        return i["default"]
+
+
+def results_example(c: dict, graph: dict | None = None) -> dict:
     """A results reply of the shape GET /api/v1/jobs/{id}/results gives for this flow, with placeholder values.
     Made from the flow's description alone, so a caller can see what comes back before running anything."""
     outs = []
     # With more than one file, each item says which file input its pages are from.
-    which = {"input": c["files"][0]["name"]} if len(c["files"]) > 1 else {}
-    for o in c["outputs"]:
+    many = len(c["files"]) > 1
+    from_file: list[str | None] = []           # per output, in the description's order: the file its pages are from
+    if many and graph is not None:
+        nodes, order = flows.nodes_by_id(graph), flows.drawn_order(graph)
+        for n in sorted((n for n in graph.get("nodes", []) if n["type"] == "output"), key=lambda n: order(n["id"])):
+            src = flows.lineage_source(graph, n["id"])
+            from_file.append(flows.node_title(nodes[src]) if src in nodes else None)
+    for k, o in enumerate(c["outputs"]):
+        which = {"input": (from_file[k] if k < len(from_file) else None) or c["files"][0]["name"]} if many else {}
         fields = o.get("fields") or []
         data = {f["name"]: _example_value(f) for f in fields} if fields else None
         entry: dict[str, Any] = {"name": o["name"], "format": o["format"], "text": "…",
@@ -104,14 +126,15 @@ def results_example(c: dict) -> dict:
             "finished_at": "2026-01-01T00:00:00Z",
             "files": [{"input": f["name"], "file_id": "doc_…", "name": "…", "kind": "pdf", "pages": 1, "pages_sent": 1,
                        "selected_pages": None, "notes": []} for f in c["files"]],
-            "values": {v["name"]: v["default"] for v in c["values"]}, "switches": [], "outputs": outs}
+            "values": {v["name"]: (v["default"] if v["default"] is not None else _example_input(v)) for v in c["values"]},
+            "switches": [], "outputs": outs}
 
 
 def contract(flow: dict, graph: dict, base: str = "") -> dict:
     """What a caller needs to know to run a published flow."""
     nodes = flows.nodes_by_id(graph)
-    outs = sorted((n for n in graph.get("nodes", []) if n["type"] == "output"),
-                  key=lambda n: (n.get("position") or {}).get("y", 0))
+    order = flows.drawn_order(graph)
+    outs = sorted((n for n in graph.get("nodes", []) if n["type"] == "output"), key=lambda n: order(n["id"]))
     return {
         "name": flow["name"], "flow_id": flow["flow_id"], "version": flow["published_version"],
         "description": flow.get("description") or "",
@@ -120,7 +143,7 @@ def contract(flow: dict, graph: dict, base: str = "") -> dict:
         # "pages" with the job; "selected_pages" is what is sent when it does not, and "" there means every page).
         "files": [{"name": flows.node_title(n), "page_selection": flows.source_pages(n)["mode"],
                    "selected_pages": flows.source_pages(n)["pages"]} for n in flows.sources(graph)],
-        "values": [{"name": i["name"], "type": i["type"], "required": i["default"] is None, "default": i["default"],
+        "values": [{"name": i["name"], "type": i["type"], "required": i["default"] is None, "default": _default(i),
                     **({"choices": i["choices"]} if i["type"] == "choice" else {}),
                     "description": i.get("description") or ""} for i in flows.value_inputs(graph)],
         "outputs": [output_contract(graph, nodes, n) for n in outs],
@@ -211,7 +234,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         f, graph = await published(flow)
         c = contract(f, graph, base_url(request))
         # One flow asked for by name also gets an example of the results reply. The list of every flow does not.
-        return J({**c, "results_example": results_example(c)})
+        return J({**c, "results_example": results_example(c, graph)})
 
     # ------------------------------------------------------------ files
 

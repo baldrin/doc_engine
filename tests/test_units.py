@@ -768,7 +768,7 @@ def test_a_reference_to_a_long_range_of_pages_is_one_reference_and_cites_no_page
     assert split_broad("1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12") == (list(range(1, 13)), [])
     assert split_broad("1-6, 7-12") == (list(range(1, 13)), [])
     from doc_engine.checks import _data_pages
-    assert [p for _, p in _data_pages({"rows": [{"page": 5}, {"page": "9-11"}, {"page": "Form 2 p. 7"}, {"page": "unknown 3"}, {"pages": "p. 6, p. 8"}]})] == [5, 9, 10, 11, 7, 6, 8]
+    assert [p for _, p, _ in _data_pages({"rows": [{"page": 5}, {"page": "9-11"}, {"page": "Form 2 p. 7"}, {"page": "unknown 3"}, {"pages": "p. 6, p. 8"}]})] == [5, 9, 10, 11, 7, 6, 8]
     # headings of tables, labels, bold lines and statements of absence are not lines that lack a reference
     text = ("| Date | Provider | Key findings | Key changes | Pages |\n|---|---|---|---|---|\n"
             "**Onset, Location, Severity, Progression of the condition**\n"
@@ -939,7 +939,7 @@ def test_review5_results_table_lists_each_column_once_and_keeps_a_usable_page():
 def test_review5_the_strip_stays_inside_a_cropped_page_and_a_damaged_annotation_list_is_no_obstacle():
     import io
     from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import ArrayObject, FloatObject, NameObject, NullObject
+    from pypdf.generic import ArrayObject, DecodedStreamObject, FloatObject, NameObject, NullObject
     from doc_engine.documents import stamp_page
     w = PdfWriter()
     page = w.add_blank_page(width=612, height=792)
@@ -953,7 +953,16 @@ def test_review5_the_strip_stays_inside_a_cropped_page_and_a_damaged_annotation_
     # the clip that merging applies now reaches the strip: it starts at the page's own corner, not at 0,0
     assert "36" in data.split("re W n")[0] and "ORIGINAL DOCUMENT PAGE 1" in data
     assert "ORIGINAL DOCUMENT PAGE 1" in (out.extract_text() or "")
-    assert isinstance(NullObject(), NullObject)          # /Annots null is read as "no annotations" in window(); see e2e for the whole path
+    # A page whose /Annots is null (a damaged file) is still cut into a window, with and without the strip.
+    w2 = PdfWriter()
+    p2 = w2.add_blank_page(width=612, height=792)
+    body = DecodedStreamObject()
+    body.set_data(b"BT (BODYMARK_NULL) Tj ET")
+    p2[NameObject("/Contents")] = w2._add_object(body)
+    p2[NameObject("/Annots")] = NullObject()
+    buf2 = io.BytesIO(); w2.write(buf2)
+    for stamp in (False, True):
+        assert b"BODYMARK_NULL" in _window(buf2.getvalue(), [1], stamp)
 
 
 def test_review5_a_reference_that_arrives_through_another_step_is_sound():

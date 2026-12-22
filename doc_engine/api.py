@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import time
 from collections import deque
@@ -89,13 +90,20 @@ def checked_graph(graph: Any) -> dict:
         if not (isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("id", "source", "target"))
                 and isinstance(e.get("data") or {}, dict)):
             raise ValueError("Every connection of a flow needs an id, a source and a target.")
-    return flows.upgrade({**graph, "nodes": nodes, "edges": edges, "inputs": inputs})
+    def placed(n: dict) -> dict:
+        # A position that is not two finite numbers would stop every reader that sorts or draws by it.
+        pos = n.get("position")
+        ok = isinstance(pos, dict) and all(isinstance(pos.get(k), (int, float)) and not isinstance(pos.get(k), bool)
+                                           and math.isfinite(pos[k]) for k in ("x", "y"))
+        return n if ok else {**n, "position": {"x": 0, "y": 0}}
+    return flows.upgrade({**graph, "nodes": [placed(n) for n in nodes], "edges": edges, "inputs": inputs})
 
 
 def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
     """Rows from schema outputs: table fields are flattened, other fields repeat on each row.
     Columns follow the order of the step's schema (stored JSON does not keep key order)."""
     cols = flows.table_columns(fields)
+    tables = {f.get("name") for f in fields if f.get("type") == "table"}
     rows: list[dict] = []
     for t in tasks:
         d = t["output_data"]
@@ -105,6 +113,8 @@ def _table(tasks: list[dict], fields: list[dict]) -> dict | None:
         # a list among them with an object first and something else later must not be read as rows: that
         # raised here and made the outputs of the whole job unreadable.
         lists = {k: v for k, v in d.items() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)}
+        # A table field that came back empty has no rows to add, and it is not a column of its own.
+        d = {k: v for k, v in d.items() if not (k in tables and v == [])}
         # everything that is not a table repeats on each row; a plain list is shown joined, not dropped
         scalars = {k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items() if k not in lists}
         page = flows_page(t["pages"])
@@ -373,9 +383,12 @@ def create_app(cfg: Section) -> FastAPI:
         body = _object(await request.json())
         fid = flows.new_id("flow")
         folder = await folder_ref(body.get("folder_id"))
-        await db.execute("INSERT INTO flows (flow_id, name, description, graph, folder_id) VALUES (%s,%s,%s,%s,%s)",
-                         (fid, str(body.get("name") or "Untitled flow"), str(body.get("description") or ""),
-                          Jsonb(checked_graph(body.get("graph") or BLANK_GRAPH)), folder))
+        try:
+            await db.execute("INSERT INTO flows (flow_id, name, description, graph, folder_id) VALUES (%s,%s,%s,%s,%s)",
+                             (fid, str(body.get("name") or "Untitled flow"), str(body.get("description") or ""),
+                              Jsonb(checked_graph(body.get("graph") or BLANK_GRAPH)), folder))
+        except (psycopg.errors.ForeignKeyViolation, psycopg.errors.RestrictViolation):
+            raise HTTPException(404, "That folder does not exist. It may have been deleted.") from None
         return J(await flow_row(fid))
 
     @app.get("/api/flows/{flow_id}")
@@ -436,13 +449,30 @@ def create_app(cfg: Section) -> FastAPI:
     # Folders group flows on the Flows screen only. Nothing else reads them: a job, a published flow and the
     # public API are the same whatever folder a flow is in.
 
+    NO_FOLDER = "That folder does not exist. It may have been deleted."
+    # A folder that holds something is not deleted, and a flow or folder is not put in one that has gone. The
+    # tables' own rule refuses both; Postgres 18 reports the first as a restrict violation.
+    FOLDER_RULE = (psycopg.errors.ForeignKeyViolation, psycopg.errors.RestrictViolation)
+
     async def folder_ref(value: Any) -> str | None:
         """The folder a request names, or None for the top level. A folder that does not exist is refused."""
         if value is None or value == "":
             return None
         if not isinstance(value, str) or not await db.fetchone("SELECT 1 FROM flow_folders WHERE folder_id = %s", (value,)):
-            raise HTTPException(404, "That folder does not exist. It may have been deleted.")
+            raise HTTPException(404, NO_FOLDER)
         return value
+
+    async def folder_tx(fn: Any) -> Any:
+        """Runs a change to the folders in one transaction that holds the lock all such changes share, so that
+        two at the same moment cannot each pass a check the other is about to make untrue (two moves that put
+        each folder inside the other, two folders of one name)."""
+        async def go(conn: Any) -> Any:
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('doc_engine.flow_folders'))")
+            return await fn(conn)
+        try:
+            return await db.tx(go)
+        except FOLDER_RULE:
+            raise HTTPException(404, NO_FOLDER) from None
 
     def folder_name(value: Any) -> str:
         name = " ".join(str(value).split()) if isinstance(value, str) else ""
@@ -452,10 +482,15 @@ def create_app(cfg: Section) -> FastAPI:
             raise ValueError(f"A folder name can be at most {MAX_FOLDER_NAME} characters.")
         return name
 
-    async def folder_place(name: str, parent: str | None, moving: str | None = None) -> None:
+    async def folder_place(conn: Any, name: str, parent: str | None, moving: str | None = None) -> None:
         """Refuses a folder named `name` inside `parent`: a second folder of that name there, a place too many
-        folders deep, or (for a folder that is being moved) a place inside the folder itself."""
-        rows = {r["folder_id"]: r for r in await db.fetch("SELECT folder_id, name, parent_id FROM flow_folders")}
+        folders deep, a folder too many, or (for a folder that is being moved) a place inside the folder itself."""
+        cur = await conn.execute("SELECT folder_id, name, parent_id FROM flow_folders")
+        rows = {r["folder_id"]: r for r in await cur.fetchall()}
+        if parent is not None and parent not in rows:
+            raise HTTPException(404, NO_FOLDER)
+        if moving is None and len(rows) >= MAX_FOLDERS:
+            raise HTTPException(409, f"There can be at most {MAX_FOLDERS} folders.")
         if any(r["parent_id"] == parent and fid != moving and r["name"].casefold() == name.casefold() for fid, r in rows.items()):
             raise HTTPException(409, f'A folder named "{name}" is already here. Give this one another name.')
         above, at = 0, parent
@@ -464,8 +499,9 @@ def create_app(cfg: Section) -> FastAPI:
                 raise HTTPException(409, "A folder cannot be moved into itself or into a folder inside it.")
             above, at = above + 1, (rows.get(at) or {}).get("parent_id")
 
-        def below(fid: str) -> int:              # how many levels of folders sit inside this one
-            return 1 + max((below(k) for k, r in rows.items() if r["parent_id"] == fid), default=0)
+        def below(fid: str, seen: frozenset = frozenset()) -> int:   # how many levels of folders sit inside this one
+            seen = seen | {fid}                  # folders already in a ring are not walked round for ever
+            return 1 + max((below(k, seen) for k, r in rows.items() if r["parent_id"] == fid and k not in seen), default=0)
         if above + (below(moving) if moving else 1) > MAX_FOLDER_DEPTH:
             raise HTTPException(409, f"Folders can be at most {MAX_FOLDER_DEPTH} deep.")
 
@@ -477,25 +513,34 @@ def create_app(cfg: Section) -> FastAPI:
     async def create_folder(request: Request) -> Response:
         body = _object(await request.json())
         name, parent = folder_name(body.get("name")), await folder_ref(body.get("parent_id"))
-        if (await db.fetchone("SELECT count(*) AS n FROM flow_folders"))["n"] >= MAX_FOLDERS:
-            raise HTTPException(409, f"There can be at most {MAX_FOLDERS} folders.")
-        await folder_place(name, parent)
         fid = flows.new_id("folder")
-        await db.execute("INSERT INTO flow_folders (folder_id, name, parent_id) VALUES (%s,%s,%s)", (fid, name, parent))
+
+        async def go(conn: Any) -> None:
+            await folder_place(conn, name, parent)
+            await conn.execute("INSERT INTO flow_folders (folder_id, name, parent_id) VALUES (%s,%s,%s)", (fid, name, parent))
+        await folder_tx(go)
         return J({"folder_id": fid, "name": name, "parent_id": parent})
 
     @app.put("/api/folders/{folder_id}")
     async def change_folder(folder_id: str, request: Request) -> Response:
         """Renames a folder ("name"), moves it ("parent_id", null for the top level), or both."""
         body = _object(await request.json())
-        row = await db.fetchone("SELECT folder_id, name, parent_id FROM flow_folders WHERE folder_id = %s", (folder_id,))
-        if row is None:
-            raise HTTPException(404, "That folder does not exist. It may have been deleted.")
-        name = folder_name(body["name"]) if "name" in body else row["name"]
-        parent = await folder_ref(body["parent_id"]) if "parent_id" in body else row["parent_id"]
-        await folder_place(name, parent, moving=folder_id)
-        await db.execute("UPDATE flow_folders SET name = %s, parent_id = %s WHERE folder_id = %s", (name, parent, folder_id))
-        return J({"folder_id": folder_id, "name": name, "parent_id": parent})
+        new_name = folder_name(body["name"]) if "name" in body else None
+        new_parent = await folder_ref(body["parent_id"]) if "parent_id" in body else None
+
+        async def go(conn: Any) -> dict:
+            # Read under the lock: the name and the place this request does not change are the ones the folder
+            # has now, not the ones it had when the request arrived.
+            cur = await conn.execute("SELECT folder_id, name, parent_id FROM flow_folders WHERE folder_id = %s", (folder_id,))
+            row = await cur.fetchone()
+            if row is None:
+                raise HTTPException(404, NO_FOLDER)
+            name = new_name if "name" in body else row["name"]
+            parent = new_parent if "parent_id" in body else row["parent_id"]
+            await folder_place(conn, name, parent, moving=folder_id)
+            await conn.execute("UPDATE flow_folders SET name = %s, parent_id = %s WHERE folder_id = %s", (name, parent, folder_id))
+            return {"folder_id": folder_id, "name": name, "parent_id": parent}
+        return J(await folder_tx(go))
 
     @app.delete("/api/folders/{folder_id}")
     async def delete_folder(folder_id: str) -> Response:
@@ -509,7 +554,7 @@ def create_app(cfg: Section) -> FastAPI:
             raise HTTPException(409, refusal)
         try:
             await db.execute("DELETE FROM flow_folders WHERE folder_id = %s", (folder_id,))
-        except psycopg.errors.ForeignKeyViolation:
+        except FOLDER_RULE:
             raise HTTPException(409, refusal) from None
         return J({"ok": True})
 
@@ -519,7 +564,10 @@ def create_app(cfg: Section) -> FastAPI:
         does not count as an edit and does not disturb a builder that has the flow open."""
         body = _object(await request.json())
         folder = await folder_ref(body.get("folder_id"))
-        done = await db.fetchone("UPDATE flows SET folder_id = %s WHERE flow_id = %s RETURNING flow_id", (folder, flow_id))
+        try:
+            done = await db.fetchone("UPDATE flows SET folder_id = %s WHERE flow_id = %s RETURNING flow_id", (folder, flow_id))
+        except FOLDER_RULE:                      # the folder was deleted between the check and the write
+            raise HTTPException(404, NO_FOLDER) from None
         if done is None:
             raise HTTPException(404, "flow not found")
         return J({"flow_id": flow_id, "folder_id": folder})
@@ -833,7 +881,7 @@ def create_app(cfg: Section) -> FastAPI:
         ids = []
         for i in range(total):
             pr = "interactive" if i < n_int else "bulk"
-            label = body.get("label") or ("Test run" if body.get("graph") else pr.title() if total == 1
+            label = (str(body["label"]) if body.get("label") else None) or ("Test run" if body.get("graph") else pr.title() if total == 1
                                           else f"{pr.title()} {i + 1 if pr == 'interactive' else i - n_int + 1}")
             ids.append(await planner.submit_job(
                 db, cfg, graph=graph, flow_id=flow["flow_id"] if flow else None,
@@ -952,7 +1000,8 @@ def create_app(cfg: Section) -> FastAPI:
         label = {nid: flows.node_title(nodes.get(nid)) for nid in documents}      # input names
         out = []
         steps = await db.fetch("SELECT node_id, title, state, items, skip_reason FROM job_steps WHERE job_id = %s AND node_type = 'output'", (job_id,))
-        steps.sort(key=lambda r: (nodes.get(r["node_id"], {}).get("position") or {}).get("y", 0))
+        order = flows.drawn_order(job["graph"])
+        steps.sort(key=lambda r: order(r["node_id"]))
         for st in steps:
             node = nodes.get(st["node_id"], {})
             inc = flows.incoming(job["graph"], st["node_id"])

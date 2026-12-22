@@ -1131,6 +1131,99 @@ def main() -> int:
         check([r.status_code for r in emptied] == [200, 200] and a.http.get("/api/folders").json() == [],
               "a folder that has been emptied is deleted", " ".join(str(r.status_code) for r in emptied))
 
+        # Two moves at the same moment, each putting one folder inside the other. One must be refused: if both
+        # went through, the two folders would hold each other and vanish from the screen with their flows.
+        import threading
+        rounds_ = []
+        for k_ in range(6):
+            fa = a.http.post("/api/folders", json={"name": f"Ring A{k_}"}).json()["folder_id"]
+            fb = a.http.post("/api/folders", json={"name": f"Ring B{k_}"}).json()["folder_id"]
+            got_: dict[str, int] = {}
+            go_ = threading.Barrier(2)
+
+            def move_(which: str, into: str) -> None:
+                go_.wait()
+                got_[which] = Http(a.base).put(f"/api/folders/{which}", json={"parent_id": into}).status_code
+            ts_ = [threading.Thread(target=move_, args=(fa, fb)), threading.Thread(target=move_, args=(fb, fa))]
+            [t.start() for t in ts_]
+            [t.join() for t in ts_]
+            parent_ = {f_["folder_id"]: f_["parent_id"] for f_ in a.http.get("/api/folders").json()}
+            rounds_.append((sorted(got_.values()), sorted([parent_[fa] is None, parent_[fb] is None])))
+            for f_ in sorted((fa, fb), key=lambda x: parent_[x] is None):       # the one inside first
+                a.http.delete(f"/api/folders/{f_}")
+        check(all(r_ == ([200, 409], [False, True]) for r_ in rounds_) and a.http.get("/api/folders").json() == [],
+              "of two moves at the same moment that would put two folders inside each other, one is refused", str(rounds_))
+        dup_: dict[int, int] = {}
+        go2_ = threading.Barrier(2)
+
+        def make_(k: int) -> None:
+            go2_.wait()
+            dup_[k] = Http(a.base).post("/api/folders", json={"name": "Twice at once"}).status_code
+        ts_ = [threading.Thread(target=make_, args=(k,)) for k in (0, 1)]
+        [t.start() for t in ts_]
+        [t.join() for t in ts_]
+        left_ = a.http.get("/api/folders").json()
+        check(sorted(dup_.values()) == [200, 409] and len(left_) == 1, "two folders of one name made at the same moment: one is refused",
+              f"{dup_} {left_}")
+        for f_ in left_:
+            a.http.delete(f"/api/folders/{f_['folder_id']}")
+
+        # The live event stream, which every screen's progress depends on. A listener that joins a job gets every
+        # event of it exactly once and in order: those already stored, then those that follow. A listener that
+        # comes back with the last id it saw gets the rest and nothing twice.
+        def listen_(job_id: str, after: int, last: int | None = None, seconds: float = 180) -> list[tuple[int, str]]:
+            seen_: list[tuple[int, str]] = []
+            url_ = f"{a.base}/api/stream?job_id={job_id}&after={after}"
+            end_ = time.time() + seconds
+            with urllib.request.urlopen(url_, timeout=30) as r_:
+                kind_ = ""
+                for raw_ in r_:
+                    line_ = raw_.decode().rstrip("\n")
+                    if line_.startswith("event: "):
+                        kind_ = line_[7:]
+                    elif line_.startswith("data: ") and kind_ == "event":
+                        ev_ = json.loads(line_[6:])
+                        seen_.append((ev_["event_id"], ev_["kind"]))
+                        if ev_["kind"] in ("job_done", "job_failed", "job_cancelled") or (last is not None and ev_["event_id"] >= last):
+                            break
+                    if time.time() > end_:
+                        break
+            return seen_
+        st_job = a.http.post("/api/jobs", json={"graph": switch_graph(), "flow_name": "Stream", "document_id": "doc_sample_trade_po"}).json()["job_ids"][0]
+        live_ = listen_(st_job, 0)
+        a.wait_jobs([st_job])
+        stored_ = [r[0] for r in a.sql("SELECT event_id FROM events WHERE job_id = %s ORDER BY event_id", st_job)]
+        ids_ = [i for i, _ in live_]
+        upto_ = [i for i in stored_ if ids_ and i <= ids_[-1]]
+        check(bool(live_) and live_[-1][1] == "job_done" and ids_ == upto_ and len(set(ids_)) == len(ids_) and len(ids_) >= 6,
+              "the event stream gives a job's events once each and in order, from its start to its end",
+              f"got {len(ids_)}, stored {len(upto_)}, missing {sorted(set(upto_) - set(ids_))[:8]}, last {live_[-1:]}")
+        mid_ = ids_[len(ids_) // 2] if ids_ else 0
+        again_ = [i for i, _ in listen_(st_job, mid_, last=stored_[-1] if stored_ else 0, seconds=30)]
+        check(bool(stored_) and again_ == [i for i in stored_ if i > mid_],
+              "a listener that comes back with the last event it saw gets the rest of them and none twice",
+              f"got {len(again_)}, expected {len([i for i in stored_ if i > mid_])}")
+
+        # A reply the model declines ends the job with words that say so. It is not sent again, since the same
+        # request would be declined again, and it is not stored as a result.
+        refuse_ = {"inputs": [], "nodes": [
+            {"id": "src", "type": "source", "position": {"x": 0, "y": 0}, "data": {"title": "File", "default_document": "doc_sample_trade_po"}},
+            {"id": "ask", "type": "step", "position": {"x": 300, "y": 0}, "data": {
+                "title": "Ask", "model": "haiku", "max_tokens": 200, "expected_output": 40, "thinking": "off",
+                "system": "FAKE_REFUSE Answer briefly.", "instructions": "Do the step.", "output": {"type": "text", "fields": []}}},
+            {"id": "out", "type": "output", "position": {"x": 600, "y": 0}, "data": {"title": "Answer", "format": "text"}}],
+            "edges": [{"id": "e1", "source": "src", "target": "ask", "data": {"instruction": "reduce"}},
+                      {"id": "e2", "source": "ask", "target": "out", "data": {}}]}
+        rj = a.http.post("/api/jobs", json={"graph": refuse_, "flow_name": "Declined", "document_id": "doc_sample_trade_po"})
+        rj_id = rj.json()["job_ids"][0] if rj.status_code == 200 else ""
+        rj_job = a.wait_jobs([rj_id])[0] if rj_id else {}
+        rj_calls = a.sql("SELECT outcome, count(*) FROM calls WHERE job_id = %s GROUP BY 1", rj_id) if rj_id else []
+        rj_out = a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND state = 'done' AND node_id = 'ask'", rj_id)[0][0] if rj_id else -1
+        check(rj_job.get("state") == "failed" and "The model declined this request" in str(rj_job.get("error"))
+              and "Ask" in str(rj_job.get("error")) and rj_calls == [("refusal", 1)] and rj_out == 0,
+              "a reply the model declines fails the job with words that say so, and is neither sent again nor kept as a result",
+              f"{rj.status_code} {rj_job.get('state')} {str(rj_job.get('error'))[:200]} {rj_calls} {rj_out}")
+
         # A job that was submitted before the change and is still running. Its model is held back so that no call of
         # it is sent; its own graph and its gate's row are then put back as the earlier version stored them, and the
         # model is let go. The worker and the planner read the job's graph from here on: it must run as a switch.

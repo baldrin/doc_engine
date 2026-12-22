@@ -317,9 +317,17 @@ function RuleEditor({ rule, fields, cfg, named, onChange }: {
   rule: Rule | undefined; fields: Field[]; cfg: AppConfig | null; named: ValueInput[]; onChange: (rule: Rule) => void;
 }) {
   const r: Rule = { field: "", op: "equals", ...rule };
-  const set = (patch: Partial<Rule>) => onChange({ ...r, ...patch });
   const noValue = r.op === "is_true" || r.op === "is_false";
   const f = fields.find((x) => x.name === r.field);
+  const isInput = (v: unknown) => typeof v === "string" && /\{\{[^{}]*\}\}/.test(v);
+  // A value picked from one field's list means nothing for another field, so it does not travel with the rule.
+  const set = (patch: Partial<Rule>) => {
+    const to = "field" in patch && patch.field !== r.field ? fields.find((x) => x.name === patch.field) : null;
+    const drop = to?.type === "enum" && typeof r.value === "string" && !isInput(r.value) && !(to.values || []).includes(r.value);
+    onChange({ ...r, ...patch, ...(drop ? { value: "" } : {}) });
+  };
+  // The value the rule holds when it is no longer one the field allows: shown, so that what is saved is what is seen.
+  const old = f?.type === "enum" && typeof r.value === "string" && r.value !== "" && !isInput(r.value) && !(f.values || []).includes(r.value) ? r.value : null;
   return (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -334,6 +342,7 @@ function RuleEditor({ rule, fields, cfg, named, onChange }: {
       {noValue ? null : f?.type === "enum" && r.op !== "in" ? (
         <select className="select" aria-label="Value" value={r.value ?? ""} onChange={(e) => set({ value: e.target.value })}>
           <option value="">Choose a value</option>
+          {old !== null ? <option value={old}>{old} (no longer an allowed value)</option> : null}
           {(f.values || []).map((v) => <option key={v} value={v}>{v}</option>)}
           {named.length ? <optgroup label="Sent with each run">{named.map((i) => <option key={i.name} value={placeholder(i.name)}>Input: {i.name}</option>)}</optgroup> : null}
         </select>
@@ -1469,7 +1478,7 @@ function BuilderInner({ flowId }: { flowId: string }) {
                   ) : null;
                 })()}
                 <InputsEditor inputs={inputs} onChange={setInputs} onRename={renameInput} unused={unusedInputs} />
-                {estimate ? (
+                {estimate && !estimate.error ? (
                   <div className="block">
                     <div className="bh"><strong>Estimate by step</strong><span>{multi ? `${sourceNodes.length} files, ` : ""}{fmtInt(Number(estimate.pages) || 0)} pages</span></div>
                     <table className="table" style={{ fontSize: 12 }}>
@@ -1704,10 +1713,11 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
 
 function LastOutputs({ flowId, nodeId, title, onClose }: { flowId: string; nodeId: string; title?: string; onClose: () => void }) {
   const [data, setData] = useState<{ job_id: string | null; tasks: any[] } | null>(null);
-  useEffect(() => { api(`/api/flows/${flowId}/last-outputs?node_id=${encodeURIComponent(nodeId)}`).then(setData).catch(() => setData({ job_id: null, tasks: [] })); }, [flowId, nodeId]);
+  const [failed, setFailed] = useState("");
+  useEffect(() => { api(`/api/flows/${flowId}/last-outputs?node_id=${encodeURIComponent(nodeId)}`).then(setData).catch((e) => setFailed(e.message || "The request failed.")); }, [flowId, nodeId]);
   return (
     <Modal title={`Last outputs of ${title || "this step"}`} onClose={onClose} wide>
-      {!data ? <p className="empty">Loading…</p> : !data.tasks.length ? <p className="empty">This step has not run yet.</p> : (
+      {failed ? <p className="empty">The outputs could not be loaded: {failed}</p> : !data ? <p className="empty">Loading…</p> : !data.tasks.length ? <p className="empty">This step has not run yet.</p> : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <p className="hint">{(data as any).total > data.tasks.length ? `The first ${data.tasks.length} of ${(data as any).total} outputs` : `Showing ${data.tasks.length} outputs`} from the latest run. <Link to={`/runs/${data.job_id}`}>Open that run</Link></p>
           {data.tasks.map((t) => (

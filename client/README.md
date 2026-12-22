@@ -38,7 +38,7 @@ It speaks MCP over standard input and output, so an agent program starts it as a
 | `describe_flow` | One flow, with an example of its results. |
 | `run_flow` | Starts a job on files and answers with the job id. It does not wait. |
 | `job_status` | A job's status. With `wait_seconds` (at most 50) it answers as soon as the job ends. |
-| `job_results` | A finished job's outputs. Long text is cut to 20,000 characters and long tables to 200 rows, and the reply says so. With `save_to` the full results are also written as files. |
+| `job_results` | A finished job's outputs. Long text is cut to 20,000 characters and long tables to 200 rows, and the reply says so. With `save_to` the full results are also written as files, in a folder named after the job inside the one given, so two jobs saved to one place stay apart. |
 | `cancel_job` | Stops a job. |
 
 **Which files it will touch.** The server sends a file, and saves results, only inside the one folder named by

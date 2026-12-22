@@ -85,7 +85,7 @@ export function ValueField({ input, value, onChange, bare, allowNone }: {
     );
   } else if (input.type === "choice") {
     control = (
-      <select id={id} className="select" aria-label={bare ? "Default" : undefined} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} className="select" aria-label={bare ? "Default" : undefined} value={String(held(input, value) ?? "")} onChange={(e) => onChange(e.target.value)}>
         <option value="">{bare ? "None" : hasDefault ? `Default (${showValue(input.default)})` : "Choose"}</option>
         {(input.choices || []).map((c) => <option key={c} value={c}>{c}</option>)}
       </select>
@@ -130,10 +130,16 @@ export function ValuesForm({ inputs, values, onChange }: { inputs: ValueInput[];
 }
 
 /** What to send: only what was filled in, so defaults apply to the rest. */
+/** The value as it counts for an input. A remembered choice that is no longer one of the choices counts as
+    nothing, which is what the list then shows, so it is not sent in silence. */
+export function held<T>(input: ValueInput, v: T): T | "" {
+  return input.type === "choice" && typeof v === "string" && v !== "" && !(input.choices || []).includes(v) ? "" : v;
+}
+
 export function valuesToSend(inputs: ValueInput[], values: Values): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   for (const inp of inputs) {
-    const v = values[inp.name];
+    const v = held(inp, values[inp.name]);
     if (v === undefined || v === "") continue;
     out[inp.name] = v;
   }
@@ -142,7 +148,7 @@ export function valuesToSend(inputs: ValueInput[], values: Values): Record<strin
 
 /** The names of required inputs that have no value yet. */
 export function missingValues(inputs: ValueInput[], values: Values): string[] {
-  return inputs.filter((i) => (i.default === null || i.default === undefined || i.default === "") && (values[i.name] === undefined || values[i.name] === ""))
+  return inputs.filter((i) => (i.default === null || i.default === undefined || i.default === "") && (held(i, values[i.name]) === undefined || held(i, values[i.name]) === ""))
     .map((i) => i.name);
 }
 

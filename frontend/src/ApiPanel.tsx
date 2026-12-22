@@ -43,9 +43,10 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
 }) {
   const [c, setC] = useState<Contract | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "none">("loading");
+  const [failed, setFailed] = useState("");       // a request that failed is not the same as a flow that is not published
   useEffect(() => {
     api<Contract>(`/api/v1/flows/${flow.flow_id}`).then((r) => { setC(r); setState("ok"); })
-      .catch((e) => { if (!(e instanceof ApiError)) toast(e.message, true); setState("none"); });
+      .catch((e) => { setFailed(e instanceof ApiError && e.status === 404 ? "" : e.message || "The request failed."); setState("none"); });
   }, [flow.flow_id, flow.published_version]);
 
   const unpublish = async () => {
@@ -57,6 +58,7 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
   const origin = window.location.origin;
   let body = null;
   if (state === "loading") body = <p className="hint">Loading…</p>;
+  else if (failed) body = <p className="hint">This could not be loaded: {failed}</p>;
   else if (state === "none" || !c) {
     body = <p className="hint">This flow is not published, so it cannot be run from code yet. Choose <strong>Publish</strong> in the
       top bar. Publishing makes the flow as it is now available under its name.</p>;

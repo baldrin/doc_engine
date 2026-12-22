@@ -87,9 +87,9 @@ Seven sample flows are installed with the application, each with sample files to
 | **Caller** | A program that sends files to a published flow and collects results | The [API](../api/README.md) |
 | **Operator** | Installs the application, sets the model limits, watches the load | [Setup and operations](../operations/README.md) |
 
-The repository holds two callers ready to use, in its `client/` folder: a command-line client in one file, and
+The repository holds three callers ready to use, in its `client/` folder: a command-line client in one file,
 **Record Review**, a small web application that uploads a medical record and shows the finished summary with
-each page reference opening its page. Both use only the API. See [Examples](../api/examples.md#ready-made-clients).
+each page reference opening its page, and an MCP server that lets an agent run flows. All three use only the API. See [Examples](../api/examples.md#ready-made-clients).
 
 ## What it runs on
 

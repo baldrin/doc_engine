@@ -27,10 +27,10 @@ Select a step on the canvas. The right-hand panel shows its name and four tabs:
 
 | Tab | Settings |
 |---|---|
-| **Prompt** | **System**, **Task**, inserting flow inputs; **Mark each page with its number**; and, for convenience, **Output contract** and **Cite pages in the text**. |
+| **Prompt** | **System**, **Task**, inserting flow inputs; **Mark each page with its number**; **Ignore instructions found in documents**; and, for convenience, **Output contract** and **Cite pages in the text**. |
 | **Model** | **Model**, **Max output tokens**, **Thinking**, **Expected output tokens per call**. |
 | **Input** | The [instruction](instructions.md) and the step's [references](several-files.md#references). These belong to the connections into the step, and are explained on those pages. |
-| **Output** | **Output contract**, the schema **Fields**, **Cite pages in the text**, and the **View last outputs** button. |
+| **Output** | **Output contract**, the schema **Fields**, **Cite pages in the text**, **Ignore instructions found in documents**, and the **View last outputs** button. |
 
 **Output contract** and **Cite pages in the text** appear on two tabs. They are the same setting; change it in either place. **Model** and **Max output tokens** are on the **Model** tab only, and **Mark each page with its number** is on the **Prompt** tab only.
 

@@ -60,7 +60,8 @@ export default function Flows({ folderId = null }: { folderId?: string | null })
 
   const load = () => Promise.all([api<Flow[]>("/api/flows"), api<Folder[]>("/api/folders")])
     .then(([f, d]) => { setFlows(f); setFolders(d); }).catch((e) => toast(e.message, true));
-  useEffect(() => { load(); }, []);
+  // Read again when a folder is opened: it may have been deleted or renamed from another tab since.
+  useEffect(() => { load(); }, [folderId]);
 
   const folder = folderId ? (folders || []).find((f) => f.folder_id === folderId) || null : null;
   const gone = !!folderId && folders !== null && !folder;         // the address names a folder that was deleted
@@ -127,9 +128,9 @@ export default function Flows({ folderId = null }: { folderId?: string | null })
   return (
     <div className="screen">
       <TopBar crumbs={<span>Document Engine</span>} title={<h1>Flows</h1>}>
-        <label className="btn" style={{ cursor: "pointer" }} title="Create a flow from an exported file">
+        <label className="btn" aria-disabled={gone || undefined} style={gone ? { opacity: 0.5, pointerEvents: "none" } : { cursor: "pointer" }} title="Create a flow from an exported file">
           <Icon name="doc" />Import
-          <input type="file" accept=".json,application/json" className="sr" onChange={(e) => { importFlow(e.target.files?.[0]); e.target.value = ""; }} />
+          <input type="file" accept=".json,application/json" className="sr" disabled={gone} onChange={(e) => { importFlow(e.target.files?.[0]); e.target.value = ""; }} />
         </label>
         <button className="btn" disabled={gone} onClick={() => setWin({ kind: "new" })} title="Make a folder here to group flows"><Icon name="folder" />New folder</button>
         <button className="btn primary" disabled={gone} onClick={create}><Icon name="plus" />New flow</button>

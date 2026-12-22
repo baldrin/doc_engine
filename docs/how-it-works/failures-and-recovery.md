@@ -70,7 +70,7 @@ Opening the connection may take at most 30 seconds; after that the call counts a
 
 A streamed reply can also fail after it has begun. The gateway reports an overload or a server error part-way, the connection is lost while the reply is being read, the reply ends before any of it has arrived, or the reply ends without saying how it ended. Each of these counts as a gateway error, and the part of the reply that arrived is not used. A failure to get a gateway token counts as a gateway error too, because it says nothing about the call itself.
 
-**What the engine does.** It records the call, adds nothing to the ledger's output level, and returns the task to the queue at its old place with one attempt used. The task is not sent again at once: it waits 2 seconds before the second attempt and 10 seconds before the third (`worker.retry_delays_s`, configured default `[2, 10, 30]`; the last value is used for any further attempt). Other tasks are not held up while it waits. When the task has used `worker.max_transient_attempts` attempts, it fails, and the job fails with it.
+**What the engine does.** It records the call, adds nothing to the ledger's output level unless a streamed reply broke off after the gateway had reported its usage (that usage is then added), and returns the task to the queue at its old place with one attempt used. The task is not sent again at once: it waits 2 seconds before the second attempt and 10 seconds before the third (`worker.retry_delays_s`, configured default `[2, 10, 30]`; the last value is used for any further attempt). Other tasks are not held up while it waits. When the task has used `worker.max_transient_attempts` attempts, it fails, and the job fails with it.
 
 **What the user sees.** A line in the event feed that the step is retrying, with the wait and the error. If the attempts run out, the run fails with the step's name and "Gateway error", the HTTP status and the message.
 
@@ -166,7 +166,7 @@ The reaper treats a running task as abandoned when its lease has run out, when i
 
 A call whose job has already been cancelled or has failed is not returned to the queue. It is set to `cancelled` and is not sent again. A warm-up is the exception: it is still returned, because calls of other jobs may be waiting for it.
 
-**What the user sees.** A line in the event feed that a lost call was returned to the queue. The job continues after a delay of up to about `ledger.dead_worker_after_s` plus `ledger.reaper_interval_s`.
+**What the user sees.** A line in the event feed that a lost call was returned to the queue. The job continues after a delay of up to about `ledger.dead_worker_after_s` plus `ledger.reaper_interval_s` (35 seconds as configured) when another process was already running. A process that has just started, or has just got the database back, waits a further 15 seconds before it judges other workers by their heartbeat, so after a restart of the only process the delay is 45 to 50 seconds.
 
 The lost call is made again. If it had already completed at the gateway, its reply is lost and its tokens were used twice.
 
@@ -216,7 +216,7 @@ Everything the engine needs is in Postgres, so a restart loses no job.
 
 **A clean stop.** When the process is asked to stop, the worker cancels its calls in flight and returns their tasks to the queue at once, without using an attempt. A call whose job has already ended is set to `cancelled` instead, unless it is a warm-up. Their expected output is kept in the ledger's level, since the gateway may still charge for them. A reply that had arrived but was not yet recorded has been paid for: the worker allows up to 10 seconds to record such calls, so that their cost is kept. Their tasks have gone back to the queue all the same, and those calls are made again. The worker then removes itself from the `workers` table. A clean stop never fails a job for a call that was [returned too often](#a-worker-that-dies).
 
-**A hard stop.** When the process is killed, its tasks stay marked as running. They are recovered as described under [A worker that dies](#a-worker-that-dies), by another process or by the restarted one, after about `ledger.dead_worker_after_s`.
+**A hard stop.** When the process is killed, its tasks stay marked as running. They are recovered as described under [A worker that dies](#a-worker-that-dies), by another process after about `ledger.dead_worker_after_s`, or by the restarted one after that time and a further 15 to 20 seconds (45 to 50 seconds in all as configured).
 
 **The start.** The process applies the database schema, which is safe to repeat, and copies the model limits from the configuration into the `quota` table. The ledger's level is kept as last recorded and has drained by the clock in the meantime. The worker registers and starts asking for work. Jobs that were queued or running continue from the task they had reached: finished calls are not repeated, and steps are planned as before.
 

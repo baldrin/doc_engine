@@ -43,7 +43,7 @@ For developers whose programs run published flows.
 
 - [Running a flow from code](api/README.md): the model, and a complete run in three requests
 - [Reference](api/reference.md): every request, reply and error code
-- [Examples](api/examples.md): complete clients in Python and shell, and the two ready-made clients in the
+- [Examples](api/examples.md): complete clients in Python and shell, and the three ready-made programs in the
   repository's `client/` folder
 
 ### [How it works](how-it-works/README.md)

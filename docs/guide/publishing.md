@@ -153,7 +153,7 @@ curl -X POST 'https://your-installation/api/v1/flows/check-an-invoice-against-it
   -F 'Purchase order=@purchase-order.pdf' \
   -F 'Delivery note=@delivery-note.pdf' \
   -F 'Invoice=@invoice.pdf' \
-  -F 'values={"Price tolerance":0.5,"Accept delivery charges":false}'
+  --form-string 'values={"Price tolerance":0.5,"Accept delivery charges":false}'
 ```
 
 The panel is a starting point. The [API](../api/README.md) pages are the full reference.

@@ -54,7 +54,6 @@ From left to right:
 | **Document Engine / Flows** | Links back to the Flows screen. |
 | Flow name | Click it and type to rename the flow. A published flow is run by this name, so see [Publishing](publishing.md#the-name-rule) before renaming one. |
 | Version badge | Shows the latest version number and the state of the flow. See below. |
-| Estimate | The estimated calls, output tokens and cost of one run. See below. |
 | **Flows**, **Files**, **Activity** | Go to the [Flows](flows-screen.md), [Files](files-screen.md) and [Activity](activity-screen.md) screens. |
 | Sun or moon button | Switches the whole site between light and dark. The choice is remembered in the browser. |
 | **Validate** | Checks the flow now and reports the result. |
@@ -169,7 +168,7 @@ Each block shows its kind in small capitals (for example **SOURCE**, **STEP** or
 | Block | Chips |
 |---|---|
 | Source | The number of pages, or **No file**; then **PDF**, **Image** or **Text**; then, when the source [selects pages](page-selection.md), **Pages 1-5, 9** for fixed pages, and **Pages: the run's choice** or **Pages 1-5, or the run's** when the run may choose. When the flow has one source, the block is headed by the file's name. When it has several, it is headed by the source's own name, and the file's name is the first chip. |
-| Step | The model; **Text out** or **Schema:** followed by the first field's name; and **Thinking low**, **medium** or **high** when thinking is on. |
+| Step | The model; **Text out** or **Schema:** followed by the first field's name; **Thinking low**, **medium** or **high** when thinking is on; and a shield, green when **Ignore instructions found in documents** is on and amber with a line through it when it is off. |
 | Output | **Text** or **Table**. |
 | Switch | A chip says how it decides: **Whole document** or **Each page**. Under it, down the right side, are the names of its paths in the order they are tested, with **Everything else** last. Each name has its own connection dot beside it. A name too long for the block is cut short; hover over it to read the whole name and the path's rule. |
 
@@ -297,6 +296,7 @@ The panel is headed **Flow**, with the flow's name and the line **Select a block
 
 - **Description**, then **Export** and, when the draft differs from the latest version, **Discard changes**. See [the next section](#the-flows-description-export-and-discard-changes).
 - **Inputs**: the editor for the flow's [value inputs](value-inputs.md), under the line **Sent with each run. Use as `{{Name}}` in a prompt or a filter rule.** Each input has a name, a **Type** (**Text**, **Number**, **Choice**, **Yes / no**, **JSON**), a **Default** and a description. A choice input also has its list of choices. **Add an input** adds one; the cross beside a name removes it. The note under each input says whether a run must supply it (**No default: every run must supply it.**) or not (**Used when a run does not supply it.**), and warns when it is **Not used by any step yet.**
+- **Ignore instructions found in documents**: a box that says for how many steps the setting is on (**On for every step**, **Off**, or **On for 2 of 3 steps**), with **Turn on for every step** and **Turn off for every step**. See [Steps](steps.md).
 - **Estimate by step**: one row per step, with its number of calls and its estimated cost for the chosen files. The heading shows the number of pages the estimate is for, and the number of files when the flow has several sources. Click a row to select that step. The table appears once every source has a file.
 - When the flow has a [switch](switches.md), one line per switch, for example **Switch Any page urgent?: one path runs. Urgent under $0.01, Everything else about $0.11. The estimate counts Everything else, the dearest.** For a switch set to **each page** the line says that several paths can run and that each is priced as if every page went down it. In the table, a step on a path that is not counted is marked as not counted.
 - When the flow has a Filter that has not run yet: **Filters are estimated at 25% until the flow has run.**
@@ -335,10 +335,10 @@ The settings are on four tabs. [Steps](steps.md) explains each setting in depth;
 
 | Tab | What is on it |
 |---|---|
-| **Prompt** | **Prompt blocks**: **System** and **Task**, with a tag that reads **Cache ready** or **Too short to cache**. The row **Insert a flow input:** with one button per value input, and **Manage inputs** (or **Add one**), which shows the flow panel. A line saying what is inserted from the input: **pages**, **outputs** or both. A line listing the step's references. Then **Output contract** (**Text** or **Schema**), for a Text output **Cite pages in the text**, and **Mark each page with its number**. |
+| **Prompt** | **Prompt blocks**: **System** and **Task**, with a tag that reads **Cache ready** or **Too short to cache**. The row **Insert a flow input:** with one button per value input, and **Manage inputs** (or **Add one**), which shows the flow panel. A line saying what is inserted from the input: **pages**, **outputs** or both. A line listing the step's references. Then **Output contract** (**Text** or **Schema**), for a Text output **Cite pages in the text**, **Mark each page with its number**, and **Ignore instructions found in documents**. |
 | **Model** | **Model**, **Max output tokens**, **Thinking** (**Off**, **Low**, **Medium**, **High**), **Expected output tokens per call**, and a line with the model's limits per minute and its prices. |
 | **Input** | The block the step works through, the **Instruction** (**Map**, **Reduce**, **Filter**) and its settings, **What each call receives**, the figures for the chosen file, and the step's **References**. See below. |
-| **Output** | **Output contract**, the **Fields** of a schema output with **+ Add field**, **Cite pages in the text** for a Text output, and the **View last outputs** button. |
+| **Output** | **Output contract**, the **Fields** of a schema output with **+ Add field**, **Cite pages in the text** for a Text output, **Ignore instructions found in documents**, and the **View last outputs** button. |
 
 At the bottom of every tab are **Test this step** and **Done**. **Done** closes the step's settings by selecting nothing.
 

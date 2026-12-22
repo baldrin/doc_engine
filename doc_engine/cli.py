@@ -231,6 +231,11 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
             print(f'--document: this flow has no source named {", ".join(repr(k) for k in unknown)}. Its sources are: '
                   + ", ".join(flows.node_title(n) for n in flows.sources(flow["graph"])) + ".")
             return 1
+        # Keyed by source from here on, so that a name written in other capitals or punctuation is not accepted
+        # above and then passed over below, leaving that source to run on the bare id's file.
+        ids = {n["id"] for n in flows.sources(flow["graph"])}
+        by_key = {flows.name_key(flows.node_title(n)): n["id"] for n in flows.sources(flow["graph"])}
+        by_source = {(k if k in ids else by_key.get(flows.name_key(k), k)): v for k, v in by_source.items()}
         if sum(1 for d in args.document if "=" not in d) > 1:
             print("--document: give one id for every source, or \"Source name=ID\" for each source, not several bare ids.")
             return 1

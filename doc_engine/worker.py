@@ -516,7 +516,8 @@ class Worker:
             cur = await conn.execute("SELECT state, reservation_id FROM tasks WHERE task_id = %s FOR UPDATE", (tid,))
             now = await cur.fetchone()
             # A reply that arrived and could then not be recorded is stored as 'permanent' with the tokens it
-            # used (see _run). No other 'permanent', '429' or 'transient' result carries any.
+            # used (see _run), and a streamed reply that broke off is 'transient' with the usage reported by then.
+            # No other 'permanent', '429' or 'transient' result carries any.
             used = res.outcome in ("ok", "invalid", "empty", "refusal") or bool(res.output_tokens or res.counted_input)
             actual_out: float | None = float(res.output_tokens) if used else 0.0
             counted_in: float | None = float(res.counted_input) if used else 0.0

@@ -21,6 +21,7 @@ import argparse
 import csv
 import glob
 import http.client
+import io
 import json
 import mimetypes
 import os
@@ -64,7 +65,8 @@ class Engine:
 
     # ------------------------------------------------------------ plumbing
 
-    def _send(self, method: str, path: str, body: bytes | None = None, ctype: str | None = None) -> Any:
+    def _send(self, method: str, path: str, body: bytes | None = None, ctype: str | None = None,
+              timeout: float | None = None) -> Any:
         req = urllib.request.Request(self.url + path, data=body, method=method)
         req.add_header("Accept", "application/json")
         if ctype:
@@ -72,12 +74,14 @@ class Engine:
         if self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:
             raw = e.read()
             try:
                 d = json.loads(raw)
+                if not isinstance(d, dict):
+                    raise ValueError("not an object")
                 raise Refused(e.code, str(d.get("code") or ""), str(d.get("error") or d.get("detail") or raw[:300])) from None
             except ValueError:
                 text = raw.decode("utf-8", "replace").strip()
@@ -146,8 +150,10 @@ class Engine:
         data, ctype = self._form(fields, uploads)
         return self._send("POST", path, data, ctype)
 
-    def status(self, job_id: str) -> dict:
-        return self._send("GET", "/api/v1/jobs/" + urllib.parse.quote(str(job_id), safe=""))
+    def status(self, job_id: str, timeout: float | None = None) -> dict:
+        # A status is small and quick. A caller that is itself waiting gives a short timeout, so that a server
+        # which accepts the connection and then says nothing does not hold it for the long one uploads need.
+        return self._send("GET", "/api/v1/jobs/" + urllib.parse.quote(str(job_id), safe=""), timeout=timeout)
 
     def results(self, job_id: str) -> dict:
         return self._send("GET", "/api/v1/jobs/" + urllib.parse.quote(str(job_id), safe="") + "/results")
@@ -245,19 +251,31 @@ def parse_values(items: list[str]) -> dict[str, Any]:
     return dict(parse_pairs(items, "--value"))
 
 
+def write_file(path: Path, text: str) -> None:
+    """Writes a file by writing a new one beside it and putting that in its place. A link that already has the
+    name is then replaced, not followed: the text never lands in the file the link points at."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(tmp, "x", newline="", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def save_results(res: dict, folder: Path) -> list[Path]:
     """Writes results.json, one .md per output with text, one .csv per output with a table, and, when a flow
     returns several text outputs, all-sections.md with them joined in order."""
     folder.mkdir(parents=True, exist_ok=True)
     written = [folder / "results.json"]
-    written[0].write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_file(written[0], json.dumps(res, indent=2, ensure_ascii=False))
     # A flow may return its document as several outputs, one per section, in reading order. Putting them one
     # after another is the caller's job, and this is all it takes.
     parts = [f'# {o.get("name") or "Output"}\n\n{o["text"].strip()}' for o in res.get("outputs", [])
              if o.get("format") == "text" and (o.get("text") or "").strip()]
     if len(parts) > 1:
         p = folder / "all-sections.md"
-        p.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+        write_file(p, "\n\n".join(parts) + "\n")
         written.append(p)
     used = {"results", "all-sections"}          # two outputs with one name, or names that clean to the same, each get a file
     for o in res.get("outputs", []):
@@ -269,15 +287,16 @@ def save_results(res: dict, folder: Path) -> list[Path]:
         used.add(base.lower())
         if o.get("text"):
             p = folder / f"{base}.md"
-            p.write_text(o["text"], encoding="utf-8")
+            write_file(p, o["text"])
             written.append(p)
         t = o.get("table")
         if t and t.get("rows"):
             p = folder / f"{base}.csv"
-            with p.open("w", newline="", encoding="utf-8") as f:
-                w = csv.writer(f)
-                w.writerow([csv_cell(c) for c in t["columns"]])
-                w.writerows([csv_cell(r.get(c, "")) for c in t["columns"]] for r in t["rows"])
+            buf = io.StringIO(newline="")
+            w = csv.writer(buf)
+            w.writerow([csv_cell(c) for c in t["columns"]])
+            w.writerows([csv_cell(r.get(c, "")) for c in t["columns"]] for r in t["rows"])
+            write_file(p, buf.getvalue())
             written.append(p)
     return written
 

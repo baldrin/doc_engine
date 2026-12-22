@@ -144,8 +144,8 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 184 unit tests (one needs the mcp package and is skipped without it)
-python tests/e2e.py        # the end-to-end check: 205 checks against the fake gateway
+python -m pytest -q        # 198 unit tests (one needs the mcp package and is skipped without it)
+python tests/e2e.py        # the end-to-end check: 210 checks against the fake gateway
 ```
 
 The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and

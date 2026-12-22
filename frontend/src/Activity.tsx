@@ -23,11 +23,13 @@ export default function Activity() {
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = () => api<Job[]>("/api/jobs?limit=80").then(setJobs).catch(() => {});
+  const [jobsNote, setJobsNote] = useState<string | null>("Loading…");      // why the list is empty, until it has loaded once
+  const load = () => api<Job[]>("/api/jobs?limit=80").then((j) => { setJobs(j); setJobsNote(null); })
+    .catch((e) => setJobsNote((was) => (was === null ? null : `The jobs could not be loaded: ${e.message}`)));
   useEffect(() => {
     load();
-    api<Flow[]>("/api/flows").then((f) => { setFlows(f); setFlowId((c) => c || f[0]?.flow_id || ""); });
-    api<Doc[]>("/api/documents").then(setDocs);
+    api<Flow[]>("/api/flows").then((f) => { setFlows(f); setFlowId((c) => c || f[0]?.flow_id || ""); }).catch((e) => toast(e.message, true));
+    api<Doc[]>("/api/documents").then(setDocs).catch((e) => toast(e.message, true));
     // A stream that is refused is not reconnected by the browser, so it is opened again here.
     let es: EventSource | null = null, closed = false, again: number | undefined;
     const open = () => {
@@ -166,7 +168,7 @@ export default function Activity() {
                         </tr>
                       );
                     })}
-                    {!jobs.length ? <tr><td colSpan={12} style={{ color: "var(--muted)", padding: 20 }}>No jobs yet. Submit one on the right, or start a test run from a flow.</td></tr> : null}
+                    {!jobs.length ? <tr><td colSpan={12} style={{ color: "var(--muted)", padding: 20 }}>{jobsNote ?? "No jobs yet. Submit one on the right, or start a test run from a flow."}</td></tr> : null}
                   </tbody>
                 </table>
               </div>
