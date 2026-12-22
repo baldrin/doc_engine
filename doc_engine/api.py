@@ -46,12 +46,16 @@ def _json(o: Any) -> Any:
 
 
 def J(data: Any, status: int = 200) -> Response:
-    return Response(json.dumps(data, default=_json), status_code=status, media_type="application/json")
+    # Replies hold record text, names and dates of birth: a browser keeps no copy of them on disk.
+    return Response(json.dumps(data, default=_json), status_code=status, media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
 
 
 BLANK_GRAPH: dict = {"nodes": [], "edges": [], "inputs": []}       # a new flow starts empty
 MAX_JSON_BYTES = 20 * 1024 * 1024      # a request that is not a file upload; a large flow is well under 1 MB
 
+
+MAX_ESTIMATE_PAGES = 100_000           # the largest page count an estimate is worked out for
 
 MAX_FOLDERS = 500
 MAX_FOLDER_DEPTH = 8
@@ -668,7 +672,16 @@ def create_app(cfg: Section) -> FastAPI:
         flow_id = body.get("flow_id")
         # "pages" is one page count for every source, or {source node id: pages}.
         pages = body.get("pages") or 150
-        pages = {k: int(v) for k, v in pages.items()} if isinstance(pages, dict) else int(pages)
+        def page_count(v: Any) -> int:
+            # A page selection is worked out page by page, so a count with no limit could use all the memory.
+            try:
+                n = int(v)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("A page count must be a whole number.")
+            if not 0 <= n <= MAX_ESTIMATE_PAGES:
+                raise ValueError(f"A page count must be between 0 and {MAX_ESTIMATE_PAGES:,}.")
+            return n
+        pages = {k: page_count(v) for k, v in pages.items()} if isinstance(pages, dict) else page_count(pages)
         # "documents": {source node id: document id}. Images and text files carry their own tokens per page.
         chosen = {k: v for k, v in (body.get("documents") or {}).items() if v}
         page_tokens: dict[str, float] = {}
@@ -774,7 +787,7 @@ def create_app(cfg: Section) -> FastAPI:
 
     @app.post("/api/jobs")
     async def submit(request: Request) -> Response:
-        body = await request.json()
+        body = _object(await request.json())
         # With a graph (the builder's test run): that graph runs, labelled with a version only when it is
         # exactly that saved version. Without one (Activity): the published version runs, or the latest saved
         # version when the flow is not published, or the draft when no version has been saved.
@@ -803,8 +816,11 @@ def create_app(cfg: Section) -> FastAPI:
         # Pages: {"pages": {source id or name: "1-5, 9"}} for the sources whose author lets a run choose. Checked
         # here, against the flow and against each file's length, so a refused selection creates no job at all.
         planner.select_documents(graph, documents, flows.resolve_pages(graph, body.get("pages")))
-        n_int = int(body.get("count", 1))
-        n_bulk = int(body.get("bulk_count", 0))
+        try:
+            n_int = int(body.get("count", 1))
+            n_bulk = int(body.get("bulk_count", 0))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("count and bulk_count must be whole numbers.")
         if body.get("priority") == "bulk":
             n_int, n_bulk = 0, max(1, n_int)
         total = n_int + n_bulk

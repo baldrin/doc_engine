@@ -50,7 +50,7 @@ On the **Run** screen each of these appears as a line in the event feed, and the
 
 **What the engine does.** It records the call with the limit named in the message (output, input or queries). It returns the task to the queue at its old place and raises the task's rejection count. It does not use an attempt. It adds nothing to the ledger's output level. It pauses the model, for every worker in every process. The first pause lasts `ledger.hold_on_429_s` (configured default 1 second). If a call sent after that pause is rejected too, the next pause is twice as long, and so on up to `ledger.hold_on_429_max_s` (configured default 15 seconds): 1, 2, 4, 8, 15. The first call accepted after a pause puts it back to the start. So a brief rejection costs one short pause, and a gateway that keeps rejecting is left alone for longer each time.
 
-A call that is rejected `worker.max_rejections_per_call` times in a row (configured default 50) fails, and its job fails with it. Without this limit, a call the gateway will never accept would be sent again every second for ever, with everything behind it on that model waiting. Set the limit to 0 to turn it off.
+A call that is rejected `worker.max_rejections_per_call` times (configured default 50) fails, and its job fails with it. Without this limit, a call the gateway will never accept would be sent again every second for ever, with everything behind it on that model waiting. Set the limit to 0 to turn it off.
 
 **What the user sees.** A line in the event feed that the gateway rejected a call, with the limit and the length of the pause, and a higher rejection count for the run. The job keeps running. If the limit is reached, the run fails with the step's name, the number of rejections and the size of the call.
 

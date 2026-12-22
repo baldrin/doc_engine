@@ -97,7 +97,7 @@ Continue at [Check it before spending anything](#check-it-before-spending-anythi
    python -m doc_engine db init
    ```
 
-6. Install the sample material: seven sample flows and fourteen fictional sample files.
+6. Install the sample material: seven sample flows and fifteen fictional sample files.
 
    ```bash
    python -m doc_engine samples
@@ -194,7 +194,7 @@ To choose the address yourself, set `server.host` in the settings file, or the e
    `Patient record (short, 24 pages).pdf`. The [Run screen](../guide/run-screen.md) shows the job live.
    Expect it to finish with no rejections.
 
-The fourteen sample files are all fictional:
+The fifteen sample files are all fictional:
 
 | File | Pages | Used by |
 |---|---|---|
@@ -205,6 +205,7 @@ The fourteen sample files are all fictional:
 | `Purchase order.pdf`, `Delivery note.pdf`, `Invoice.pdf` | 2, 2 and 3 | **Check an invoice against its order** |
 | `Purchase order (text export).txt`, `Delivery note, page 1 (scan).png` | The same order as a text file, and its delivery note's first page as an image | No sample flow; they are there to try a text file and an image as a source |
 | `Prior authorization record (fictional).pdf` | 30 | **Medical record summary for prior authorization** and **Fax urgency** |
+| `Fax with a planted instruction.pdf` | 2 | **Fax urgency**, to try **Ignore instructions found in documents** on and off |
 | `Patient record with other pages.pdf` | 16 | **Medical record summary, screened** |
 | `Claim appeal letter.pdf`, `Claim denial notice.pdf` | 2 each | **Medical record summary, screened**, to see a run stop at its switch |
 

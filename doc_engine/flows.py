@@ -644,12 +644,14 @@ def rule_matches(rule: dict, data: dict | None) -> bool:
             except ValueError:
                 pass
         if not isinstance(opts, list):
-            opts = str(target or "").split(",")
+            opts = str("" if target is None else target).split(",")
         return v is not None and any(same(v, o) for o in opts)
     if op == "contains":
         if isinstance(v, list):
             return norm(target) in {norm(x) for x in v}
-        return v is not None and norm(target) in norm(v)
+        # The value as typed is looked for inside the text. "no" must be found in "There is no signature", so
+        # yes/no are made equal to true/false only when the whole field is that one word.
+        return v is not None and (str(target).strip().lower() in str(v).strip().lower() or norm(target) == norm(v))
     if op == "is_true":
         return v is True or norm(v) in ("true", "1")
     if op == "is_false":
@@ -734,6 +736,8 @@ def placeholders(text: Any) -> list[str]:
 
 
 def _rule_texts(rule: dict | None) -> list[str]:
+    if (rule or {}).get("op") in ("is_true", "is_false"):      # these compare with nothing: a value left behind is not used
+        return []
     v = (rule or {}).get("value")
     return [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
 

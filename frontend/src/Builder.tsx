@@ -173,7 +173,8 @@ function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     sub = per ? `${fmtInt(per.items_in)} → 1 item` : "many in, one out";
   } else if (ins === "filter") {
     title = "Filter";
-    const v = data?.rule?.value ? String(data.rule.value) : ruleText(data?.rule);
+    // The bare value says enough only for "equals". "is not letter" must not read as "letter".
+    const v = data?.rule?.value && (data.rule.op ?? "equals") === "equals" ? String(data.rule.value) : ruleText(data?.rule);
     const read = data?.read === "windows" ? ` · windows of ${data?.window ?? 1}` : data?.read === "all" ? " · all at once" : "";
     sub = (per ? `${v} · ${fmtInt(per.items_in)} → ${per.learned || !estimate?.assumed_filter_ratio ? "" : "~"}${fmtInt(per.items_kept)}` : v) + read;
   }
@@ -769,7 +770,7 @@ function DocPicker({ docs, value, onChange, onUploaded, label = "File" }: { docs
         </select>
         <label className="btn" style={{ flex: "0 0 auto" }}>
           <Icon name="upload" />{busy ? "Uploading…" : "Upload file"}
-          <input type="file" title="A PDF, an image or a text file" accept={UPLOAD_ACCEPT} className="sr" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+          <input type="file" title="A PDF, an image or a text file" accept={UPLOAD_ACCEPT} className="sr" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} />
         </label>
       </div>
     </div>
@@ -1683,9 +1684,11 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
       </div>
       <div className="estimate" style={{ alignSelf: "flex-start" }}>
         <Icon name="chart" color="var(--text-2)" /><span>This run:</span>
+        {est?.error ? <span>the estimate could not be worked out</span> : <>
         <strong>{est ? `${fmtInt(est.calls)} calls` : "…"}</strong><span className="dot">·</span>
         <strong>{est ? `~${fmtK(est.output_tokens)} output tokens` : "…"}</strong><span className="dot">·</span>
         <strong>{est ? costWords(est).lead : "…"}</strong>{est && costWords(est).tail ? <span>{costWords(est).tail}</span> : null}
+        </>}
         {est && Object.values(est.per_node || {}).some((p: any) => p?.selection) ? <><span className="dot">·</span><span>{fmtInt(est.pages)} selected pages</span></> : null}
       </div>
       {selectionProblems(est).map((m, i) => <p className="hint" key={i} style={{ color: "var(--warn-text)" }}>{m} This run would be refused.</p>)}

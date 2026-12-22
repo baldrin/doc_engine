@@ -61,7 +61,7 @@ The input of one call is the sum of:
 
 | Part | How it is estimated |
 |---|---|
-| The static prompt | The characters of the static prompt as it is sent, divided by 3.6, plus an allowance of 150 tokens. That is the step's **System** and **Task** texts, and the output contract (for a Schema output) or the rule for citing pages (for a Text output with **Cite pages in the text** on). |
+| The static prompt | The characters of the static prompt as it is sent, divided by 3.6, plus an allowance of 150 tokens. That is the step's **System** and **Task** texts, and the output contract (for a Schema output) or the rule for citing pages (for a Text output with **Cite pages in the text** on). With **Ignore instructions found in documents** on, the paragraph that says so comes last. |
 | Pages | The pages in one call, times the tokens per page of the file. A Map call holds one window of pages, a Filter call the pages of one item of the step before it (or of every kept item in the call, when the Filter reads in windows or all at once), and a Reduce step that reads pages directly holds all of them. |
 | Earlier outputs | The items in one call, times the output per call of the step they come from |
 | References | A source used as a reference: all its pages, times its tokens per page. A step used as a reference: all its outputs, times its output per call. |

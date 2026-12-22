@@ -71,8 +71,8 @@ python docengine_client.py run "Medical record summary" --file "Patient record=r
 
 - `--file "Input=path"` gives a file for one of the flow's inputs. Repeat it for a flow with several. In place
   of a path it takes the id of a file the engine already holds.
-- `--value "Name=value"` gives a value input. Repeat it for several. A value that reads as JSON (a number,
-  `true`, `false`, a list or an object) is sent as that; anything else is sent as text.
+- `--value "Name=value"` gives a value input. Repeat it for several. The value is sent as typed, and the
+  engine reads it as the input's own type (text, a number, yes or no, one of the choices, or JSON).
 - `--pages "1-5, 9"` sends only those pages of the file, for a file input that lets a caller choose its pages
   (`page_selection` is `caller` in `describe`). Write `10-` for page 10 to the end. For a flow with several
   file inputs, repeat it as `--pages "Input=1-5, 9"`. When a range runs past the end of the file, the engine

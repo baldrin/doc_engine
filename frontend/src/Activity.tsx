@@ -44,11 +44,13 @@ export default function Activity() {
     if (!flowId) return;
     let stale = false;
     setRuns(null);
+    // The file chosen for the flow before must not carry over: two flows often share a block id such as "source".
+    setDocBy({}); setSources([]); setNeeded([]);
     // The version that will run: the published one, else the latest saved one, else the draft.
     api<{ version: number | null; published: boolean; graph: Flow["graph"] }>(`/api/flows/${flowId}/runnable`).then((f) => {
       if (stale) return;
       setRuns({ version: f.version, published: f.published });
-      setSources(f.graph.nodes.filter((n) => n.type === "source").sort((a, b) => a.position.y - b.position.y)
+      setSources(f.graph.nodes.filter((n) => n.type === "source").sort((a, b) => (a.position?.y ?? 0) - (b.position?.y ?? 0))
         .map((n) => ({ id: n.id, title: n.data?.title || "File", hint: n.data?.default_document, data: n.data })));
       setTypedPages({});
       setNeeded(inputsFor(f.graph));

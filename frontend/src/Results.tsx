@@ -215,12 +215,13 @@ function Rendered({ text, c }: { text: string; c: CiteCtx }) {
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flush(); blocks.push(<hr key={k} />); return; }
     const h = line.match(/^(#{1,5})\s+(.*)$/);
     if (h) { flush(); blocks.push(h[1].length <= 2 ? <h2 key={k}>{inline(h[2], c, k)}</h2> : <h3 key={k}>{inline(h[2], c, k)}</h3>); return; }
-    const num = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const num = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
     const bul = line.match(/^\s*[-*•]\s+(.*)$/);
     if (num || bul) {
       if (list.length && ordered !== !!num) flushList();
       ordered = !!num;
-      list.push(<li key={k}>{inline((num || bul)![1], c, k)}</li>);
+      // The number the model wrote is kept: a blank line or a sub-item between two items starts a new list on screen.
+      list.push(num ? <li key={k} value={Number(num[1])}>{inline(num[2], c, k)}</li> : <li key={k}>{inline(bul![1], c, k)}</li>);
       return;
     }
     // A line that is only a short title, or only a label in capitals, reads as a heading.

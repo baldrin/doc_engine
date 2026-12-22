@@ -214,7 +214,7 @@ When several things are wrong with the values, the message lists all of them. Fi
 | `results_url` | string | Where the results will be |
 
 **Errors:** `400 invalid_request`, `400 invalid_values`, `400 invalid_pages`, `400 invalid_file`, `400 file_not_found`,
-`411 length_required`, `413 file_too_large`, `413 request_too_large`, `404 flow_not_found`,
+`411 length_required`, `413 file_too_large`, `413 request_too_large`, `404 flow_not_found`, `503 flow_not_runnable`,
 `404 flow_not_published`, `409 flow_name_ambiguous`.
 
 ## GET /api/v1/jobs/{job_id}
@@ -394,7 +394,7 @@ Each entry of `outputs`:
 | `format` | string | `text` or `table` |
 | `text` | string | The text of every item, joined by blank lines. For most flows this is the answer. |
 | `items` | array | The individual results that reached the output. See below. |
-| `table` | object | Present when the feeding step has a schema: `{ "columns": [...], "rows": [ {...} ] }` |
+| `table` | object | Present when the feeding step has a schema and the output has rows: `{ "columns": [...], "rows": [ {...} ] }`. A skipped output has no `table`. |
 | `skipped` | boolean | `true` when the output was not written because the step that feeds it did not run. Its `text` is empty and it has no items. |
 | `reason` | string | Present when `skipped` is `true`: why, in words, naming the switch and the path it took or the path no pages went to, or the Filter's rule and how many results it looked at |
 
@@ -537,7 +537,9 @@ one more field, named in the table.
 | 413 | `file_too_large` | A file is larger than 200 MB, or a form request is larger than 200 MB for each file input of the flow, plus 4 MB | Split the file |
 | 413 | `request_too_large` | A JSON body on the job-start address is larger than 2 MB, or another request that is not a file upload is larger than 20 MB | Send long content as a file |
 
-A reply with status `5xx` is a fault in the application, not in the request, and its body may not be JSON. Try
+| 503 | `flow_not_runnable` | The published flow cannot run on this installation as it is set up, for example because a model it uses was taken out of the settings | Trying again does not help. Tell whoever looks after the flow |
+
+Any other reply with status `5xx` is a fault in the application, not in the request, and its body may not be JSON. Try
 again later. A job id exists only in a `202` reply, so a request that failed this way has no job to poll.
 
 ## The internal API

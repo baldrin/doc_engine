@@ -96,7 +96,7 @@ python -m doc_engine db reset --yes
 | Action | What it does | What it prints |
 |---|---|---|
 | `init` | Creates the schema named by `postgres.schema` (or `DOC_ENGINE_PG_SCHEMA`) if one is named and missing. Applies `sql/001_schema.sql`: creates missing tables, adds new columns, and installs the current functions that admit and complete calls. Then copies each model's limits from the settings into the `quota` table, and removes the row of a model that is no longer in the settings once none of its calls are waiting or in flight. Keeps all other data. | `schema applied; model limits copied from the config:` and one line per model with its gateway name, ITPM, OTPM and output cap (the safety margin already applied). |
-| `check` | Looks for the fourteen tables the application needs, in the schema the connection works in. | `all tables present`, or `missing tables: ...` with exit code 1. |
+| `check` | Looks for the fifteen tables the application needs, in the schema the connection works in. | `all tables present`, or `missing tables: ...` with exit code 1. |
 | `reset` | Removes every Document Engine table and function. All flows, files, jobs and history are lost. | Without `--yes` it only prints `This deletes every flow, document, job and all history. Re-run with --yes to do it.` and exits with code 2. With `--yes`: ``all Document Engine tables removed. Run `python -m doc_engine db init` next.`` |
 
 **When to use it.** `init` once at installation and again after every pull. `check` to confirm an
@@ -108,7 +108,7 @@ installation. `reset` only to start again from nothing.
 python -m doc_engine samples [--force]
 ```
 
-Creates the seven sample flows and the fourteen fictional sample files, each one only if it is missing. The tables
+Creates the seven sample flows and the fifteen fictional sample files, each one only if it is missing. The tables
 must exist: without them it prints ``the database is not set up. Run `python -m doc_engine db init` first.``
 and exits with code 1.
 

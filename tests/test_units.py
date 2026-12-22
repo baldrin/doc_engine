@@ -932,7 +932,7 @@ def test_review5_results_table_lists_each_column_once_and_keeps_a_usable_page():
     fields = [{"name": "a", "type": "table", "columns": ["drug", "page"]}, {"name": "b", "type": "table", "columns": ["drug", "date", "page"]}]
     t = _table([{"pages": [4, 5], "output_data": {"a": [{"drug": "x", "page": 5}, {"drug": "y", "page": None}], "b": [{"drug": "z", "date": "d", "page": "unknown"}]}}], fields)
     assert t["columns"] == ["page", "drug", "date"]
-    assert [r["page"] for r in t["rows"]] == [5, "pp. 4-5", "pp. 4-5"] or [str(r["page"]) for r in t["rows"]][0] == "5"
+    assert [r["page"] for r in t["rows"]] == [5, "4-5", "4-5"]
     assert all(any(c.isdigit() for c in str(r["page"])) for r in t["rows"])
 
 
@@ -1074,3 +1074,42 @@ def test_a_step_is_told_to_ignore_instructions_in_documents_only_when_its_settin
     name, pages = SHORT_DOCS["doc_sample_planted_fax"]
     text = blocks_to_text(pages())
     assert name == "Fax with a planted instruction.pdf" and PLANTED_LINE in text and "Priority" in text and len(pages()) == 2
+
+
+def test_review6_contains_finds_yes_and_no_inside_longer_text():
+    m = flows.rule_matches
+    assert m({"field": "r", "op": "contains", "value": "no"}, {"r": "There is no signature"})
+    assert m({"field": "r", "op": "contains", "value": "yes"}, {"r": "yes, urgent"})
+    assert not m({"field": "r", "op": "contains", "value": "false"}, {"r": "Nothing here"})
+    # one word on each side: yes and true, no and false stay equal
+    assert m({"field": "r", "op": "contains", "value": "yes"}, {"r": True})
+    assert m({"field": "r", "op": "contains", "value": "no"}, {"r": "false"})
+    assert m({"field": "r", "op": "contains", "value": "b"}, {"r": ["a", "B"]})
+    assert not m({"field": "r", "op": "contains", "value": "x"}, {"r": None})
+
+
+def test_review6_in_with_the_number_zero_matches_zero():
+    assert flows.rule_matches({"field": "n", "op": "in", "value": 0}, {"n": 0})
+    assert not flows.rule_matches({"field": "n", "op": "in", "value": 0}, {"n": 1})
+    assert not flows.rule_matches({"field": "n", "op": "in", "value": None}, {"n": 0})
+
+
+def test_review6_a_value_left_behind_an_is_true_rule_is_not_a_use_of_an_input():
+    assert flows._rule_texts({"field": "f", "op": "is_true", "value": "{{Category}}"}) == []
+    assert flows._rule_texts({"field": "f", "op": "equals", "value": "{{Category}}"}) == ["{{Category}}"]
+
+
+def test_review6_the_client_takes_the_line_break_off_a_token_and_never_repeats_a_bad_one():
+    import sys
+    sys.path.insert(0, str(ROOT / "client"))
+    from docengine_client import Engine
+    assert Engine("http://x", "tok\r\n").token == "tok"
+    assert Engine("http://x", "  ").token is None
+    with pytest.raises(ValueError) as e:
+        Engine("http://x", "to\nk-SECRET")
+    assert "SECRET" not in str(e.value)
+
+
+def test_review6_json_replies_tell_the_browser_to_keep_no_copy():
+    from doc_engine.api import J
+    assert J({"a": 1}).headers["cache-control"] == "no-store"

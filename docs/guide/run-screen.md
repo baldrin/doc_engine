@@ -223,7 +223,7 @@ A reference that names more than 10 pages in one range, such as `[pp. 1-138]`, p
 
 **Beside another run of the same file** compares this run with another finished run that read the same file. Choose the other run from the list. It shows the headline figures of both runs side by side, the pages the outputs refer to in one run and not in the other (when a run sent only [some pages](page-selection.md) of the file, out of the pages sent to either run), and a table with one row per step: its references, its output tokens and the pages only one run refers to. A page that a step reading the pages refers to in one run only was read differently; a page the reading steps agree on and a writing step refers to in one run only was left out when writing. Neither says which run is right. When the two runs did not run the same steps and settings, a note says so.
 
-Below them are four lists:
+Below them are five lists:
 
 | List | What it holds |
 |---|---|

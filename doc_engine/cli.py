@@ -246,7 +246,8 @@ async def cmd_load(cfg: Section, args: argparse.Namespace) -> int:
             print(f"{e}\nGive values as --value \"Name=value\".")
             return 1
         # A flow that cannot run is refused here, before a worker is started for it.
-        cannot = [p["message"] for p in flows.validate(flow["graph"], list(cfg.models)) if p["level"] == "error"]
+        cannot = [p["message"] for p in flows.validate(flow["graph"], list(cfg.models), int(cfg.worker.get("max_value_chars", 20000)))
+                  if p["level"] == "error"]
         if cannot:
             print("this flow cannot run:\n  " + "\n  ".join(cannot))
             return 1
@@ -392,7 +393,8 @@ async def cmd_export(cfg: Section, args: argparse.Namespace) -> int:
         for table in ("jobs", "job_steps", "tasks", "calls", "events", "reservations"):
             cols = "*" if table not in ("jobs",) else \
                 "job_id, flow_id, flow_name, flow_version, document_name, pages, priority, state, label, error, submitted_at, started_at, finished_at"
-            rows = await db.fetch(f"SELECT {cols} FROM {table} WHERE job_id = %s", (args.job,))
+            order = {"events": " ORDER BY event_id", "calls": " ORDER BY call_id", "tasks": " ORDER BY task_id"}.get(table, "")
+            rows = await db.fetch(f"SELECT {cols} FROM {table} WHERE job_id = %s{order}", (args.job,))
             with (out / f"{table}.csv").open("w", newline="") as f:
                 if rows:
                     w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))

@@ -526,7 +526,7 @@ def main() -> int:
             res = a.http.get(f"/api/v1/jobs/{jid}/results")
             check(st["status"] == "done" and res.status_code == 200 and res.json()["outputs"],
                   "status ends at done and results are returned", f"{st.get('status')} {res.status_code}")
-            check(early.status_code == 409 or early_state == "done",
+            check(early.status_code == 409 or (early.status_code == 200 and early.json().get("status") == "done"),
                   "results asked for early answer 409 until the job is done", f"{early.status_code}, job then {early_state}")
         # What a flow says comes back is what comes back: the description of each output and the example reply are
         # held against the real results of a job, for a flow with a text output and one with a table.
@@ -626,6 +626,9 @@ def main() -> int:
         check(any("needs a schema output" in p["message"] and p["node_id"] == "switch" for p in probs),
               "a switch after a step with a text output is reported at the switch", str(probs)[:300])
         est = a.http.post("/api/estimate", json={"graph": switch_graph(), "pages": 2}).json()
+        huge = a.http.post("/api/estimate", json={"graph": switch_graph(), "pages": 5_000_000_000})
+        check(huge.status_code == 400 and "page count" in huge.text, "an estimate for an absurd page count is refused",
+              f"{huge.status_code} {huge.text[:120]}")
         per = est.get("per_node", {})
         listed = est.get("switches") or [{}]
         check(len(listed) == 1 and est["calls"] == sum(per[n]["calls"] for n in ("first", "decide", "join")) + 1

@@ -139,13 +139,13 @@ The modules of `doc_engine/`:
 | `medical_summary_flow.py` | The sample flow **Medical record summary for prior authorization** |
 | `fax_urgency_flow.py` | The sample flow **Fax urgency** |
 | `screened_summary_flow.py` | The sample flow **Medical record summary, screened**: a classifying pass, a switch and a Filter in front of the summary, and a table of every page as classified |
-| `sample_pa_record.py` | Generates the fictional prior authorization record those two flows run on |
+| `sample_pa_record.py` | Generates the fictional prior authorization record that **Medical record summary for prior authorization** and **Fax urgency** run on |
 
 ## Tests
 
 ```bash
-python -m pytest -q        # 178 unit tests
-python tests/e2e.py        # the end-to-end check: 204 checks against the fake gateway
+python -m pytest -q        # 184 unit tests (one needs the mcp package and is skipped without it)
+python tests/e2e.py        # the end-to-end check: 205 checks against the fake gateway
 ```
 
 The end-to-end check needs a reachable Postgres and takes a few minutes. It starts its own fake gateway and

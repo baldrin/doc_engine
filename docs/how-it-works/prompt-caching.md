@@ -22,7 +22,7 @@ A request for a step has two parts.
 
 | Part | Contents | Cached |
 |---|---|---|
-| The static prompt | The step's **System** text, its **Task** text, and the output contract (the schema the reply must match) or the rule for citing pages | Yes, when long enough. The cache marker sits at its end. |
+| The static prompt | The step's **System** text, its **Task** text, and the output contract (the schema the reply must match) or the rule for citing pages. With **Ignore instructions found in documents** on, the paragraph that says so comes last. | Yes, when long enough. The cache marker sits at its end. |
 | The rest | The step's references, then the window of pages or the earlier outputs, then a short closing text that says which pages these are | No |
 
 The static prompt is identical for every call of the step, and for its warm-up, so they all share one cache entry.

@@ -39,11 +39,12 @@ given use.
 
 | Limit | Value | Set by | What happens beyond it |
 |---|---|---|---|
+| Page count an estimate is asked for | 100,000 | Fixed in the code | The estimate is refused: `A page count must be between 0 and 100,000.` Runs are not affected. |
 | Blocks in one flow | 500 | Fixed in the code | The flow is not saved, estimated or run: `The flow has N blocks and M connections. The most a flow can have is 500 blocks and 2000 connections.` |
 | Connections in one flow | 2,000 | Fixed in the code | The same message. |
 | **Max output tokens** of a step | 128,000 | Fixed in the code | The flow cannot be saved as a version, published or run: `<step> has Max output tokens above 128,000, the most a step can ask for.` |
 | Lines into a [switch](../guide/switches.md) | One, from a step with a schema output | Fixed in the code | The flow cannot be saved as a version, published or run: `<switch> has 2 lines in. A switch takes one, from the step whose result it tests. Remove the others.` |
-| Paths of a switch | At least one named path, and as many as are needed. Every switch also has a last path, **Everything else** | Fixed in the code | A switch with no path is reported: `<switch> needs at least one path. Add a path with a name and a rule.` A line that names no path of the switch is reported: `The line from <switch> to <step> does not say which path it leaves by. It must be one of: <the path names>.` |
+| Paths of a switch | At least one named path, and at most 300. Every switch also has a last path, **Everything else** | Fixed in the code | A switch with no path is reported: `<switch> needs at least one path. Add a path with a name and a rule.` A line that names no path of the switch is reported: `The line from <switch> to <step> does not say which path it leaves by. It must be one of: <the path names>.` |
 | Rules in a path of a switch | One | Fixed in the code | See [What is not built](#what-is-not-built). |
 | Pages per call of the step before a switch set to **each page** | One | Fixed in the code | The flow cannot be saved as a version, published or run: `<switch> sorts each page, so <step>, the step that decides, must read one page per call.` |
 | Length of the pages written for a source, or sent with a run ([page selection](../guide/page-selection.md)) | 2,000 characters | Fixed in the code | The pages are refused: `The pages are N characters long. The most that can be written is 2,000.` |
@@ -69,7 +70,7 @@ given use.
 | Size of one request to the gateway | 16 MB | `gateway.max_request_mb` | The request is not sent. The call fails with `request is N MB; the limit is 16 MB. Use a smaller window.` and the job fails. |
 | Duration of one call | 600 seconds | `gateway.request_timeout_s` | The call counts as a timeout and is tried again. |
 | Attempts per call for timeouts, gateway errors and replies that do not match their schema | 3 | `worker.max_transient_attempts` | The job fails. Rejections (429) never count. |
-| Rejections (429) of one call in a row | 50 | `worker.max_rejections_per_call` | The call fails, and its job with it. `0` means no limit. |
+| Rejections (429) of one call | 50 | `worker.max_rejections_per_call` | The call fails, and its job with it. `0` means no limit. |
 | Calls in flight per process | 128 | `worker.concurrency` | Further calls wait, even if the quota has room. |
 | HTTP connections to the gateway per process | 512 | `gateway.max_connections` | Must exceed `worker.concurrency`. |
 | Database connections per process | 16 | `postgres.pool_size` | Further database work waits for a free connection. |
@@ -255,6 +256,7 @@ against the [fake gateway](fake-gateway.md), which shows that the code runs and 
 ## See also
 
 - [The fake gateway](fake-gateway.md): what the stand-in imitates and why it proves nothing about the real one.
-- [Deploying to Databricks Apps](databricks.md): the hosted deployment, and what to check on a new workspace.- [Troubleshooting](troubleshooting.md): the messages a reader sees when a limit is reached.
+- [Deploying to Databricks Apps](databricks.md): the hosted deployment, and what to check on a new workspace.
+- [Troubleshooting](troubleshooting.md): the messages a reader sees when a limit is reached.
 - [Settings reference](settings.md): the settings behind the limits that can be changed.
 - [File types](../guide/file-types.md): what each kind of file becomes when uploaded.

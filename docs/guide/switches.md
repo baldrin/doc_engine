@@ -266,7 +266,7 @@ One installed sample flow uses a switch as well:
 
 ## What a switch is not
 
-- It has as many paths as are needed, and it can sort each page. But each path holds one rule. Two rules joined by "and" or "or" are not available. Until they are, let the step before the switch work the answer out and give it as one field.
+- It can have up to 300 paths, and it can sort each page. But each path holds one rule. Two rules joined by "and" or "or" are not available. Until they are, let the step before the switch work the answer out and give it as one field.
 - A step cannot take lines from two paths. Paths join again by [reference](several-files.md#references).
 - Sorting each page needs a deciding step that reads one page per call. A step that reads several pages per call gives one answer for all of them, so its pages cannot be sorted one by one.
 - Set to **whole document**, it decides for whole steps. It cannot stop a step part of the way through its pages.

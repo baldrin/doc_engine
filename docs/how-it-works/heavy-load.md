@@ -150,7 +150,7 @@ Measured on the real gateway, November 2026: a single 150-page job, and ten such
 When the gateway rejects a call with HTTP 429, the engine treats it as information about the quota, not as a failure of the task.
 
 1. **The call is recorded** with outcome `429` and the limit the message names: output, input or queries.
-2. **The task returns to the queue**, at its old place. Its rejection count goes up. **No attempt is used.** Only a call rejected `worker.max_rejections_per_call` times in a row (configured default 50) fails, so that a call the gateway will never accept cannot block the model for ever.
+2. **The task returns to the queue**, at its old place. Its rejection count goes up. **No attempt is used.** Only a call rejected `worker.max_rejections_per_call` times (configured default 50) fails, so that a call the gateway will never accept cannot block the model for ever.
 3. **Nothing is added to the ledger's output level**, because a rejected call produced no output. Its input estimate is removed.
 4. **The model is paused for every worker.** The pause is written on the model's quota row. The first pause lasts `ledger.hold_on_429_s` (configured default 1 second). If a call sent after that pause is rejected too, the next pause is twice as long, and so on up to `ledger.hold_on_429_max_s` (configured default 15 seconds): 1, 2, 4, 8, 15. The first call accepted after a pause puts it back to the start. Every dispatcher in every process gets the answer "held" for that model until the pause ends. Other models are not affected, and calls already in flight continue.
 5. **After the pause**, admission resumes with the head of the queue, under the usual test.

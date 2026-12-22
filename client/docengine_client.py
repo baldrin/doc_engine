@@ -55,6 +55,11 @@ class Refused(Exception):
 
 class Engine:
     def __init__(self, url: str, token: str | None = None, timeout: float = 600) -> None:
+        # A token read from a file often ends in a line break, which cannot be sent. It is taken off here, and a
+        # token that still holds one is refused in words that do not repeat it.
+        token = (token or "").strip() or None
+        if token and any(ord(c) < 32 or ord(c) == 127 for c in token):
+            raise ValueError("The token holds a line break or another control character. Check DOC_ENGINE_TOKEN.")
         self.url, self.token, self.timeout = url.rstrip("/"), token, timeout
 
     # ------------------------------------------------------------ plumbing
@@ -142,13 +147,13 @@ class Engine:
         return self._send("POST", path, data, ctype)
 
     def status(self, job_id: str) -> dict:
-        return self._send("GET", f"/api/v1/jobs/{job_id}")
+        return self._send("GET", "/api/v1/jobs/" + urllib.parse.quote(str(job_id), safe=""))
 
     def results(self, job_id: str) -> dict:
-        return self._send("GET", f"/api/v1/jobs/{job_id}/results")
+        return self._send("GET", "/api/v1/jobs/" + urllib.parse.quote(str(job_id), safe="") + "/results")
 
     def cancel(self, job_id: str) -> dict:
-        return self._send("POST", f"/api/v1/jobs/{job_id}/cancel", b"")
+        return self._send("POST", "/api/v1/jobs/" + urllib.parse.quote(str(job_id), safe="") + "/cancel", b"")
 
     def wait(self, job_id: str, every: float = 2.0, on_status: Any = None) -> dict:
         """Polls until the job has ended and returns its last status."""
@@ -546,7 +551,11 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--out", help="folder to write the results into")
 
     args = ap.parse_args(argv)
-    eng = Engine(args.url, os.environ.get("DOC_ENGINE_TOKEN") or None)
+    try:
+        eng = Engine(args.url, os.environ.get("DOC_ENGINE_TOKEN") or None)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
     try:
         return {"flows": cmd_flows, "describe": cmd_describe, "run": cmd_run, "batch": cmd_batch,
                 "status": cmd_status, "results": cmd_results, "cancel": cmd_cancel}[args.cmd](eng, args)

@@ -282,7 +282,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
         f, graph = await published(flow)
         # A published flow that this deployment can no longer run (its model was taken out of the settings, say)
         # is the server's fault, not the caller's, and is said so.
-        broken = [p["message"] for p in flows.validate(graph, list(cfg.models)) if p["level"] == "error"]
+        broken = [p["message"] for p in flows.validate(graph, list(cfg.models), int(cfg.worker.get("max_value_chars", 20000)))
+                  if p["level"] == "error"]
         if broken:
             raise ApiError(503, "flow_not_runnable", "This flow cannot run on this deployment as it is set up: "
                            + broken[0] + " Tell whoever looks after the flow.")
@@ -377,7 +378,8 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                 elif k == "pages":
                     take_pages(v)
                 elif k in ("priority", "label"):
-                    opts[k] = str(v)
+                    if v is not None:            # null means "not given": the default applies
+                        opts[k] = str(v)
                 else:
                     raise bad(f'Unknown field "{k}".')
 

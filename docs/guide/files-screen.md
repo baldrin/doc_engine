@@ -134,7 +134,7 @@ Sample files have no **Remove** button and cannot be removed.
 
 ## The sample files
 
-Fourteen fictional files are installed with Document Engine. Every name, date and value in them is invented.
+Fifteen fictional files are installed with Document Engine. Every name, date and value in them is invented.
 
 | File | Type | Pages | Used by |
 |---|---|---|---|

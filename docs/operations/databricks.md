@@ -135,7 +135,7 @@ On every start, in this order:
    and complete calls. It keeps existing data.
 2. Copies each model's limits from the settings into the `quota` table. The ledger's running state is kept. A
    model that was taken out of the settings is removed once none of its calls are waiting or in flight.
-3. If the database holds no flows and no files, creates the seven sample flows and the fourteen sample files. This
+3. If the database holds no flows and no files, creates the seven sample flows and the fifteen sample files. This
    takes a few seconds. The sample flows are created already published, so the
    [public endpoint](../api/README.md) has something to call from the start.
 4. Starts the worker inside the process, unless `worker.enabled` is `false`.

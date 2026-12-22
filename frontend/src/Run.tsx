@@ -774,7 +774,7 @@ function RunInner({ jobId }: { jobId: string }) {
     }
   }, [quota]); // eslint-disable-line
 
-  const rfNodes = useMemo(() => (job?.graph?.nodes || []).map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data || {}, draggable: false, selectable: false })), [job]);
+  const rfNodes = useMemo(() => (job?.graph?.nodes || []).map((n) => ({ id: n.id, type: n.type, position: Number.isFinite(n.position?.x) && Number.isFinite(n.position?.y) ? n.position : { x: 0, y: 0 }, data: n.data || {}, draggable: false, selectable: false })), [job]);
   const rfEdges = useMemo(() => (job?.graph?.edges || []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.data?.exit || null, type: "run", data: e.data || {} })), [job]);
   const { tested, exits } = useMemo(() => {
     const switches = (job?.graph?.nodes || []).filter((n) => n.type === "switch");

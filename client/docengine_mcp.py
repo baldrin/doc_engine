@@ -281,7 +281,7 @@ def main() -> int:
         tools = Tools(Engine(os.environ.get("DOC_ENGINE_URL") or "http://localhost:8000", os.environ.get("DOC_ENGINE_TOKEN") or None),
                       os.environ.get("DOC_ENGINE_MCP_ROOT") or None)
         server = build(tools)
-    except Problem as e:
+    except (Problem, ValueError) as e:
         print(e, file=sys.stderr)              # standard output carries the protocol; anything else goes here
         return 2
     except ModuleNotFoundError as e:

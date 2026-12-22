@@ -107,7 +107,7 @@ Lines in **Live events** that matter to operations:
 | `Scheduler · <model> paused after a rejection, N tasks waiting` | Admission for the model is paused after a rejection while calls of this job wait. |
 | `<step> · warm-up failed, continuing without the cache` | A warm-up call failed. The step runs without the prompt cache; the job is not affected otherwise. |
 | `<step> · a lost call was returned to the queue` | A worker stopped, or a call outlived its lease, and the call was recovered. |
-| `<step> · this call was returned to the queue N times because the worker sending it stopped each time. It was not sent again.` | The same call was lost more than `ledger.max_recoveries_per_call` times. The job fails. |
+| `<step> · this call was lost N times (returned to the queue N-1 times) because the worker sending it stopped each time. It was not sent again.` | The same call was lost more than `ledger.max_recoveries_per_call` times. The job fails. |
 | `<step> · ... · cut off at max output` | A reply reached the step's maximum output and was truncated. |
 | `Run failed · <step>: <reason>` | The job failed. The reason is the same text as the job's error. See [Troubleshooting](troubleshooting.md#a-job-failed). |
 

@@ -26,7 +26,7 @@ The builder opens when you choose **New flow** or **Import**, or open a flow, on
 | Right-hand panel | Right | The settings of whatever is selected, or of the flow when nothing is. |
 | Problems bar | Under the canvas | What stops the flow from running, and the zoom controls. |
 
-A flow is made of three kinds of block. A **source** stands for one file. A **step** makes model calls. An **output** collects what a step produces. Blocks are joined by connections, and the connection into a step carries its [instruction](instructions.md): Map, Reduce or Filter.
+A flow is made of four kinds of block. A **source** stands for one file. A **step** makes model calls. A **switch** sends what a step produced down one of its named paths. An **output** collects what a step produces. Blocks are joined by connections, and the connection into a step carries its [instruction](instructions.md): Map, Reduce or Filter.
 
 > **Screenshot to add:** `images/builder-overview.png`. The whole builder with the sample flow "Medical record summary" open and nothing selected: top bar with the name and buttons, library on the left, canvas with seven blocks and labelled connections, the minimap, the right-hand flow panel with the Description box, the Export button and the Inputs section, and the bar under the canvas reading "No problems. This flow can run."
 
@@ -406,7 +406,7 @@ The bar under the canvas says whether the flow can run.
 - **This flow can run.** followed by a number of warnings means the flow runs, but something deserves a look. Clicking the bar opens the list.
 - Otherwise the bar shows the number of problems and the first message. With one problem, clicking the bar goes straight to it. With several, clicking opens the list over the canvas; click a problem to go to it. Going to a problem selects the block, centres the view on it, and opens the **Input** tab when the problem is on a connection, or the **Prompt** tab otherwise.
 
-Problems stop **Test run**, **Save version** and **Publish**. The list can also hold warnings, shown with a fainter sign; warnings do not stop a run. The two warnings are a step that **goes nowhere** (it is not connected to a step or an output) and a value input that **is not used by any step**. [Test this step](steps.md#test-this-step) asks less: only the part of the flow it runs must be free of problems.
+Problems stop **Test run**, **Save version** and **Publish**. The list can also hold warnings, shown with a fainter sign; warnings do not stop a run. The four warnings are a step that **goes nowhere** (it is not connected to a step or an output), a switch that goes nowhere, a value input that **is not used by any step**, and steps that are not told to [ignore instructions found in documents](steps.md). [Test this step](steps.md#test-this-step) asks less: only the part of the flow it runs must be free of problems.
 
 What the builder checks:
 

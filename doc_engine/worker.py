@@ -584,7 +584,7 @@ class Worker:
             else:
                 err = _err(res)
                 if res.outcome == "429":
-                    err = (f"The gateway rejected this call {task['rejections'] + 1} times in a row"
+                    err = (f"The gateway rejected this call {task['rejections'] + 1} times"
                            f"{' (' + res.limit_type + ' limit)' if res.limit_type else ''}. The call may be larger than "
                            f"the model allows per minute (it sends about {round(task['input_estimate']):,} input tokens), "
                            f"or other work is using the model's quota.")
