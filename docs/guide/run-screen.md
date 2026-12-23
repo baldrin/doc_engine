@@ -61,7 +61,8 @@ always shows the same thing.
 The second number of **Calls done** grows during the run. Document Engine plans a step only when the step
 before it has finished, because how much work a step has can depend on the earlier result: a
 [Filter](instructions.md) does not know how many pages it keeps until they have been classified. So the total
-starts with the first steps and rises as later ones are planned. Calls that warm the prompt cache are included.
+starts with the first steps and rises as later ones are planned. Calls that warm the prompt cache are not counted,
+here or on the Activity screen: both count the calls that do the flow's work.
 
 Directly under the top bar, a thin line across the screen shows the same progress as a bar. It is green when
 the run is complete and red when it failed or was cancelled.
@@ -214,7 +215,7 @@ Four figures head the dialog:
 
 | Figure | Meaning |
 |---|---|
-| **page references sound** | The share of page references that are sound, with the counts, for example **212 of 214**. A reference is sound when the page exists and was among the pages the call that wrote it was given. For a file handed to the step whole as a [reference](several-files.md#references), any page of that file counts. References are counted in text replies, in the bracketed forms the [Results screen](results-screen.md#page-references) recognizes, and in schema replies, in fields named `page` or `pages`. |
+| **page references sound** | The share of page references that are sound, with the counts, for example **212 of 214**. A reference is sound when the page exists and was among the pages the call that wrote it was given. For a file handed to the step whole as a [reference](several-files.md#references), any page of that file counts. References are counted in text replies, in the bracketed forms the [Results screen](results-screen.md#page-references) recognizes, and also where a page is written without square brackets: in round brackets or in running text ("(p. 22)", "see page 17"), and as bare numbers in the last cell of a table row. Those are counted and judged like the others, though the Results screen does not turn them into buttons. References are also counted in schema replies, in fields named `page` or `pages`. |
 | **pages nothing refers to** | How many pages of the run's files no output refers to, out of all their pages. Only the steps connected to an output block count, because those are what a reader sees. |
 | **lines without a reference** | How many lines of the text outputs state something and carry no page reference. Headings, table rules and short lines are not counted, and only steps with **Cite pages in the text** on are looked at. Under the figure is a second count: how many more lines **say nothing was found**. Those are counted apart and are not part of the first figure. |
 | **calls sent again** | How many calls had to be sent more than once, with the number of replies that were cut off (at the output limit or at the model's context window) and the number of calls that failed. |

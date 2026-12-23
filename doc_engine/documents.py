@@ -275,15 +275,22 @@ async def read_part(part: Any, name: str = "the file", limit: int = MAX_FILE_BYT
     return data
 
 
+# Reading a large PDF, or decoding and resizing a large image, takes seconds of processor time. It is done on
+# another thread, so the process (which also sends and records the model calls) keeps running meanwhile, and
+# only a few at a time, so a burst of uploads cannot take every processor and several copies of every file.
+_PREPARING = asyncio.Semaphore(3)
+
+
 async def store_document(db: Db, name: str, data: bytes, is_sample: bool = False,
                          document_id: str | None = None, cfg: Any = None, via_api: bool = False) -> dict[str, Any]:
     """Stores a file and returns its row. The same content under the same name is stored once: the row
     already held comes back with "reused": True. `via_api` marks a file a caller sent with a job, which
     the builder's file pickers leave out."""
     opts = (cfg or {}).get("documents") or {}
-    doc = prepare(name, data, image_max_px=int(opts.get("image_max_px", 1568)),
-                  text_page_chars=int(opts.get("text_page_chars", 3000)))
-    sha = hashlib.sha256(data).hexdigest()               # of the file as uploaded
+    async with _PREPARING:
+        doc = await asyncio.to_thread(prepare, name, data, image_max_px=int(opts.get("image_max_px", 1568)),
+                                      text_page_chars=int(opts.get("text_page_chars", 3000)))
+        sha = await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())      # of the file as uploaded
     existing = await db.fetchone(f"SELECT {DOC_COLUMNS}, via_api FROM documents WHERE sha256 = %s AND name = %s", (sha, name))
     if existing and document_id is None:
         if existing.pop("via_api") and not via_api:
@@ -435,6 +442,15 @@ class DocumentCache:
 
     async def page_view(self, document_id: str, page: int) -> tuple[bytes, str]:
         """One page for a person to look at: (bytes, media type)."""
+        out = await self._page_view(document_id, page)
+        # Asked after the page is built, every time: this process may hold a file that was removed through
+        # another instance, or one loaded in the very moment it was removed here. A removed file is not shown.
+        if await self.db.fetchone("SELECT 1 AS there FROM documents WHERE document_id = %s", (document_id,)) is None:
+            self.forget(document_id)
+            raise KeyError(f"document {document_id} not found")
+        return out
+
+    async def _page_view(self, document_id: str, page: int) -> tuple[bytes, str]:
         d = await self._doc(document_id)
         if d["kind"] == "image":
             if page != 1:

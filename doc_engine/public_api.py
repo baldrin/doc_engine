@@ -127,7 +127,30 @@ def results_example(c: dict, graph: dict | None = None) -> dict:
             "files": [{"input": f["name"], "file_id": "doc_…", "name": "…", "kind": "pdf", "pages": 1, "pages_sent": 1,
                        "selected_pages": None, "notes": []} for f in c["files"]],
             "values": {v["name"]: (v["default"] if v["default"] is not None else _example_input(v)) for v in c["values"]},
-            "switches": [], "outputs": outs}
+            "switches": _example_switches(graph), "outputs": outs}
+
+
+def _example_switches(graph: dict | None) -> list[dict]:
+    """One placeholder entry per switch of the flow, in the shape the results give (planner.switch_summary): a
+    switch that decides for the whole document is shown as having taken its first path, and one that sorts item
+    by item as having sorted one item to it."""
+    if graph is None:
+        return []
+    nodes = flows.nodes_by_id(graph)
+    out = []
+    for nid in flows.topo_order(graph):
+        n = nodes.get(nid)
+        if n is None or not flows.is_switch(n):
+            continue
+        exits = flows.switch_exits(n)
+        by_item = flows.switch_data(n)["mode"] == "item"
+        first = exits[0]
+        out.append({"switch": flows.node_title(n), "status": "done", "mode": "item" if by_item else "document",
+                    "exit": None if by_item else first["id"], "path": None if by_item else first["name"],
+                    "reason": None if by_item else "…",
+                    "paths": [{"id": x["id"], "name": x["name"], "items": 1 if x is first else 0,
+                               "pages": [1] if x is first else []} for x in exits]})
+    return out
 
 
 def contract(flow: dict, graph: dict, base: str = "") -> dict:
@@ -192,6 +215,19 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
     def base_url(request: Request) -> str:
         return str(request.base_url).rstrip("/")
 
+    async def _drop_unused(file_id: str) -> None:
+        """Removes a file a refused request brought, unless a job uses it. The same content under the same name
+        is stored once, so another request arriving in the same moment can have been handed this very file and
+        started a job on it. The file's row is locked first: a job being stored on it holds the row until it is
+        in (planner.submit_job), and is then seen by the second statement."""
+        async def go(conn: Any) -> None:
+            await conn.execute("SELECT 1 FROM documents WHERE document_id = %s FOR UPDATE", (file_id,))
+            await conn.execute(
+                "DELETE FROM documents d WHERE d.document_id = %s AND NOT d.is_sample AND NOT EXISTS "
+                "(SELECT 1 FROM jobs j, jsonb_each(j.documents) e WHERE e.value->>'document_id' = d.document_id)",
+                (file_id,))
+        await db.tx(go)
+
     async def published(ref: str) -> tuple[dict, dict]:
         """The flow a caller named and the graph of its published version."""
         # The name callers use is the name the flow had when it was published. Renaming the draft changes
@@ -231,7 +267,18 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
 
     @app.get("/api/v1/flows/{flow:path}")
     async def v1_flow(flow: str, request: Request) -> Response:
-        f, graph = await published(flow)
+        try:
+            f, graph = await published(flow)
+        except ApiError as e:
+            # GET on the address that starts a job. A flow may itself be named "... /jobs", so that is tried first.
+            if e.code == "flow_not_found" and flow.endswith("/jobs"):
+                try:
+                    await published(flow[:-len("/jobs")])
+                except ApiError:
+                    raise e from None
+                raise ApiError(405, "method_not_allowed", "This address starts a job: send a POST to it. "
+                                                          "To read about the flow, leave /jobs off.") from None
+            raise
         c = contract(f, graph, base_url(request))
         # One flow asked for by name also gets an example of the results reply. The list of every flow does not.
         return J({**c, "results_example": results_example(c, graph)})
@@ -440,7 +487,7 @@ def register(app: FastAPI, db: Db, cfg: Section, nudge: Callable[[], None],
                 values_resolved=True, pages=asked)
         except Exception as e:
             for fid in stored:      # nothing ran on them: do not keep what the refused request brought
-                await db.execute("DELETE FROM documents WHERE document_id = %s AND NOT is_sample", (fid,))
+                await _drop_unused(fid)
             if isinstance(e, PagesError):       # a page the file does not have, or a selection that leaves no page
                 raise ApiError(400, "invalid_pages", str(e)) from None
             if isinstance(e, ValueError):

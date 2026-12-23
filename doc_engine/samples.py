@@ -962,11 +962,21 @@ async def install_samples(db: Db, cfg: Section, force: bool = False) -> dict:
             await db.tx(write)
             made["updated"].append(f"{row['name']} (now version {new})")
             continue
+        # Published from the start, so the public endpoint has something to call on a fresh install. Not when
+        # another published flow already answers to the name (a sample that was deleted, and a flow of the
+        # person's own published under its name since): callers reach a flow by its name, and two published
+        # flows of one name can be reached by neither. The sample then comes back unpublished.
+        from .public_api import flow_key
+        taken = await db.fetch(
+            """SELECT v.name FROM flows f JOIN flow_versions v ON v.flow_id = f.flow_id AND v.version = f.published_version
+               WHERE f.published_version IS NOT NULL AND f.flow_id <> %s""", (flow_id,))
+        clash = any(flow_key(o["name"]) == flow_key(name) for o in taken)
+        if clash:
+            made.setdefault("unpublished", []).append(name)
         await db.execute(
-            # Published from the start, so the public endpoint has something to call on a fresh install.
             """INSERT INTO flows (flow_id, name, description, graph, version, published_version, is_sample)
-               VALUES (%s,%s,%s,%s,1,1,true)
-               ON CONFLICT (flow_id) DO NOTHING""", (flow_id, name, desc, Jsonb(graph)))
+               VALUES (%s,%s,%s,%s,1,%s,true)
+               ON CONFLICT (flow_id) DO NOTHING""", (flow_id, name, desc, Jsonb(graph), None if clash else 1))
         await db.execute(
             "INSERT INTO flow_versions (flow_id, version, name, graph, description) VALUES (%s,1,%s,%s,%s) "
             "ON CONFLICT (flow_id, version) DO NOTHING", (flow_id, name, Jsonb(graph), desc))

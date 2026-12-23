@@ -47,6 +47,8 @@ For Map and Reduce the count is exact once the file is known, because it follows
 
 For Filter it cannot be exact: how many items the rule keeps depends on what the earlier step answers. The estimate uses the share kept in the most recent run of this flow that reached the filter. If there is none, it assumes 25%, and the builder marks the kept count as approximate. Everything after a filter inherits this uncertainty.
 
+A step that is sent pages counts the pages of every item it reads. An item of a file is one page; an item of a step is the pages its call covered. So a step that reads another step's results in windows counts several pages for each result, and a Reduce behind a Filter counts only the pages that were kept.
+
 ## Output tokens
 
 Output per call is the step's **Expected output tokens per call**. If that is not set, 60% of the step's **Max output tokens** is used.

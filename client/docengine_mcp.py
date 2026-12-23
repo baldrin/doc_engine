@@ -41,6 +41,7 @@ MAX_WAIT_S = 50            # the longest one tool call waits for a job; the agen
 POLL_S = 2.0
 MAX_CHARS = 20_000         # of one output's text, unless the agent asks for another limit
 MAX_ROWS = 200             # of one output's table
+MAX_CELL = 1_000           # of one cell of a table
 FILE_ID = re.compile(r"doc_[A-Za-z0-9_]+")
 
 INSTRUCTIONS = (
@@ -134,8 +135,16 @@ class Tools:
     def describe_flow(self, flow: str) -> dict:
         c = self._call(self.engine.describe, flow)
         out = self._flow(c)
-        if c.get("results_example") is not None:
-            out["results_example"] = c["results_example"]
+        ex = c.get("results_example")
+        if isinstance(ex, dict):
+            # Cut to what job_results gives back, so the example and the real reply have one shape.
+            out["results_example"] = {
+                "job_id": ex.get("job_id"), "flow": ex.get("flow"), "flow_version": ex.get("flow_version"),
+                "outputs": [{"name": o.get("name"), "format": o.get("format"), "skipped": bool(o.get("skipped")),
+                             "text": o.get("text"), **({"table": o["table"]} if o.get("table") else {})}
+                            for o in ex.get("outputs") or []],
+                **({"switches": [{"switch": s.get("switch"), "path": s.get("path"), "reason": s.get("reason")}
+                                 for s in ex["switches"]]} if ex.get("switches") else {})}
         return out
 
     def run_flow(self, flow: str, files: dict[str, str], values: dict[str, Any] | None = None,
@@ -215,9 +224,28 @@ class Tools:
                 e["text_cut"] = f"the first {max_chars} of {len(text)} characters. Ask with a larger max_chars, or with save_to."
             t = o.get("table")
             if t and t.get("rows"):
-                e["table"] = {"columns": t["columns"], "rows": t["rows"][:MAX_ROWS]}
-                if len(t["rows"]) > MAX_ROWS:
-                    e["table_cut"] = f"the first {MAX_ROWS} of {len(t['rows'])} rows. Use save_to for all of them."
+                # A table is held to max_chars as the text is: long cells are cut, and rows stop once the cells
+                # sent add up to that many characters. At least one row is always sent.
+                rows, used, cells_cut = [], 0, 0
+                for row in t["rows"][:MAX_ROWS]:
+                    cut = {}
+                    for k, v in (row.items() if isinstance(row, dict) else []):
+                        if isinstance(v, str) and len(v) > MAX_CELL:
+                            v, cells_cut = v[:MAX_CELL] + "…", cells_cut + 1
+                        cut[k] = v
+                    size = sum(len(str(v)) for v in cut.values())
+                    if rows and used + size > max_chars:
+                        break
+                    rows.append(cut)
+                    used += size
+                e["table"] = {"columns": t["columns"], "rows": rows}
+                notes = []
+                if len(rows) < len(t["rows"]):
+                    notes.append(f"the first {len(rows)} of {len(t['rows'])} rows")
+                if cells_cut:
+                    notes.append(f"{cells_cut} cell(s) cut to {MAX_CELL} characters")
+                if notes:
+                    e["table_cut"] = "; ".join(notes) + ". Use save_to for all of it."
             if any(i.get("truncated") for i in o.get("items") or []):
                 e["warning"] = "At least one result of this output reached the step's length limit and was cut short by the model."
             shown.append(e)

@@ -143,6 +143,11 @@ def flows_page(pages: list[int]) -> str:
     return page_ranges(list(pages or []))
 
 
+MISSING_EVENT_S = 120       # how long the hub keeps asking for an event id it passed over
+STREAM_LOOK_BACK = 300      # a stream starts this many ids before the one it is asked to start after
+STREAM_PAGE = 5000          # rows read at a time when a stream catches up from the database
+
+
 class EventHub:
     """Fans events out to connected browsers. Polls the events table only while someone is listening."""
 
@@ -153,6 +158,11 @@ class EventHub:
         self.last_id = 0
         self.seen: deque[int] = deque(maxlen=6000)
         self.seen_set: set[int] = set()
+        # Ids passed over while reading forward: {id: when it was first missed}. An id is taken before its
+        # transaction commits, so an event can appear behind later ones, seconds behind when its transaction
+        # also plans a large step. Each missing id is asked for again until it appears or has been missing
+        # too long to be anything but an id that was never used (a transaction that was rolled back).
+        self.missing: dict[int, float] = {}
         self._task: asyncio.Task | None = None
         self.worker_summary: Any = None      # set by the app: this process's worker figures, or None
 
@@ -209,19 +219,32 @@ class EventHub:
                     idle = False
                     row = await self.db.fetchone("SELECT coalesce(max(event_id), 0) AS m FROM events")
                     self.last_id = max(self.last_id, row["m"] - 300)
-                # Ids are handed out before commit, so a row can appear behind a later id. Look back a little.
+                    self.missing.clear()
+                # Ids are handed out before commit, so a row can appear behind a later id. Look back a little,
+                # and ask again for every id that was passed over (see self.missing).
+                now = time.monotonic()
+                self.missing = {i: t for i, t in self.missing.items() if now - t < MISSING_EVENT_S}
+                late = await self.db.fetch(
+                    "SELECT event_id, ts, kind, job_id, node_id, task_id, model, data FROM events "
+                    "WHERE event_id = ANY(%s) ORDER BY event_id", (list(self.missing),)) if self.missing else []
                 rows = await self.db.fetch(
                     "SELECT event_id, ts, kind, job_id, node_id, task_id, model, data FROM events "
                     "WHERE event_id > %s ORDER BY event_id LIMIT 4000", (max(0, self.last_id - 300),))
-                for r in rows:
+                for r in late + rows:
                     eid = r["event_id"]
+                    self.missing.pop(eid, None)
                     if eid in self.seen_set:
                         continue
                     if len(self.seen) == self.seen.maxlen:
                         self.seen_set.discard(self.seen[0])
                     self.seen.append(eid)
                     self.seen_set.add(eid)
-                    self.last_id = max(self.last_id, eid)
+                    if eid > self.last_id:
+                        if 0 < eid - self.last_id - 1 <= 2000 and len(self.missing) < 20000:
+                            for gap in range(self.last_id + 1, eid):
+                                if gap not in self.seen_set:
+                                    self.missing.setdefault(gap, now)
+                        self.last_id = eid
                     self._push("event", flows.upgrade_event(r), r["job_id"])
                 if time.monotonic() - last_quota >= 1.0:
                     last_quota = time.monotonic()
@@ -314,6 +337,14 @@ def create_app(cfg: Section) -> FastAPI:
             asked = asked[:asked.index("]") + 1] if asked.startswith("[") and "]" in asked else asked.rsplit(":", 1)[0] if asked.count(":") == 1 else asked
             if asked not in names:
                 return J({"error": "This server accepts requests for this machine only.", "code": "forbidden"}, 403)
+        # The screens' own routes change things on a plain POST, and a page on another site can make a browser
+        # send one (a form needs no permission to post). A browser says where a request comes from in
+        # Sec-Fetch-Site: one from another site, or from another application under the same parent domain, is
+        # refused. A request without the header is not from a browser's page (a script, the command line) and
+        # carries no signed-in session a page could borrow. /api/v1 is for callers and is left alone.
+        if (request.method in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/") and not path.startswith("/api/v1/")
+                and request.headers.get("sec-fetch-site", "same-origin").strip().lower() not in ("same-origin", "none")):
+            return J({"error": "This request came from another site and was refused.", "code": "forbidden"}, 403)
         upload = path in ("/api/documents", "/api/v1/files") or (path.startswith("/api/v1/flows/") and path.endswith("/jobs"))
         if not upload:
             if declared.isdigit() and int(declared) > MAX_JSON_BYTES:
@@ -326,6 +357,17 @@ def create_app(cfg: Section) -> FastAPI:
     @app.exception_handler(ValueError)
     async def value_error(_: Request, e: ValueError) -> Response:
         return J({"error": str(e)}, 400)
+
+    @app.exception_handler(psycopg.DataError)
+    async def data_error(_: Request, e: psycopg.DataError) -> Response:
+        # Postgres stores no NUL character, in text or in JSON. One inside a request body (a value, a label, a
+        # name) is the sender's to remove: it is refused with a reason, not answered as a server error. The
+        # database's own message is not passed on or logged, because it can quote the text around the character.
+        if "NUL" in str(e) or getattr(e, "sqlstate", None) == "22P05":
+            return J({"error": "The request holds a NUL character (\\u0000), which cannot be stored. Remove it and send the request again.",
+                      "code": "invalid_request"}, 400)
+        log.error("a database data error: %s", type(e).__name__)
+        return J({"error": "The request could not be stored.", "code": "server_error"}, 500)
 
     def nudge() -> None:
         if state["worker"]:
@@ -625,12 +667,29 @@ def create_app(cfg: Section) -> FastAPI:
         if not public_api.flow_key(row["name"]):
             raise ValueError("Give the flow a name before publishing. Callers run it by that name.")
         if await _same_as_latest(row):
-            # Nothing changed since the latest version: publish that one, do not make another.
+            # Nothing changed since the latest version: publish that one, do not make another. Under the same
+            # lock and the same second look at the names as a new version is, or two flows of one name published
+            # at the same moment would both get through.
             unchanged = row["published_version"] == row["version"]
-            await db.execute("UPDATE flows SET published_version = version, updated_at = now() WHERE flow_id = %s", (flow_id,))
+
+            async def write(conn: Any) -> None:
+                await _one_name(conn, flow_id, row["name"])
+                await conn.execute("UPDATE flows SET published_version = version, updated_at = now() WHERE flow_id = %s", (flow_id,))
+            await db.tx(write)
             return J({**await flow_row(flow_id), "unchanged": unchanged})
         await _new_version(row, publish=True)
         return J(await flow_row(flow_id))
+
+    async def _one_name(conn: Any, flow_id: str, name: str) -> None:
+        """One publish at a time, and the name is looked at again inside the lock: two flows of one name
+        published at the same moment would both have passed the check made before."""
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('de_publish', 0))")
+        cur = await conn.execute(
+            """SELECT v.name FROM flows f JOIN flow_versions v ON v.flow_id = f.flow_id AND v.version = f.published_version
+               WHERE f.published_version IS NOT NULL AND f.flow_id <> %s""", (flow_id,))
+        if any(public_api.flow_key(o["name"]) == public_api.flow_key(name) for o in await cur.fetchall()):
+            raise ValueError(f'Another published flow is already named "{name}". Callers run a flow by its '
+                             f'name, so rename this one before publishing.')
 
     async def _new_version(row: dict, publish: bool) -> None:
         """Saves the draft that was read as the flow's next version, in one transaction with the flow's row
@@ -641,15 +700,7 @@ def create_app(cfg: Section) -> FastAPI:
 
         async def write(conn: Any) -> None:
             if publish:
-                # One publish at a time, and the name is looked at again inside the lock: two flows of one name
-                # published at the same moment would both have passed the check made before.
-                await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('de_publish', 0))")
-                cur = await conn.execute(
-                    """SELECT v.name FROM flows f JOIN flow_versions v ON v.flow_id = f.flow_id AND v.version = f.published_version
-                       WHERE f.published_version IS NOT NULL AND f.flow_id <> %s""", (flow_id,))
-                if any(public_api.flow_key(o["name"]) == public_api.flow_key(row["name"]) for o in await cur.fetchall()):
-                    raise ValueError(f'Another published flow is already named "{row["name"]}". Callers run a flow by its '
-                                     f'name, so rename this one before publishing.')
+                await _one_name(conn, flow_id, row["name"])
             cur = await conn.execute("SELECT version FROM flows WHERE flow_id = %s FOR UPDATE", (flow_id,))
             now = await cur.fetchone()
             if now is None:
@@ -696,7 +747,17 @@ def create_app(cfg: Section) -> FastAPI:
     @app.post("/api/validate")
     async def validate(request: Request) -> Response:
         body = _object(await request.json())
-        graph = flows.upgrade(body.get("graph") or {})       # a graph drawn with the earlier gate block is checked as a switch
+        # Shape first, so a body that is JSON but not a flow is refused with a reason and not a server error.
+        # A graph drawn with the earlier gate block is checked as a switch.
+        raw = body.get("graph") or {}
+        try:
+            graph = checked_graph(raw)
+        except ValueError as e:
+            # A flow that is too large is a problem to show in the list, as it always was, not a refused request.
+            if isinstance(raw, dict) and all(isinstance(raw.get(k, []), list) for k in ("nodes", "edges", "inputs")) \
+                    and flows.size_problem(raw) == str(e):
+                return J({"problems": [flows.problem(str(e))], "cacheable": {}})
+            raise
         # Which steps have a static prompt long enough to be cached, by the rule the planner uses.
         cacheable: dict[str, bool] = {}
         try:
@@ -713,11 +774,14 @@ def create_app(cfg: Section) -> FastAPI:
     @app.post("/api/estimate")
     async def estimate(request: Request) -> Response:
         body = _object(await request.json())
-        graph = body.get("graph") or {}
-        if flows.size_problem(graph):
-            raise ValueError(flows.size_problem(graph))
-        graph = flows.upgrade(graph)
+        graph = checked_graph(body.get("graph") or {})       # size and shape first: everything below walks the graph
         flow_id = body.get("flow_id")
+        if flow_id is not None and not isinstance(flow_id, str):
+            raise ValueError("flow_id must be text.")
+        if not isinstance(body.get("documents") or {}, dict):
+            raise ValueError("documents must be an object: {source id: file id}.")
+        if body.get("only_node") is not None and not isinstance(body.get("only_node"), str):
+            raise ValueError("only_node must be the id of a step.")
         # "pages" is one page count for every source, or {source node id: pages}.
         pages = body.get("pages") or 150
         def page_count(v: Any) -> int:
@@ -731,7 +795,7 @@ def create_app(cfg: Section) -> FastAPI:
             return n
         pages = {k: page_count(v) for k, v in pages.items()} if isinstance(pages, dict) else page_count(pages)
         # "documents": {source node id: document id}. Images and text files carry their own tokens per page.
-        chosen = {k: v for k, v in (body.get("documents") or {}).items() if v}
+        chosen = {k: v for k, v in (body.get("documents") or {}).items() if v and isinstance(v, str)}
         page_tokens: dict[str, float] = {}
         kinds: dict[str, str] = {}             # a file that is not a PDF has no pages selected from it
         if chosen:
@@ -1198,16 +1262,32 @@ def create_app(cfg: Section) -> FastAPI:
 
         async def gen():
             def frame(kind: str, payload: Any) -> bytes:
-                return f"event: {kind}\ndata: {json.dumps(payload, default=_json)}\n\n".encode()
+                # An event carries its id, so a browser that reconnects by itself says where it had got to
+                # (Last-Event-ID) and is not sent everything since the page was opened.
+                mark = f"id: {payload['event_id']}\n" if kind == "event" and payload.get("event_id") is not None else ""
+                return f"{mark}event: {kind}\ndata: {json.dumps(payload, default=_json)}\n\n".encode()
             try:
                 yield b"retry: 1500\n\n"
                 sent: set[int] = set()
-                if job_id and after >= 0:
-                    for r in await db.fetch(
+                start = after
+                resumed = request.headers.get("last-event-id", "").strip()
+                if resumed.isdigit():
+                    start = max(start, int(resumed))
+                if job_id and start >= 0:
+                    # From a little before the place asked for: an event with a lower id can have been committed
+                    # after the reader last looked, and the reader skips what it already has. Read in pages until
+                    # there is no more, so a job with a very long history is caught up on in full.
+                    cursor = max(0, start - STREAM_LOOK_BACK)
+                    while True:
+                        page = await db.fetch(
                             "SELECT event_id, ts, kind, job_id, node_id, task_id, model, data FROM events "
-                            "WHERE job_id = %s AND event_id > %s ORDER BY event_id LIMIT 30000", (job_id, after)):
-                        sent.add(r["event_id"])
-                        yield frame("event", flows.upgrade_event(r))
+                            "WHERE job_id = %s AND event_id > %s ORDER BY event_id LIMIT %s", (job_id, cursor, STREAM_PAGE))
+                        for r in page:
+                            sent.add(r["event_id"])
+                            yield frame("event", flows.upgrade_event(r))
+                        if len(page) < STREAM_PAGE:
+                            break
+                        cursor = page[-1]["event_id"]
                 yield frame("quota", await hub.quota())
                 last = time.monotonic()
                 while True:

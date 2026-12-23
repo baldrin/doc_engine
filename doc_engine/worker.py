@@ -89,7 +89,8 @@ class Worker:
                            for i, q in enumerate(self._record_q)]
 
     async def stop(self) -> None:
-        """Clean stop: in-flight calls are cancelled, their reservations closed, their tasks returned to ready."""
+        """Clean stop: calls still waiting for a reply are cancelled, their reservations closed and their tasks
+        returned to ready. Replies that have arrived are recorded first."""
         self._stop.set()
         self._wake.set()
         for t in self._bg:
@@ -327,12 +328,19 @@ class Worker:
         tid = task["task_id"]
         answered: CallResult | None = None
         label: str | None = None
+        handed = False
         try:
             res, parsed, thinking = await self._call(task)
             answered, label = res, thinking
+            # From here the reply is on a record lane (nothing waits between this line and the lane taking it).
+            handed = True
             await self._record_in_lane(task, reservation_id, res, parsed, thinking)
         except asyncio.CancelledError:
-            await asyncio.shield(self._return_to_queue(task, reservation_id, "cancelled"))
+            # A clean stop. A call that has no reply yet goes back to the queue. One whose reply is already on
+            # a lane does not: the reply is paid for, and the lane records it while stop() waits. What a lane
+            # has not reached by then stays 'running' under this worker, and stop() returns it (de_reap).
+            if not handed:
+                await asyncio.shield(self._return_to_queue(task, reservation_id, "cancelled"))
             raise
         except DatabaseUnavailable as e:
             # The database was away while the call was being prepared. That says nothing about the call:
@@ -464,6 +472,14 @@ class Worker:
         # the JSON escape \u0000) could not be recorded at all, so the character is dropped.
         res.text = _no_nul(res.text)
 
+        if res.outcome == "empty" and res.truncated and not is_warmup:
+            # Thinking counts toward max output tokens. A reply that used them all before any answer was written
+            # would do so again, so it is not sent again, and the error says what to change.
+            res.error = {"message": f"the model used all of this step's max output tokens ({task['max_tokens']:,}) "
+                                    f"before it wrote an answer"
+                                    f"{', on thinking' if thinking != 'off' else ''}. Raise Max output tokens for the "
+                                    f"step{', or turn its thinking down' if thinking != 'off' else ''}."}
+
         parsed = None
         if res.outcome == "ok" and not is_warmup and step["output"]["type"] == "schema":
             try:
@@ -499,29 +515,55 @@ class Worker:
             job = flows.stored(await cur.fetchone())
             if is_warmup:      # calls of other jobs may be waiting for this warm-up; see planner.warm_lock
                 await planner.warm_lock(conn, model, (task.get("payload") or {}).get("prefix_hash"))
-            await conn.execute(
+            # One row for each admission of a call: the reservation's number is unique in this table. This whole
+            # transaction is run again when the connection is lost (Db.run), and that can happen after the
+            # database committed it and before this process heard so. The second run then adds no second row.
+            stored = await conn.execute(
                 """INSERT INTO calls (task_id, job_id, node_id, model, kind, thinking, sent_at, first_token_at, done_at,
                                       request_bytes, http_status, outcome, limit_type, stop_reason, input_tokens,
-                                      output_tokens, cache_read, cache_write, truncated, request_id, error, cost)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (tid, job_id, nid, model, task["kind"], thinking, res.sent_at, res.first_token_at, res.done_at,
+                                      output_tokens, cache_read, cache_write, truncated, request_id, error, cost,
+                                      reservation_id)
+                   VALUES (%s,%s,%s,%s,%s,%s, clock_timestamp() - make_interval(secs => %s),
+                           clock_timestamp() - make_interval(secs => %s), clock_timestamp() - make_interval(secs => %s),
+                           %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT DO NOTHING RETURNING call_id""",
+                (tid, job_id, nid, model, task["kind"], thinking, _age(res.sent_at), _age(res.first_token_at), _age(res.done_at),
                  res.request_bytes, res.http_status, res.outcome, res.limit_type, res.stop_reason,
                  res.input_tokens, res.output_tokens, res.cache_read, res.cache_write, res.truncated, res.request_id,
                  Jsonb(res.error) if res.error else None,
-                 call_cost(cfg, model, res) if model in cfg.models else None))
+                 call_cost(cfg, model, res) if model in cfg.models else None, reservation_id))
 
             # The reply counts only if this call still owns the task. A worker that stopped heartbeating has
             # its calls sent again by someone else; when its own reply arrives late, the call row above is
             # kept (the call was paid for) and nothing else changes.
             cur = await conn.execute("SELECT state, reservation_id FROM tasks WHERE task_id = %s FOR UPDATE", (tid,))
             now = await cur.fetchone()
+            again = await stored.fetchone() is None      # read after the task, so both arrive in one round trip
+            owned = now is not None and now["state"] == "running" and now["reservation_id"] == reservation_id
+            if again and not owned:
+                # This reply is already stored, and the task has moved on from this admission: the transaction
+                # was committed the first time. Nothing is left to do, and nothing is said about a late reply.
+                return
+            if again:
+                log.warning("task %s: a call row for reservation %s was already there, but the task still waits "
+                            "for this reply; recording it", tid, reservation_id)
             # A reply that arrived and could then not be recorded is stored as 'permanent' with the tokens it
             # used (see _run), and a streamed reply that broke off is 'transient' with the usage reported by then.
             # No other 'permanent', '429' or 'transient' result carries any.
             used = res.outcome in ("ok", "invalid", "empty", "refusal") or bool(res.output_tokens or res.counted_input)
             actual_out: float | None = float(res.output_tokens) if used else 0.0
             counted_in: float | None = float(res.counted_input) if used else 0.0
-            if now is None or now["state"] != "running" or now["reservation_id"] != reservation_id:
+            if res.outcome == "transient" and not used and not res.http_status and not (res.error or {}).get("not_sent"):
+                # No answer at all (a timeout, a connection that broke): the gateway may still finish the call
+                # and charge it, as with a call whose worker was lost. Its expected figures stay in the level.
+                # An answered error (a 5xx) produced nothing and adds nothing, and neither does a request that
+                # never left because no connection could be made.
+                cur = await conn.execute("SELECT counted_output, counted_input FROM reservations "
+                                         "WHERE reservation_id = %s AND released_at IS NULL", (reservation_id,))
+                held = await cur.fetchone()
+                if held:
+                    actual_out, counted_in = float(held["counted_output"]), float(held["counted_input"])
+            if not owned:
                 await planner.emit(conn, "task_late_reply", job_id=job_id, node_id=nid, task_id=tid, model=model,
                                    data={"outcome": res.outcome, "output_tokens": res.output_tokens})
                 # Normally already released when the task was returned to the queue; then this does nothing.
@@ -673,6 +715,15 @@ class Worker:
 _RELEASE_BEHIND_CANCELLED = (
     "UPDATE tasks w SET state = 'ready', gate_task_id = NULL FROM tasks g "
     "WHERE w.state = 'waiting' AND w.gate_task_id = g.task_id AND g.state = 'cancelled' AND g.kind <> 'warmup'")
+
+
+def _age(at: Any) -> float | None:
+    """Seconds since `at` by this machine's clock. The times of a call are stored by the database's clock, as
+    that many seconds before now: every instance's calls are then on one clock, whatever its own says."""
+    if at is None:
+        return None
+    from datetime import datetime, timezone
+    return max(0.0, (datetime.now(timezone.utc) - at).total_seconds())
 
 
 def _no_nul(value: Any) -> Any:

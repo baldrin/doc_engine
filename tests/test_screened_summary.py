@@ -341,9 +341,11 @@ def test_the_switch_and_the_filter_read_the_same_field_so_they_cannot_disagree()
     assert _Job().submit(screened.flow(), DOC).finish("classify", answers).steps["switch"]["gate_exit"] == "stop"
 
 
-def test_classify_page_fails_the_switch_and_everything_behind_it_and_the_pages_output():
+def test_classify_page_fails_the_switch_and_everything_behind_it_and_leaves_the_pages_output_to_the_job():
     """The classifier really fails (its retries are used up): the job fails, and the switch and both summary steps
-    say which step failed. Nothing is reported as not run, and nothing as taking no path."""
+    say which step failed. Nothing is reported as not run, and nothing as taking no path. The pages output is not
+    behind the switch, so this part of the failure leaves it as it was: planner.fail_job marks it failed with
+    the rest of the job, which the end-to-end check covers."""
     from .test_switch import _Failing
     g = screened.flow()
     states = {"source": "done", "classify": "running"}

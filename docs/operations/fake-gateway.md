@@ -68,6 +68,18 @@ To see how the application handles a refusal, put the word `FAKE_REFUSE` in a st
 gateway then answers that step with a refusal, and the job fails as described in
 [Troubleshooting](troubleshooting.md#a-job-failed).
 
+Three more words work the same way, each in a step's system prompt:
+
+| Word | What the fake gateway does | What the application should do |
+|---|---|---|
+| `FAKE_THINK_ALL` | Uses every output token on thinking and writes no answer. | Fail the job with advice to raise Max output tokens. The call is not sent again. |
+| `FAKE_BAD_JSON_ONCE` | Answers the first request with text that is not JSON, and the same request after that normally. | Send the call again and finish the job. |
+| `FAKE_BAD_JSON` | Answers every request with text that is not JSON. | Fail the job after the step's attempts are used up. |
+
+The fake gateway also refuses what a real endpoint refuses outright: a request with no bearer token (401), a
+model whose name holds none of `haiku`, `sonnet` and `opus` (404), a request with no `max_tokens` (400), and a
+document that is not a PDF or holds no page (400).
+
 ## Starting it
 
 1. Have a Postgres database reachable as `config.fake.yaml` expects: host `127.0.0.1`, database `docengine`,
@@ -130,7 +142,7 @@ While it runs, the fake gateway answers two addresses of its own:
 | `postgres.host` | `FILL-IN` | `127.0.0.1` |
 | `postgres.dbname`, `postgres.user` | `FILL-IN` | `docengine` |
 | `postgres.sslmode` | empty (`PGSSLMODE`, else `require`) | `prefer` |
-| `postgres.schema` | empty | Not in the file, which means the same: the default schema. |
+| `postgres.schema` | empty | `docengine_fake`, a schema of its own, so the fake setup and a real one on the same database never take each other's calls or overwrite each other's quota rows. |
 | `server.port` | `8000` | `8100` |
 
 The model values in `config.fake.yaml` describe the fake gateway, not any real endpoint.
@@ -140,6 +152,9 @@ requests.
 
 Because the token variable has a different name, a shell set up for the fake gateway cannot reach the real
 one by accident, and the other way round.
+
+The separate schema is what keeps the two setups' work apart in the database. Tables made by the fake setup
+before 2026-12-23 are in the default schema; start with `DOC_ENGINE_PG_SCHEMA=public` to see them again.
 
 ## Options
 
@@ -158,7 +173,8 @@ python -m fake_gateway [options]
 | `--ttft-s` | `1.2` | Seconds before a call starts answering. |
 | `--output-tps` | `150` | Output tokens written per second. |
 | `--tokens-per-page` | `1700` | Input tokens counted for a PDF page or an image. |
-| `--cache-min-tokens` | `1024` | A marked prompt shorter than this is not cached. |
+| `--cache-min-tokens` | not set | A marked prompt shorter than this is not cached, for every model. Not set: 4,096 tokens for Haiku and Opus and 1,024 for the others, as `config.fake.yaml` says of them. |
+| `--max-pdf-pages` | `0` | A request with more PDF pages than this is refused with a 400. `0` means no limit. |
 | `--cache-ttl-s` | `300` | How long a cache entry lives after its last use. |
 | `--max-body-mb` | `20` | Requests larger than this get the "malformed JSON" 400. |
 | `--stream-faults` | `0` | Makes the first N streamed replies fail part-way: by turns an error reported inside the stream, and a stream that ends with no closing events. |

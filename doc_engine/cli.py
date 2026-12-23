@@ -108,6 +108,9 @@ async def cmd_samples(cfg: Section, args: argparse.Namespace) -> int:
         for name in made.get("kept", []):
             print(f"  kept      {name}: its draft has unsaved edits, so the new sample was not installed. "
                   f"Save a version or discard the edits, then run this again.")
+        for name in made.get("unpublished", []):
+            print(f"  not published  {name}: another published flow already has this name, so the sample was "
+                  f"installed unpublished.")
         for r in await db.fetch("SELECT flow_id, name FROM flows ORDER BY name"):
             print(f"  flow      {r['flow_id']:26} {r['name']}")
         for r in await db.fetch("SELECT document_id, name, pages, size_bytes FROM documents ORDER BY name"):

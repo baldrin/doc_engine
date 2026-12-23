@@ -69,6 +69,7 @@ class State:
         self.out: dict[str, Bucket] = {}
         self.inp: dict[str, Bucket] = {}
         self.cache: dict[str, tuple[float, float]] = {}   # hash -> (readable_at, expires_at)
+        self.bad_once: set[str] = set()                   # requests already answered once with a reply that is not JSON
         self.stats: dict[str, Any] = {"requests": 0, "ok": 0, "429_output": 0, "429_input": 0, "400": 0,
                                       "output_tokens": 0, "cache_reads": 0, "cache_writes": 0, "in_flight": 0,
                                       "peak_in_flight": 0}
@@ -87,10 +88,10 @@ def tokens_of(text: str) -> int:
 def count_pages(b64: str) -> int:
     import base64
     try:
-        raw = base64.b64decode(b64)
+        raw = base64.b64decode(b64, validate=True)
     except Exception:
-        return 1
-    return max(1, len(re.findall(rb"/Type\s*/Page(?![s\w])", raw)))
+        return 0
+    return len(re.findall(rb"/Type\s*/Page(?![s\w])", raw))
 
 
 def measure(body: dict, per_page: int) -> dict:
@@ -108,7 +109,7 @@ def measure(body: dict, per_page: int) -> dict:
             marked = True
         else:
             rest_tokens += t
-    pages, user_text = 0, ""
+    pages, user_text, bad_documents = 0, "", 0
     for m in body.get("messages", []):
         c = m.get("content")
         if isinstance(c, str):
@@ -121,13 +122,14 @@ def measure(body: dict, per_page: int) -> dict:
                 user_text += b.get("text", "") + "\n"
             elif b.get("type") == "document":
                 n = count_pages((b.get("source") or {}).get("data", ""))
+                bad_documents += 1 if n == 0 else 0
                 pages += n
                 rest_tokens += n * per_page
             elif b.get("type") == "image":
                 pages += 1
                 rest_tokens += per_page
     return {"prefix_text": prefix_text, "prefix_tokens": prefix_tokens, "rest_tokens": rest_tokens,
-            "marked": marked, "pages": pages, "user_text": user_text,
+            "marked": marked, "pages": pages, "user_text": user_text, "bad_documents": bad_documents,
             "system_text": "".join(b.get("text", "") for b in system)}
 
 
@@ -273,6 +275,19 @@ def build_app(args: argparse.Namespace) -> FastAPI:
         body = json.loads(raw)
         model = body.get("model", "")
         short = model.rsplit(".", 1)[-1]
+
+        def refuse(status: int, code: str, message: str) -> JSONResponse:
+            st.stats[str(status)] = st.stats.get(str(status), 0) + 1
+            return JSONResponse({"error_code": code, "message": message}, status_code=status, headers=hdr)
+
+        # What a real endpoint refuses outright: no token, a model it does not serve, no max_tokens.
+        if not request.headers.get("authorization", "").lower().startswith("bearer ") or \
+                not request.headers.get("authorization", "")[7:].strip():
+            return refuse(401, "UNAUTHENTICATED", "Credential was not sent or was of an unsupported type for this API.")
+        if not any(family in model for family in ("haiku", "sonnet", "opus")):
+            return refuse(404, "RESOURCE_DOES_NOT_EXIST", f"The endpoint {model!r} does not exist.")
+        if not isinstance(body.get("max_tokens"), int) or isinstance(body.get("max_tokens"), bool):
+            return refuse(400, "BAD_REQUEST", "max_tokens: Field required")
         thinking = body.get("thinking")
         ttype = (thinking or {}).get("type")
         if ttype == "disabled" and ("sonnet" in model or "opus" in model):
@@ -288,10 +303,18 @@ def build_app(args: argparse.Namespace) -> FastAPI:
                                 status_code=400, headers=hdr)
 
         info = measure(body, args.tokens_per_page)
+        if info["bad_documents"]:
+            return refuse(400, "BAD_REQUEST", "The PDF specified was not valid.")
+        if getattr(args, "max_pdf_pages", 0) and info["pages"] > args.max_pdf_pages:
+            return refuse(400, "BAD_REQUEST", f"A maximum of {args.max_pdf_pages} PDF pages may be provided.")
         out_b, in_b = st.buckets(model)
         now = time.monotonic()
         key = hashlib.sha256((model + info["prefix_text"]).encode()).hexdigest()
-        cacheable = info["marked"] and info["prefix_tokens"] >= args.cache_min_tokens
+        # The least a model caches. Not given: Haiku and Opus cache from 4,096 tokens and the others from 1,024,
+        # as config.fake.yaml says of them, so a prompt between the two is cached by one model and not another.
+        cache_min = getattr(args, "cache_min_tokens", None) if getattr(args, "cache_min_tokens", None) is not None else (
+            4096 if "haiku" in model or "opus" in model else 1024)
+        cacheable = info["marked"] and info["prefix_tokens"] >= cache_min
         entry = st.cache.get(key) if cacheable else None
         hit = entry is not None and entry[0] <= now < entry[1]
         counted_in = info["rest_tokens"] + (0 if hit else info["prefix_tokens"])
@@ -316,6 +339,16 @@ def build_app(args: argparse.Namespace) -> FastAPI:
         refusal = "FAKE_REFUSE" in info["system_text"]
         text, think, target = ("", 0, 0) if refusal else make_reply(body, info, rng)
         max_tokens = int(body.get("max_tokens", 1024))
+        # Markers a test puts in a step's system prompt, in the style of FAKE_REFUSE.
+        if "FAKE_THINK_ALL" in info["system_text"]:          # thinking uses every output token: no answer is written
+            think = max_tokens + 1
+        if "FAKE_BAD_JSON_ONCE" in info["system_text"]:      # the first reply to a request is not JSON, the next is
+            seen = hashlib.sha256((info["system_text"] + info["user_text"]).encode()).hexdigest()
+            if seen not in st.bad_once:
+                st.bad_once.add(seen)
+                text = "Here is the result: {not json"
+        elif "FAKE_BAD_JSON" in info["system_text"]:         # every reply is not JSON
+            text = "Here is the result: {not json"
         out_tokens = think + tokens_of(text) if text else think
         stop = "refusal" if refusal else "end_turn"
         if max_tokens <= 0:
@@ -428,7 +461,9 @@ def main() -> None:
     ap.add_argument("--ttft-s", type=float, default=1.2)
     ap.add_argument("--output-tps", type=float, default=150)
     ap.add_argument("--tokens-per-page", type=int, default=1700)
-    ap.add_argument("--cache-min-tokens", type=int, default=1024)
+    ap.add_argument("--cache-min-tokens", type=int, default=None,
+                    help="the shortest prompt that is cached, for every model. Not given: 4096 for Haiku and Opus, 1024 for the others")
+    ap.add_argument("--max-pdf-pages", type=int, default=0, help="refuse a request with more PDF pages than this. 0: no limit")
     ap.add_argument("--cache-ttl-s", type=float, default=300)
     ap.add_argument("--max-body-mb", type=float, default=20)
     ap.add_argument("--stream-faults", type=int, default=0,

@@ -411,7 +411,10 @@ def sources(graph: dict) -> list[dict]:
 
 
 def multi_source(graph: dict) -> bool:
-    return len(sources(graph)) > 1
+    """True for a flow with several file inputs: its calls name the file a page is from. A part of such a flow
+    cut out to test one step (prune_to) says so itself, because it may hold only one of the inputs and must
+    still write its prompts and page references as the whole flow does."""
+    return bool(graph.get("multi_source")) or len(sources(graph)) > 1
 
 
 # ---------------------------------------------------------------- page selection on a source
@@ -527,6 +530,11 @@ def step_data(node: dict) -> dict:
 
 def has_prompt(d: dict) -> bool:
     return bool((d.get("system") or "").strip() or (d.get("instructions") or "").strip())
+
+
+# With thinking on, a step whose Max output tokens is below this is warned about: thinking alone can use about
+# this much on a dense window.
+THINKING_ROOM = 2000
 
 
 def thinking_label(level: str) -> str:
@@ -1248,6 +1256,12 @@ def validate(graph: dict, models: list[str], max_value_chars: int = 20000) -> li
                                n["id"]))
         if d["thinking"] not in THINKING_LEVELS:
             out.append(problem(f"{title} has an unknown thinking setting.", n["id"]))
+        elif d["thinking"] != "off" and 1 <= d["max_tokens"] < THINKING_ROOM:
+            # A warning, never a refusal: a published flow set this way has run, and may run again.
+            out.append(problem(
+                f"{title} has thinking on and Max output tokens of {d['max_tokens']:,}. Thinking counts toward that "
+                f"limit, so a reply can be cut off before the answer is written. Raise Max output tokens to "
+                f"{THINKING_ROOM:,} or more, or turn thinking off.", n["id"], level="warning"))
         if d["output"]["type"] == "schema":
             names = [(f.get("name") or "").strip() for f in d["output"]["fields"]]
             if not any(names):
@@ -1391,6 +1405,8 @@ def prune_to(graph: dict, node_id: str) -> dict:
     pruned = {"nodes": [n for n in graph["nodes"] if n["id"] in keep] + [out],
               "edges": [e for e in graph["edges"] if e["source"] in keep and e["target"] in keep]
                        + [{"id": "e_step_test", "source": node_id, "target": "out_step_test", "data": {}}]}
+    if multi_source(graph):
+        pruned["multi_source"] = True                # see multi_source
     used = {u[0] for u in value_uses(pruned)}        # only the inputs this part of the flow reads
     pruned["inputs"] = [i for i in graph.get("inputs") or [] if value_key(i.get("name")) in used]
     return pruned
@@ -1439,7 +1455,8 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
     parent: dict[str, dict] = {}            # the connection each block works through
     assumed = False
     from . import prompts                    # here, not at the top: prompts imports this module
-    multi = len(sources(graph)) > 1
+    multi = multi_source(graph)
+    covers: dict[str, float] = {}           # how many pages one item of each block stands for
     warmups = bool(cfg.worker.get("cache_warmup", True))
     warmup_min = int(cfg.worker.get("warmup_min_tasks", 3))
     for nid in topo_order(graph):
@@ -1452,6 +1469,7 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
             selects = bool(str(spec).strip()) and (kinds or {}).get(nid) in (None, "pdf")
             items[nid] = src_pages[nid] = page_selection.count(spec, in_file) if selects else in_file
             src_of[nid] = nid
+            covers[nid] = 1.0
             per_node[nid] = {"items_out": items[nid]}
             if selects:                   # only the selected pages are sent, so only they are counted
                 per_node[nid].update(file_pages=in_file, selection=str(spec).strip())
@@ -1471,6 +1489,7 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         n_in = items[e["source"]]
         doc_pages = src_pages[nid] = src_pages.get(e["source"], default_pages)
         src_of[nid] = src_of.get(e["source"], "")
+        covers[nid] = covers.get(e["source"], 1.0)
         if n["type"] in ("output", "switch"):       # neither makes a call: what arrives is handed on
             items[nid] = n_in
             per_node[nid] = {"items_in": n_in, "items_out": n_in}
@@ -1483,6 +1502,7 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         ed = edge_data(e, src["type"])
         ins = ed["instruction"]
         kept = n_in
+        ratio_assumed = False
         group = 1                           # how many kept items one call of a filter reads
         if ins == "reduce":
             calls = 1 if n_in > 0 else 0
@@ -1490,7 +1510,7 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
             ratio = keep_ratios.get(nid)
             if ratio is None:
                 ratio = 0.25
-                assumed = True
+                assumed = ratio_assumed = True
             kept = max(1, round(n_in * ratio)) if n_in else 0
             if ed["read"] == "all":
                 calls, group = (1 if kept else 0), kept
@@ -1509,13 +1529,13 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         # The static prompt as the planner builds it: system, instructions, and the output contract or citation rule.
         system = prompts.system_text(d, multi)
         static_tokens = text_tokens(system) + 150
-        if ed["consume"] in ("pages", "both"):
-            # A filter passes on whole items: each call covers the pages of one upstream item.
-            pages_per = (doc_pages / max(1, calls) if ins == "reduce" else group * doc_pages / max(1, n_in) if ins == "filter"
-                         else min(int(ed["window"]), max(1, n_in)))
-            dyn = pages_per * per_page
-        else:
-            dyn = 0.0
+        # The pages one call carries: the pages of every item it reads, as the planner sends them. An item of
+        # a source is one page; an item of a step is the pages its call covered. So a window over a step's
+        # results carries several pages for each, and a reduce behind a filter only the pages that were kept.
+        read_per_call = n_in if ins == "reduce" else group if ins == "filter" else min(int(ed["window"]), max(1, n_in))
+        pages_per = min(float(doc_pages), read_per_call * covers[nid]) if calls else 0.0
+        covers[nid] = pages_per or covers[nid]
+        dyn = pages_per * per_page if ed["consume"] in ("pages", "both") else 0.0
         if ed["consume"] in ("outputs", "both") and src["type"] == "step":
             up = per_node.get(src["id"], {}).get("out_per", 800)
             per_call_items = n_in if ins == "reduce" else (group if ins == "filter" else min(int(ed["window"]), max(1, n_in)))
@@ -1546,6 +1566,7 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         per_node[nid] = {"items_in": n_in, "items_kept": kept if ins == "filter" else None, "calls": calls,
                          "items_out": items[nid], "out_per": out_per, "output_tokens": out_tokens, "cost": cost,
                          "model": d["model"], "learned": learned, "instruction": ins,
+                         "ratio_assumed": ratio_assumed,       # a Filter whose kept share is the assumed 25%, not a measured one
                          "window": ed["window"], "overlap": ed["overlap"],
                          **({"read": ed["read"]} if ins == "filter" else {}),
                          "reference_tokens": ref_tokens, "input_per_call": static_tokens + dyn, "warmup": warmup}

@@ -125,7 +125,11 @@ def test_results_are_cut_to_size_and_say_so(box):
     res = tools.job_results("job_1", max_chars=10, save_to="out")
     note, rows = res["outputs"]
     assert note["text"] == "x" * 10 and "10 of 50" in note["text_cut"] and "cut short by the model" in note["warning"]
-    assert rows["skipped"] is True and rows["reason"] == "no pages" and len(rows["table"]["rows"]) == M.MAX_ROWS and "250" in rows["table_cut"]
+    # The table is held to max_chars too: rows stop once their cells add up to it, and at least one is sent.
+    assert rows["skipped"] is True and rows["reason"] == "no pages"
+    assert 1 <= len(rows["table"]["rows"]) < M.MAX_ROWS and "of 250 rows" in rows["table_cut"]
+    full = tools.job_results("job_1")["outputs"][1]
+    assert len(full["table"]["rows"]) == M.MAX_ROWS and "first 200 of 250 rows" in full["table_cut"]
     assert sorted(Path(p).name for p in res["saved"]) == ["Note.md", "Rows.csv", "results.json"]
     assert all(Path(p).parent == root.resolve() / "out" / "job_1" for p in res["saved"])
     assert [o["name"] for o in tools.job_results("job_1", output="rows")["outputs"]] == ["Rows"]
@@ -142,6 +146,49 @@ def test_the_token_is_never_in_what_the_tools_return(box, monkeypatch):
     with pytest.raises(M.Problem) as e:
         tools.list_flows()
     assert "tok-SECRET" not in str(e.value) and "could not reach" in str(e.value)
+    # Every tool, against an engine that cannot be reached: none of the refusals holds the token.
+    asked = [lambda: tools.describe_flow("sort-faxes"), lambda: tools.run_flow("sort-faxes", {"Fax": "doc_abc123"}),
+             lambda: tools.job_status("job_1"), lambda: tools.job_results("job_1"), lambda: tools.cancel_job("job_1")]
+    for ask in asked:
+        with pytest.raises(M.Problem) as e:
+            ask()
+        assert "tok-SECRET" not in str(e.value)
+
+
+def test_the_token_is_not_in_a_refusal_the_engine_sends_back_or_in_any_result(box):
+    """An engine that answers: its refusals are passed on in words, and neither they nor any result holds the token."""
+    import http.server
+    import json as _json
+    import threading
+    from docengine_client import Engine
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _reply(self) -> None:
+            # What the engine was sent is said back, as a careless server might, apart from the token itself.
+            body = _json.dumps({"error": f"No published flow is named here. You asked for {self.path}.", "code": "flow_not_found"}).encode()
+            self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_GET = do_POST = _reply
+
+        def log_message(self, *args) -> None:
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        tools = M.Tools(Engine(f"http://127.0.0.1:{server.server_port}", "tok-SECRET", timeout=5))
+        for ask in (tools.list_flows, lambda: tools.describe_flow("x"), lambda: tools.job_status("job_1"),
+                    lambda: tools.job_results("job_1"), lambda: tools.cancel_job("job_1")):
+            with pytest.raises(M.Problem) as e:
+                ask()
+            assert "tok-SECRET" not in str(e.value) and "No published flow" in str(e.value)
+    finally:
+        server.shutdown()
+    held, _, _ = box
+    for out in (held.list_flows(), held.describe_flow("sort-faxes"), held.job_status("job_1"), held.job_results("job_1")):
+        assert "tok-SECRET" not in _json.dumps(out, default=str)
 
 
 def test_a_refusal_reaches_the_agent_in_words():

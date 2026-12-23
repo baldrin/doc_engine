@@ -105,6 +105,32 @@ export function Modal({ title, children, onClose, wide, aside }: {
   title: string; children: ReactNode; onClose: () => void; wide?: boolean; aside?: boolean;
 }) {
   const scrim = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // A window over the page takes the keyboard: focus moves into it when it opens, Tab stays inside it, and
+  // focus goes back to where it was when it closes. A corner window leaves the page usable, so it does not.
+  useEffect(() => {
+    if (aside) return;
+    const before = document.activeElement as HTMLElement | null;
+    const el = box.current;
+    if (el && !el.contains(document.activeElement)) el.focus();
+    const tab = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !el) return;
+      const open = Array.from(document.querySelectorAll(".scrim:not(.aside)"));
+      if (open[open.length - 1] !== scrim.current) return;          // only the window on top holds the focus
+      const stops = Array.from(el.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+      )).filter((x) => x.offsetParent !== null);
+      if (!stops.length) { e.preventDefault(); el.focus(); return; }
+      const first = stops[0], last = stops[stops.length - 1];
+      const at = document.activeElement;
+      if (!el.contains(at)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && (at === first || at === el)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", tab);
+    return () => { window.removeEventListener("keydown", tab); if (before && document.contains(before)) before.focus(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     // Two windows can be open at once (a corner window and one over it): Escape closes only the one on top.
     const h = (e: KeyboardEvent) => {
@@ -117,7 +143,7 @@ export function Modal({ title, children, onClose, wide, aside }: {
   }, [onClose]);
   return (
     <div ref={scrim} className={"scrim" + (aside ? " aside" : "")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={"modal" + (wide ? " wide" : "")} role="dialog" aria-modal={aside ? undefined : "true"} aria-label={title}>
+      <div ref={box} tabIndex={-1} className={"modal" + (wide ? " wide" : "")} role="dialog" aria-modal={aside ? undefined : "true"} aria-label={title}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <h2>{title}</h2>
           <button className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button>

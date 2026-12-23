@@ -523,12 +523,14 @@ one more field, named in the table.
 | 400 | `invalid_pages` | The pages sent with a job cannot be used: they cannot be read, they name a page or a range of pages the file does not have, they leave no page, or the file input does not take pages from a caller | Read the message; see [Pages](#pages) |
 | 400 | `invalid_file` | A file is empty or of a type that cannot be read | Send a PDF, an image or a text file |
 | 400 | `file_not_found` | No file has the id that was sent | Store the file again, or send it with the job |
+| 400 | `invalid_request` | The request holds a NUL character (`\u0000`), in a value, a label or a name | Remove the character and send the request again |
+| 403 | `forbidden` | The application runs for one machine only and the request named another host, or a browser sent the request to the screens' own routes from another site | Call the application by the address it is served at. This is not about a job or a flow |
 | 404 | `flow_not_found` | No published flow has that name or id | Check the name with `GET /api/v1/flows` |
 | 404 | `flow_not_published` | The flow exists but is not published | Publish it in the builder |
 | 404 | `job_not_found` | No job has that id | Check the id |
 | 404 | `page_not_found` | The file has no page with that number, or no file has that id | Check `pages` and `file_id` in the job's `files` |
 | 404 | `not_found` | There is no such address under `/api/v1` | Check the address and the method |
-| 405 | `method_not_allowed` | The request used a method the endpoint does not take | Use `GET` or `POST` as this page shows |
+| 405 | `method_not_allowed` | The request used a method the endpoint does not take, for example `GET` on a flow's `/jobs` address | Use `GET` or `POST` as this page shows |
 | 409 | `flow_name_ambiguous` | Several published flows match the name. The reply lists `flow_ids`. | Use a flow id |
 | 409 | `job_not_finished` | Results were asked for too early. The reply carries `job_status`. | Keep polling the status |
 | 409 | `job_failed` | Results were asked for, but the job failed. `error` holds the reason. The reply carries `job_status`. | Read the reason; see [Troubleshooting](../operations/troubleshooting.md) |

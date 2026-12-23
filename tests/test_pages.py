@@ -374,6 +374,8 @@ class _Db:
             return _Cursor([{"next_seq": self.seq}])
         elif sql.startswith("UPDATE job_steps SET items_in = coalesce"):
             self.steps[params[5]].update(items_in=params[0], items_kept=params[1], tasks_total=params[2])
+        elif sql.startswith("INSERT INTO quota"):       # the model's quota row is made sure of; nothing to keep
+            pass
         elif sql.startswith("SELECT pg_notify"):
             pass
         else:

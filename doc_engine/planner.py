@@ -18,7 +18,7 @@ import psycopg
 from . import flows, page_selection, prompts
 from .config import Section, model_cfg
 from .page_selection import PagesError
-from .db import Db, Jsonb
+from .db import Db, Jsonb, ensure_quota
 
 log = logging.getLogger("doc_engine.planner")
 
@@ -127,7 +127,8 @@ def source_items(doc: dict, source_id: str) -> list[dict]:
 
 
 class CallTooLarge(ValueError):
-    """A planned call would send more input than its model accepts in a minute, so it could never be admitted."""
+    """A planned call would send more than its model accepts: more input than it takes in a minute, so it could
+    never be admitted, or more PDF pages or tokens than one request may hold, so it would be refused."""
 
 
 async def runnable(db: Db, flow_id: str) -> dict | None:
@@ -196,7 +197,11 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
     total_pages = sum(sent_count(d) for d in documents.values())      # the pages that are sent
     notes = [note for d in documents.values() for note in d.get("notes") or []]
 
+    runs = 0
+
     async def go(conn: psycopg.AsyncConnection) -> None:
+        nonlocal runs
+        runs += 1
         # The files are held until the job is in: a file being removed at this moment is either still there for
         # the whole of this transaction, or already gone and the run is refused.
         ids = sorted({d["document_id"] for d in documents.values()})
@@ -206,10 +211,18 @@ async def submit_job(db: Db, cfg: Section, *, graph: dict, flow_id: str | None, 
         cur = await conn.execute(
             """INSERT INTO jobs (job_id, flow_id, flow_name, flow_version, graph, document_id, document_name, pages,
                                  documents, input_values, priority, priority_rank, label)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (job_id) DO NOTHING RETURNING *""",
             (job_id, flow_id, flow_name, flow_version, Jsonb(graph), first["document_id"], names, total_pages,
              Jsonb(documents), Jsonb(values), priority, PRIORITY_RANK[priority], label))
         job = await cur.fetchone()
+        if job is None:
+            # The job is already stored. This transaction is run again when the connection is lost (Db.run), and
+            # that can happen after the database committed it and before this process heard so: the job is in,
+            # whole, and this run has nothing to add. On the first run it would be another job's id, which is
+            # refused as it always was.
+            if runs == 1:
+                raise RuntimeError(f"job id {job_id} is already in use")
+            return
         for n in nodes.values():
             d = n.get("data") or {}
             ins = model = None
@@ -508,9 +521,11 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
 
     model = step["model"]
     mcfg = model_cfg(cfg, model)
+    await ensure_quota(conn, cfg, model)
     system = prompts.system_text(step, multi)
     static_tokens = flows.text_tokens(system)
     cacheable = prompts.is_cacheable(cfg, model, system)
+    surely_cached = cacheable and static_tokens >= float(mcfg.get("cache_min_tokens", 1024))
     per_page = float(mcfg.get("input_tokens_per_page", 1728))
     pkey = flows.profile_key(job.get("flow_id"), nid, model, step["thinking"])
     n = len(groups)
@@ -569,6 +584,7 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
     # References: sent whole with every call of this step.
     refs: list[dict] = []
     ref_tokens = 0.0
+    ref_pdf_pages = 0                            # PDF pages attached to every call as a reference
     for r in flows.reference_edges(graph, nid):
         rn = nodes[r["source"]]
         if rn["type"] == "source":
@@ -578,6 +594,7 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
                          # A source that selects pages is attached as those pages only, under their own numbers.
                          **({"page_list": sent_pages(d)} if d.get("selection") else {})})
             ref_tokens += sent_count(d) * float(d.get("page_tokens") or per_page)
+            ref_pdf_pages += sent_count(d) if (d.get("kind") or "pdf") == "pdf" else 0
         else:
             ids = [it["task_id"] for it in ref_items.get(rn["id"], []) if it.get("task_id")]
             refs.append({"kind": "step", "node_id": rn["id"], "label": flows.node_title(rn), "task_ids": ids})
@@ -588,6 +605,7 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
     seq0 = await _take_seq(conn, job_id, n)
     stream = n <= 2
     rows = []
+    most_pdf_pages = 0                           # the most PDF pages of its own material that one call carries
     carries_pages = ed["consume"] in ("pages", "both")
     sent_by_src: dict[str, list[int]] = {}       # the pages each source sent: every page, or the ones it selects
     for i, g in enumerate(groups):
@@ -599,7 +617,12 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
         if src_id in documents and src_id not in sent_by_src:
             sent_by_src[src_id] = sent_pages(documents[src_id])
         gaps = carries_pages and pages_apart(pages, sent_by_src.get(src_id))
-        est = 150.0 + (0.0 if cacheable else static_tokens) + ref_tokens
+        if carries_pages and ((documents.get(src_id) or {}).get("kind") or "pdf") == "pdf":
+            most_pdf_pages = max(most_pdf_pages, len(pages))
+        # A static prompt that is read from the cache costs no input. That is counted on only when the prompt is
+        # surely long enough for the model to cache: one a little short is still marked (prompts.is_cacheable
+        # leans that way, the count being rough), but the model may not cache it, and then every call sends it.
+        est = 150.0 + (0.0 if surely_cached else static_tokens) + ref_tokens
         if ed["consume"] in ("pages", "both"):      # a PDF page costs the model's figure; images and text carry their own
             est += len(pages) * float((documents.get(src_id) or {}).get("page_tokens") or per_page)
         if ed["consume"] in ("outputs", "both"):
@@ -619,6 +642,23 @@ async def plan_target(conn: psycopg.AsyncConnection, cfg: Section, job: dict, sr
             f"{flows.node_title(target)}: one call would send about {round(biggest):,} input tokens, and "
             f"{mcfg.get('label', model)} accepts {round(itpm):,} per minute. Use a smaller window, attach less as a "
             f"reference, or summarize the input in an earlier step.")
+    # What one request may hold, where the settings say (models.<name>.max_pages_per_request and context_tokens;
+    # neither is checked when it is not set). The gateway would refuse such a call, and by then the steps before
+    # this one are paid for.
+    page_limit = int(mcfg.get("max_pages_per_request") or 0)
+    if page_limit and most_pdf_pages + ref_pdf_pages > page_limit:
+        raise CallTooLarge(
+            f"{flows.node_title(target)}: one call would send {most_pdf_pages + ref_pdf_pages:,} PDF pages"
+            f"{f', {ref_pdf_pages:,} of them attached as a reference' if ref_pdf_pages else ''}, and "
+            f"{mcfg.get('label', model)} accepts {page_limit:,} in one request. Use a smaller window, or summarize "
+            f"the reference in a step first and use that step as the reference.")
+    context = float(mcfg.get("context_tokens") or 0)
+    whole = biggest + (0.0 if not surely_cached else static_tokens) + float(step["max_tokens"])
+    if context and whole > context:
+        raise CallTooLarge(
+            f"{flows.node_title(target)}: one call would hold about {round(whole):,} tokens (what it sends plus its "
+            f"max output tokens of {int(step['max_tokens']):,}), and {mcfg.get('label', model)} holds {round(context):,}. "
+            f"Use a smaller window, attach less as a reference, or summarize the input in an earlier step.")
     async with conn.cursor() as cur:
         await cur.executemany(
             """INSERT INTO tasks (job_id, node_id, seq, state, model, priority_rank, job_submitted_at, gate_task_id,
@@ -659,7 +699,9 @@ async def release_gated(conn: psycopg.AsyncConnection, cfg: Section, task: dict)
     if task["kind"] == "warmup" and first_wave > 0:
         cur = await conn.execute(
             "SELECT task_id FROM tasks WHERE gate_task_id = %s AND state = 'waiting' "
-            "ORDER BY priority_rank, job_submitted_at, seq, task_id", (task["task_id"],))   # the queue's own order
+            # Locked, so a call cancelled in this moment is not among them: it would be set ready again, or
+            # the rest would be left waiting behind a call that never runs.
+            "ORDER BY priority_rank, job_submitted_at, seq, task_id FOR UPDATE", (task["task_id"],))   # the queue's own order
         ids = [r["task_id"] for r in await cur.fetchall()]
         wave, rest = ids[:first_wave], ids[first_wave:]
         if wave:

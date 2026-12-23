@@ -160,6 +160,15 @@ class App:
                 return jobs
             time.sleep(0.5)
 
+    def until(self, ready, seconds: float = 20) -> bool:
+        """Waits for a state, not for a fixed time: True as soon as ready() is, False when the time runs out."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if ready():
+                return True
+            time.sleep(0.05)
+        return bool(ready())
+
     def steps_exact(self, ids: list[str]) -> bool:
         """Every step of every job finished exactly its planned number of tasks."""
         rows = self.sql("SELECT count(*) FROM job_steps WHERE job_id = ANY(%s) AND tasks_done <> tasks_total", ids)
@@ -213,6 +222,325 @@ def switch_graph(op: str = "equals", starve: bool = False) -> dict:
         {"id": "e10", "source": "no", "target": "o_no", "data": {}},
         {"id": "e11", "source": "join", "target": "o_join", "data": {}},
     ]}
+
+
+def one_step(system: str, fields: list[dict] | None = None, model: str = "haiku", thinking: str = "off",
+             max_tokens: int = 200) -> dict:
+    """File -> Ask -> Answer: one call that reads the whole of a small sample file."""
+    out = {"type": "schema", "fields": fields} if fields else {"type": "text", "fields": []}
+    return {"inputs": [], "nodes": [
+        {"id": "src", "type": "source", "position": {"x": 0, "y": 0}, "data": {"title": "File", "default_document": "doc_sample_trade_po"}},
+        {"id": "ask", "type": "step", "position": {"x": 300, "y": 0}, "data": {
+            "title": "Ask", "model": model, "max_tokens": max_tokens, "expected_output": 40, "thinking": thinking,
+            "system": system, "instructions": "Do the step.", "output": out}},
+        {"id": "out", "type": "output", "position": {"x": 600, "y": 0}, "data": {"title": "Answer", "format": "text"}}],
+        "edges": [{"id": "e1", "source": "src", "target": "ask", "data": {"instruction": "reduce"}},
+                  {"id": "e2", "source": "ask", "target": "out", "data": {}}]}
+
+
+def fixes_2026_12_23(a: "App", conninfo: dict, gw_port: int, st_job: str, stored: list[int]) -> None:
+    """Checks for the fixes of 2026-12-23, each named by the finding it closes."""
+    import threading
+    print("fixes of 2026-12-23")
+
+    def run(graph: dict, name: str) -> tuple[dict, list[tuple]]:
+        r = a.http.post("/api/jobs", json={"graph": graph, "flow_name": name, "document_id": "doc_sample_trade_po"})
+        jid = r.json()["job_ids"][0] if r.status_code == 200 else ""
+        job = a.wait_jobs([jid])[0] if jid else {"error": r.text[:200]}
+        return job, (a.sql("SELECT outcome, count(*) FROM calls WHERE job_id = %s GROUP BY 1 ORDER BY 1", jid) if jid else [])
+
+    # R21. Thinking that uses every output token leaves no answer. The call is not sent again, and the job's
+    # error says what to change.
+    job, calls = run(one_step("FAKE_THINK_ALL Answer briefly.", thinking="high"), "Thought too long")
+    check(job.get("state") == "failed" and "before it wrote an answer, on thinking" in str(job.get("error"))
+          and "Raise Max output tokens" in str(job.get("error")) and calls == [("empty", 1)],
+          "a reply with no answer because thinking used the limit fails the job with advice, and is not sent again",
+          f"{job.get('state')} {str(job.get('error'))[:240]} {calls}")
+
+    # V98. A reply that is not the JSON asked for is sent again; when it never is, the job fails and says why.
+    kind = [{"name": "kind", "type": "enum", "values": ["A"]}]
+    job, calls = run(one_step("FAKE_BAD_JSON_ONCE Answer briefly.", kind), "Bad once")
+    check(job.get("state") == "done" and calls == [("invalid", 1), ("ok", 1)],
+          "a structured reply that is not valid JSON is asked for again, and the job finishes", f"{job.get('state')} {job.get('error')} {calls}")
+    job, calls = run(one_step("FAKE_BAD_JSON Answer briefly.", kind), "Bad always")
+    check(job.get("state") == "failed" and "did not match the output schema" in str(job.get("error")) and calls == [("invalid", 3)],
+          "one that is never valid JSON fails the job after its attempts, with words that say so",
+          f"{job.get('state')} {str(job.get('error'))[:200]} {calls}")
+
+    # V99, V100. The fake gateway refuses what a real endpoint refuses.
+    def gateway(body: dict, token: str | None = "x") -> int:
+        req = urllib.request.Request(f"http://127.0.0.1:{gw_port}/v1/messages", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    ask = {"model": "system.ai.claude-haiku-5-5", "max_tokens": 5, "messages": [{"role": "user", "content": "hello"}]}
+    bad_pdf = {**ask, "messages": [{"role": "user", "content": [
+        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "bm90IGEgcGRm"}}]}]}
+    got = [gateway(ask), gateway(ask, None), gateway({**ask, "model": "system.ai.no-such-model"}),
+           gateway({k: v for k, v in ask.items() if k != "max_tokens"}), gateway(bad_pdf)]
+    check(got == [200, 401, 404, 400, 400],
+          "the fake gateway refuses a request with no token, an unknown model, no max_tokens, or a file that is not a PDF", str(got))
+
+    # R189, R30, R244. The model is paused for the length of these, so nothing of the job below is sent.
+    a.sql("UPDATE quota SET hold_until = clock_timestamp() + interval '10 minutes' WHERE model = 'haiku' RETURNING 1")
+    other = psycopg.connect(**conninfo, options=f"-c search_path={SCHEMA}")       # a second session, with a transaction open
+    try:
+        r = a.http.post("/api/jobs", json={"graph": one_step("Answer briefly."), "flow_name": "Held", "document_id": "doc_sample_trade_po"})
+        jid = r.json()["job_ids"][0]
+        a.until(lambda: a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND state = 'ready'", jid)[0][0] == 1, 10)
+        said = a.sql("SELECT de_admit('e2e-check', 900)")[0][0]
+        check(said.get("kind") == "held" and 0 < float(said.get("wait_s") or 0) <= 1.0,
+              "while a model is paused, the dispatcher is told to look again within a second", str(said)[:200])
+        # A cancel holds the job's row and then waits for the job's calls. Admission must not wait for that row
+        # while it holds the quota rows: it passes the call over and answers at once.
+        other.execute("SELECT 1 FROM jobs WHERE job_id = %s FOR UPDATE", (jid,))
+        a.pg.execute("SET statement_timeout = '5s'")
+        t0 = time.time()
+        try:
+            said = a.sql("SELECT de_admit('e2e-check', 900)")[0][0]
+        except psycopg.Error as e:
+            said = {"error": str(e).strip()[:120]}
+        took = time.time() - t0
+        a.pg.execute("RESET statement_timeout")
+        other.rollback()
+        check(said.get("reason") == "job_busy" and took < 3,
+              "admission does not wait for a job whose row is locked: the call is passed over and tried again", f"{said} after {took:.1f} s")
+        # The job has ended and one of its calls is still ready, as when a call is returned to the queue in the
+        # moment its job is cancelled. It is not sent: admission cancels it.
+        a.sql("UPDATE jobs SET state = 'cancelled', finished_at = clock_timestamp() WHERE job_id = %s RETURNING 1", jid)
+        a.until(lambda: a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND state = 'ready'", jid)[0][0] == 0, 10)
+        left = a.sql("SELECT state, count(*) FROM tasks WHERE job_id = %s GROUP BY 1", jid)
+        check(left == [("cancelled", 1)] and a.sql("SELECT count(*) FROM calls WHERE job_id = %s", jid)[0][0] == 0,
+              "a call left ready after its job ended is cancelled by admission and never sent", str(left))
+    finally:
+        other.close()
+        a.sql("UPDATE quota SET hold_until = NULL WHERE model = 'haiku' RETURNING 1")
+
+    # R124. Another process starting with other settings can remove a model's quota row. A job that uses the
+    # model puts the row back when its calls are planned, so they are not left waiting for ever.
+    gone = a.sql("DELETE FROM quota WHERE model = 'opus' RETURNING 1")
+    job, calls = run(one_step("Answer briefly.", model="opus"), "Row put back")
+    check(len(gone) == 1 and job.get("state") == "done" and a.sql("SELECT count(*) FROM quota WHERE model = 'opus'")[0][0] == 1,
+          "a job on a model whose quota row was removed puts the row back and runs", f"{len(gone)} {job.get('state')} {job.get('error')}")
+
+    # R71. A file removed through another instance is not shown from this one's memory.
+    page = urllib.request.urlopen(f"{a.base}/api/documents/doc_sample_trade_po/pages/1", timeout=30).read()
+    up = a.http.upload("/api/documents", page, {"name": "e2e removed elsewhere.pdf"})
+    fid = up.json().get("document_id", "")
+    first = a.http.get(f"/api/documents/{fid}/pages/1").status_code          # now in this process's memory
+    a.sql("DELETE FROM documents WHERE document_id = %s RETURNING 1", fid)   # as another instance would remove it
+    after = [a.http.get(f"/api/documents/{fid}/pages/1").status_code, a.http.get(f"/api/v1/files/{fid}/pages/1").status_code]
+    check(first == 200 and after == [404, 404], "a page of a file that was removed elsewhere is no longer shown", f"{first} {after}")
+
+    # V113. Removing a file: one nothing uses is removed, a sample is refused, and so is one a waiting job uses.
+    spare = a.http.upload("/api/documents", page, {"name": "e2e spare.pdf"}).json().get("document_id", "")
+    used = a.http.upload("/api/documents", page, {"name": "e2e in use.pdf"}).json().get("document_id", "")
+    a.sql("UPDATE quota SET hold_until = clock_timestamp() + interval '10 minutes' WHERE model = 'haiku' RETURNING 1")
+    try:
+        graph = one_step("Answer briefly.")
+        graph["nodes"][0]["data"].pop("default_document")
+        waiting = a.http.post("/api/jobs", json={"graph": graph, "flow_name": "Uses a file", "document_id": used}).json()["job_ids"][0]
+        got = [a.http.delete(f"/api/documents/{spare}").status_code, a.http.delete("/api/documents/doc_sample_trade_po").status_code,
+               a.http.delete(f"/api/documents/{used}").status_code, a.http.delete("/api/documents/doc_not_there").status_code]
+        kept = a.sql("SELECT count(*) FROM documents WHERE document_id = ANY(%s)", [spare, used, "doc_sample_trade_po"])[0][0]
+        check(got[0] == 200 and got[1] == 400 and got[2] in (400, 409) and got[3] == 404 and kept == 2,
+              "an unused file is removed; a sample, a file a waiting job uses and an unknown file are each refused", f"{got} kept {kept}")
+        # V117. A caller cancels its job through the public endpoint.
+        r = a.http.post(f"/api/v1/jobs/{waiting}/cancel")
+        r2 = a.http.post("/api/v1/jobs/job_not_there/cancel")
+        check(r.status_code == 200 and r.json().get("status") == "cancelled" and a.wait_jobs([waiting], 20)[0]["state"] == "cancelled"
+              and r2.status_code == 404 and r2.json().get("code") == "job_not_found",
+              "a job is cancelled through the public endpoint, and an unknown job is not found", f"{r.status_code} {r.text[:120]} {r2.status_code}")
+    finally:
+        a.sql("UPDATE quota SET hold_until = NULL WHERE model = 'haiku' RETURNING 1")
+
+    # V112. Saving a flow: a save that follows an older save is refused, and an empty canvas from a screen that
+    # never loaded the flow does not replace a draft that has blocks.
+    made = a.http.post("/api/flows", json={"name": "e2e save", "graph": one_step("Answer briefly.")}).json()
+    fl = made["flow_id"]
+    rev = a.http.get(f"/api/flows/{fl}").json().get("revision", 0)
+    ok1 = a.http.put(f"/api/flows/{fl}", json={"name": "e2e save 2", "graph": one_step("Answer."), "revision": rev})
+    stale = a.http.put(f"/api/flows/{fl}", json={"name": "e2e save 3", "graph": one_step("Other."), "revision": rev})
+    empty = a.http.put(f"/api/flows/{fl}", json={"graph": {"nodes": [], "edges": []}})
+    now = a.http.get(f"/api/flows/{fl}").json()
+    check(ok1.status_code == 200 and stale.status_code == 409 and stale.json().get("code") == "changed_elsewhere"
+          and empty.status_code == 409 and now["name"] == "e2e save 2" and len(now["graph"]["nodes"]) == 3,
+          "a save that follows an older save is refused, and so is an empty canvas over a draft with blocks",
+          f"{ok1.status_code} {stale.status_code} {empty.status_code} {now['name']}")
+
+    # V118. Discarding a draft puts back the saved version: its name and its blocks.
+    a.http.post(f"/api/flows/{fl}/versions").raise_for_status()
+    saved = a.http.get(f"/api/flows/{fl}").json()
+    a.http.put(f"/api/flows/{fl}", json={"name": "e2e edited", "graph": one_step("Changed after saving."), "revision": saved["revision"]}).raise_for_status()
+    edited = a.http.get(f"/api/flows/{fl}").json()
+    r = a.http.post(f"/api/flows/{fl}/discard", json={"revision": edited["revision"]})
+    back = a.http.get(f"/api/flows/{fl}").json()
+    system = lambda f: next(n["data"]["system"] for n in f["graph"]["nodes"] if n["id"] == "ask")       # noqa: E731
+    check(r.status_code == 200 and system(edited) == "Changed after saving." and system(back) == "Answer."
+          and back["name"] == "e2e save 2" and back["version"] == saved["version"],
+          "discarding a draft puts back the name and the blocks of the saved version", f"{r.status_code} {back['name']} {system(back)}")
+
+    # V61. Two flows of one name, each with a saved version and nothing changed since, published at the same
+    # moment: one is published and the other refused.
+    twins = []
+    for _ in range(2):
+        t = a.http.post("/api/flows", json={"name": "e2e twin", "graph": one_step("Answer briefly.")}).json()["flow_id"]
+        a.http.post(f"/api/flows/{t}/versions").raise_for_status()
+        twins.append(t)
+    got2: dict[str, int] = {}
+    threads = [threading.Thread(target=lambda t=t: got2.__setitem__(t, Http(a.base).post(f"/api/flows/{t}/publish").status_code)) for t in twins]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    live = a.sql("SELECT count(*) FROM flows WHERE flow_id = ANY(%s) AND published_version IS NOT NULL", twins)[0][0]
+    check(sorted(got2.values()) == [200, 400] and live == 1,
+          "of two flows of one name published at the same moment without a change, one is refused", f"{got2} published {live}")
+    for t in twins + [fl]:
+        a.http.delete(f"/api/flows/{t}")
+
+    # V63. GET on the address that starts a job is the wrong method, not a flow that does not exist.
+    r = a.http.get("/api/v1/flows/contract-file-review/jobs")
+    r2 = a.http.get("/api/v1/flows/no-such-flow/jobs")
+    check(r.status_code == 405 and r.json().get("code") == "method_not_allowed" and r2.status_code == 404 and r2.json().get("code") == "flow_not_found",
+          "GET on a flow's job-start address answers 405, and 404 when there is no such flow", f"{r.status_code} {r.text[:120]} {r2.status_code}")
+
+    # V37, V59. A NUL character in a request body cannot be stored. It is refused with a reason, in the shape
+    # every refusal of the public endpoint has, and no job is made.
+    before = a.sql("SELECT count(*) FROM jobs")[0][0]
+    graph_ = a.http.get("/api/flows/flow_sample_contract").json()["graph"]
+    titles_ = {n_["id"]: (n_.get("data") or {}).get("title") for n_ in graph_["nodes"]}
+    files_ = {titles_[k_]: v_ for k_, v_ in a.sample_files("flow_sample_contract").items()}
+    r = a.http.post("/api/v1/flows/contract-file-review/jobs", json={"files": files_, "label": "night\u0000run"})
+    r2 = a.http.post("/api/jobs", json={"flow_id": "flow_sample_contract", "documents": a.sample_files("flow_sample_contract"), "label": "night\u0000run"})
+    check(r.status_code == 400 and r.json().get("code") == "invalid_request" and "NUL" in r.json().get("error", "")
+          and r2.status_code == 400 and a.sql("SELECT count(*) FROM jobs")[0][0] == before,
+          "a NUL character in a request body is refused with a reason, and no job is made", f"{r.status_code} {r.text[:160]} {r2.status_code} {r2.text[:120]}")
+
+    # R99. A request to the screens' routes that a browser says came from another site is refused.
+    req = urllib.request.Request(f"{a.base}/api/jobs/{st_job}/cancel", data=b"", method="POST", headers={"Sec-Fetch-Site": "cross-site"})
+    try:
+        urllib.request.urlopen(req, timeout=30)
+        crossed = 200
+    except urllib.error.HTTPError as e:
+        crossed = e.code
+    check(crossed == 403, "a POST to the screens' routes from another site is refused", str(crossed))
+
+    # R53. Each event of the stream carries its id, so a browser that reconnects by itself says where it had got
+    # to (Last-Event-ID) and is sent what follows, not everything since the page was opened.
+    def frames(headers: dict, upto: int) -> tuple[list[int], list[int]]:
+        marks, ids = [], []
+        req_ = urllib.request.Request(f"{a.base}/api/stream?job_id={st_job}&after=0", headers=headers)
+        with urllib.request.urlopen(req_, timeout=30) as r_:
+            kind_ = ""
+            for raw_ in r_:
+                line_ = raw_.decode().rstrip("\n")
+                if line_.startswith("id: "):
+                    marks.append(int(line_[4:]))
+                elif line_.startswith("event: "):
+                    kind_ = line_[7:]
+                elif line_.startswith("data: ") and kind_ == "event":
+                    ids.append(json.loads(line_[6:])["event_id"])
+                    if ids[-1] >= upto:
+                        break
+                elif line_.startswith("data: ") and kind_ == "quota":
+                    break                                     # the catch-up is over
+        return marks, ids
+    marks, ids = frames({}, stored[-1])
+    far = stored[-1] + 1000                                   # a reader that is well past this job's last event
+    _, later = frames({"Last-Event-ID": str(far)}, far)
+    check(marks == ids == stored and later == [],
+          "each event of the stream carries its id, and a reader that names the last id it saw is not sent earlier ones",
+          f"{len(marks)} ids for {len(ids)} events of {len(stored)}; sent again: {len(later)}")
+
+    # V111. What a finished job is said to have cost is the sum over its calls.
+    cost = a.http.get(f"/api/jobs/{st_job}", params={"events": "false"}).json().get("cost")
+    summed = a.sql("SELECT coalesce(sum(cost), 0), count(*) FROM calls WHERE job_id = %s", st_job)[0]
+    check(cost is not None and summed[1] > 0 and abs(float(cost) - float(summed[0])) < 1e-9 and float(cost) > 0,
+          "the cost shown for a finished job is the sum of the stored cost of its calls", f"{cost} against {summed}")
+
+
+async def lost_commit(cfg_path: Path) -> dict:
+    """R88, R91, R101. The connection is lost after the database committed a transaction and before the
+    application heard so, and the transaction is run again (Db.run). Done here for the two transactions where
+    the second run did harm: storing a job, and recording a reply. The application is stopped by now, so
+    nothing else takes the job's call. Returns what the database holds afterwards."""
+    from datetime import datetime, timedelta, timezone
+    from doc_engine import planner
+    from doc_engine.db import Db
+    from doc_engine.gateway import CallResult
+    from doc_engine.worker import Worker
+
+    class LosesTheAnswer(Db):
+        lose = 0
+
+        async def run(self, fn, retries: int = 3):
+            async def once(conn):
+                out = await fn(conn)                # Db.tx has committed when this returns
+                if self.lose:
+                    self.lose -= 1
+                    raise psycopg.OperationalError("the connection was lost while the commit was answered")
+                return out
+            return await super().run(once, retries)
+
+    cfg = load_config(cfg_path)
+    db = LosesTheAnswer(cfg)
+    out: dict = {}
+    try:
+        graph = one_step("Answer briefly.")
+        documents = await planner.resolve_documents(db, graph, default_id="doc_sample_trade_po")
+        db.lose = 1
+        try:
+            job_id = await planner.submit_job(db, cfg, graph=graph, flow_id=None, flow_name="Lost commit",
+                                              flow_version=None, documents=documents)
+        except Exception as e:  # noqa: BLE001
+            return {"submit_error": f"{type(e).__name__}: {e}"[:300]}
+        finally:
+            db.lose = 0
+        out["jobs"] = (await db.fetchone("SELECT count(*) AS n FROM jobs WHERE job_id = %s", (job_id,)))["n"]
+        out["submitted"] = (await db.fetchone(
+            "SELECT count(*) AS n FROM events WHERE job_id = %s AND kind = 'job_submitted'", (job_id,)))["n"]
+        out["tasks"] = (await db.fetchone("SELECT count(*) AS n FROM tasks WHERE job_id = %s", (job_id,)))["n"]
+
+        w = Worker(cfg, db)
+        await db.execute("INSERT INTO workers (worker_id) VALUES (%s)", (w.worker_id,))
+        task = rid = None
+        for _ in range(200):                        # calls left ready by earlier checks may come first
+            r = (await db.fetchone("SELECT de_admit(%s, %s) AS r", (w.worker_id, 900.0)))["r"]
+            if r["kind"] == "admitted" and r["task"]["job_id"] == job_id and r["task"]["kind"] == "call":
+                task, rid = r["task"], r["reservation_id"]
+                break
+            if r["kind"] != "admitted":
+                await asyncio.sleep(0.1)
+        if task is None:
+            return {**out, "record_error": "the job's call was never admitted"}
+        now = datetime.now(timezone.utc)
+        res = CallResult(outcome="ok", text="Done.", stop_reason="end_turn", input_tokens=900, output_tokens=12,
+                         sent_at=now - timedelta(seconds=2), done_at=now)
+        db.lose = 1
+        try:
+            await w._record(task, rid, res, None, "off")
+        except Exception as e:  # noqa: BLE001
+            out["record_error"] = f"{type(e).__name__}: {e}"[:300]
+        finally:
+            db.lose = 0
+        out["calls"] = (await db.fetchone(
+            "SELECT count(*) AS n FROM calls WHERE task_id = %s AND reservation_id = %s", (task["task_id"], rid)))["n"]
+        out["calls_of_job"] = (await db.fetchone(
+            "SELECT count(*) AS n FROM calls WHERE job_id = %s AND kind = 'call'", (job_id,)))["n"]
+        out["late"] = (await db.fetchone(
+            "SELECT count(*) AS n FROM events WHERE job_id = %s AND kind = 'task_late_reply'", (job_id,)))["n"]
+        out["task"] = (await db.fetchone("SELECT state FROM tasks WHERE task_id = %s", (task["task_id"],)))["state"]
+        out["job"] = (await db.fetchone("SELECT state FROM jobs WHERE job_id = %s", (job_id,)))["state"]
+        await db.execute("DELETE FROM workers WHERE worker_id = %s", (w.worker_id,))
+        await db.execute("SELECT de_reap(1e9, 0)")      # whatever else was admitted on the way goes back
+        await w.client.close()
+        return out
+    finally:
+        await db.close()
 
 
 def gate_graph(op: str = "equals") -> dict:
@@ -306,6 +634,7 @@ def main() -> int:
     raw = yaml.safe_load(base_cfg_path.read_text())
     raw["gateway"]["base_url"] = f"http://127.0.0.1:{gw_port}"
     raw["server"]["port"] = app_port
+    raw["postgres"]["schema"] = SCHEMA           # the settings file names a schema of its own; the test has another
     raw["ledger"]["dead_worker_after_s"] = 12   # heartbeats are every 5 seconds
     raw["ledger"]["reaper_interval_s"] = 1
     # Quota drains in real time whatever the gateway's speed, so ten jobs under the real limits take minutes.
@@ -387,6 +716,7 @@ def main() -> int:
         # ---------------------------------------------------------------- one job of each sample flow
         print("one job per sample flow")
         flows_ = {f["flow_id"]: f["name"] for f in a.http.get("/api/flows").json() if f.get("is_sample")}
+        refs_seen: list[tuple[str, int, int]] = []       # per sample flow: references found, and how many were sound
         for fid, name in sorted(flows_.items()):
             ids = a.submit(fid)
             job = a.wait_jobs(ids)[0]
@@ -413,9 +743,18 @@ def main() -> int:
             r = a.http.get(f"/api/jobs/{ids[0]}/checks")
             c = r.json() if r.status_code == 200 else {}
             refs = c.get("references") or {}
-            check(r.status_code == 200 and c.get("totals", {}).get("calls", 0) > 0
-                  and refs.get("unsound_count") == (refs.get("in_text", 0) - refs.get("in_text_sound", 0)) + (refs.get("in_data", 0) - refs.get("in_data_sound", 0)),
-                  f"{name}: the checks on the run are worked out", f"status {r.status_code}, {str(c)[:200]}")
+            # The number of calls is the job's own, and no more references are sound than were found. The count of
+            # unsound ones is not compared with the sum it is made from: that could not fail.
+            own_calls = a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND kind = 'call' AND state = 'done'", ids[0])[0][0]
+            check(r.status_code == 200 and c.get("totals", {}).get("calls", 0) == own_calls > 0
+                  and 0 <= refs.get("in_text_sound", -1) <= refs.get("in_text", -1)
+                  and 0 <= refs.get("in_data_sound", -1) <= refs.get("in_data", -1),
+                  f"{name}: the checks on the run count the job's own calls, and no more sound references than references",
+                  f"status {r.status_code}, calls {own_calls}, {str(c)[:200]}")
+            refs_seen.append((name, refs.get("in_text", 0) + refs.get("in_data", 0), refs.get("in_text_sound", 0) + refs.get("in_data_sound", 0)))
+
+        check(sum(1 for _, found, _ in refs_seen if found > 0) >= 3 and any(sound > 0 for _, _, sound in refs_seen),
+              "the checks find page references in the runs of the sample flows, and sound ones among them", str(refs_seen))
 
         # ---------------------------------------------------------------- ten jobs at once
         print("ten jobs at once")
@@ -491,11 +830,13 @@ def main() -> int:
         # ---------------------------------------------------------------- cancel
         print("cancel")
         ids = a.submit("flow_sample_medical")
-        time.sleep(1.0)
+        # Cancelled once the job has a call in flight, however fast or slow this machine is.
+        a.until(lambda: a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND state = 'running'", ids[0])[0][0] > 0, 20)
         a.http.post(f"/api/jobs/{ids[0]}/cancel").raise_for_status()
         job = a.wait_jobs(ids, 30)[0]
-        time.sleep(1.5)
-        left = a.sql("SELECT count(*) FROM tasks WHERE job_id = %s AND state IN ('waiting','ready','running','lost')", ids[0])[0][0]
+        open_ = "SELECT count(*) FROM tasks WHERE job_id = %s AND state IN ('waiting','ready','running','lost')"
+        a.until(lambda: a.sql(open_, ids[0])[0][0] == 0, 20)       # calls in flight when it was cancelled finish and are discarded
+        left = a.sql(open_, ids[0])[0][0]
         check(job["state"] == "cancelled" and left == 0, "a cancelled job stops and leaves no waiting calls",
               f"state {job['state']}, tasks left {left}")
         # A warm-up that was stopped with its job is not reported as a warm-up that failed.
@@ -1200,9 +1541,13 @@ def main() -> int:
               f"got {len(ids_)}, stored {len(upto_)}, missing {sorted(set(upto_) - set(ids_))[:8]}, last {live_[-1:]}")
         mid_ = ids_[len(ids_) // 2] if ids_ else 0
         again_ = [i for i, _ in listen_(st_job, mid_, last=stored_[-1] if stored_ else 0, seconds=30)]
-        check(bool(stored_) and again_ == [i for i in stored_ if i > mid_],
-              "a listener that comes back with the last event it saw gets the rest of them and none twice",
-              f"got {len(again_)}, expected {len([i for i in stored_ if i > mid_])}")
+        # It is sent a few it already has as well (the stream starts 300 ids before the place asked for, since an
+        # event can be stored behind a later one), each once and in order; the reader skips those by their id.
+        check(bool(stored_) and [i for i in again_ if i > mid_] == [i for i in stored_ if i > mid_]
+              and again_ == sorted(set(again_)) and all(i > mid_ - 300 for i in again_),
+              "a listener that comes back with the last event it saw gets the rest of them, each once and in order",
+              f"got {len(again_)}, expected at least {len([i for i in stored_ if i > mid_])}")
+        fixes_2026_12_23(a, conninfo, gw_port, st_job, stored_)
 
         # A reply the model declines ends the job with words that say so. It is not sent again, since the same
         # request would be declined again, and it is not stored as a result.
@@ -1679,10 +2024,10 @@ def main() -> int:
         print("a worker killed mid-run")
         main_workers = [w[0] for w in a.sql("SELECT worker_id FROM workers")]
         extra = start([PY, "-m", "doc_engine", "worker"], env, tmp / "worker.log")
-        time.sleep(3)
+        a.until(lambda: len(a.sql("SELECT worker_id FROM workers")) > len(main_workers), 30)     # it has started
         ids = a.submit("flow_sample_medical", count=2, bulk=0, confirm_saturation=True)
         extra_id = None
-        for _ in range(200):      # kill it only once it is sending a call of these jobs
+        for _ in range(600):      # kill it only once it is sending a call of these jobs
             row = a.sql("SELECT lease_owner FROM tasks WHERE job_id = ANY(%s) AND state = 'running' AND lease_owner <> ALL(%s) "
                         "LIMIT 1", ids, [w for w in main_workers])
             if row:
@@ -1754,8 +2099,48 @@ def main() -> int:
         streak = a.sql("SELECT max((data->>'hold_s')::float) FROM events WHERE kind = 'task_rejected' AND job_id = %s", ids[0])[0][0]
         check(streak is not None and streak > 1, "the pause after rejections grew beyond its first value", str(streak))
 
+        # A sample that was deleted comes back with the `samples` command. When a flow of the person's own has been
+        # published under its name since, the sample comes back unpublished: two published flows of one name could
+        # be reached by neither.
+        name_ = a.sql("SELECT name FROM flows WHERE flow_id = 'flow_sample_compare'")[0][0]
+        a.http.delete("/api/flows/flow_sample_compare").raise_for_status()
+        own_ = a.http.post("/api/flows", json={"name": name_, "graph": one_step("Answer briefly.")})
+        own_id = own_.json().get("flow_id", "")
+        pub_ = a.http.post(f"/api/flows/{own_id}/publish")
+        back_ = cli("samples")
+        row_ = a.sql("SELECT published_version, version FROM flows WHERE flow_id = 'flow_sample_compare'")
+        slug_ = "-".join(name_.lower().split())
+        seen_ = a.http.get(f"/api/v1/flows/{slug_}")
+        check(pub_.status_code == 200 and back_.returncode == 0 and row_ == [(None, 1)] and "not published" in back_.stdout
+              and seen_.status_code == 200 and seen_.json().get("flow_id") == own_id,
+              "a deleted sample comes back unpublished when another published flow has taken its name",
+              f"{pub_.status_code} {back_.returncode} {row_} {seen_.status_code} {back_.stdout[-300:]}")
+
+        # The worker of the application itself: the one still beating. (Workers this check killed are listed too,
+        # until they are cleared away ten minutes after their last beat.)
+        own_ = [w[0] for w in a.sql("SELECT worker_id FROM workers WHERE heartbeat_at > clock_timestamp() - interval '20 seconds'")]
         stop(app_proc)
-        check(app_proc.returncode is not None, "the application stops cleanly")
+        log_ = (tmp / "app.log").read_text(errors="replace")
+        listed_ = a.sql("SELECT count(*) FROM workers WHERE worker_id = ANY(%s)", own_)[0][0]
+        # A clean stop ends by itself (not killed after the wait), reports no failure while shutting down, takes
+        # its worker out of the list and leaves no call marked as being sent.
+        check(app_proc.returncode in (0, -signal.SIGTERM)
+              and not any(bad in log_ for bad in ("Application shutdown failed", "worker cleanup failed", "Traceback"))
+              and len(own_) == 1 and listed_ == 0
+              and a.sql("SELECT count(*) FROM tasks WHERE state = 'running'")[0][0] == 0,
+              "the application stops cleanly: no error while stopping, its worker taken off the list, no call left as being sent",
+              f"exit {app_proc.returncode}; its workers before {own_}, still listed {listed_}; "
+              f"{[line for line in log_.splitlines() if 'Traceback' in line or 'failed' in line][-3:]}")
+
+        # R88, R91, R101. With the application stopped: a transaction that was committed and is then run again.
+        print("a commit whose answer was lost")
+        os.environ.setdefault("FAKE_TOKEN", "x")
+        lost_ = asyncio.run(lost_commit(cfg_path))
+        check(lost_.get("jobs") == 1 and lost_.get("submitted") == 1 and "submit_error" not in lost_ and (lost_.get("tasks") or 0) >= 1,
+              "a job whose commit was not heard is stored once, and the request is answered with its id", str(lost_))
+        check(lost_.get("calls") == 1 and lost_.get("calls_of_job") == 1 and lost_.get("late") == 0
+              and lost_.get("task") == "done" and lost_.get("job") == "done" and "record_error" not in lost_,
+              "a reply whose commit was not heard is stored once: one call row, no late reply, the job done", str(lost_))
     finally:
         for p in list(procs):
             stop(p)

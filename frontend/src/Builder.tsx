@@ -176,7 +176,7 @@ function FlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     // The bare value says enough only for "equals". "is not letter" must not read as "letter".
     const v = data?.rule?.value && (data.rule.op ?? "equals") === "equals" ? String(data.rule.value) : ruleText(data?.rule);
     const read = data?.read === "windows" ? ` · windows of ${data?.window ?? 1}` : data?.read === "all" ? " · all at once" : "";
-    sub = (per ? `${v} · ${fmtInt(per.items_in)} → ${per.learned || !estimate?.assumed_filter_ratio ? "" : "~"}${fmtInt(per.items_kept)}` : v) + read;
+    sub = (per ? `${v} · ${fmtInt(per.items_in)} → ${per.ratio_assumed ?? (!per.learned && !!estimate?.assumed_filter_ratio) ? "~" : ""}${fmtInt(per.items_kept)}` : v) + read;
   }
   // The chip is not part of the line's own click area, so selecting it must also let go of a selected block:
   // otherwise Delete would remove that block too, and the panel would stay on it.
@@ -909,15 +909,21 @@ function BuilderInner({ flowId }: { flowId: string }) {
   useEffect(() => {
     if (!ready) return;
     const t = setTimeout(() => {
+      // An answer is used only if no later question has gone out: a slow answer about an earlier flow or file
+      // would otherwise replace the newer one, and show the cost or the problems of something no longer there.
+      const mine = ++asked.current;
       api<{ problems: Problem[]; cacheable?: Record<string, boolean> }>("/api/validate", { json: { graph } })
-        .then((r) => { setProblems(r.problems); setCacheBy(r.cacheable || {}); }).catch(() => {});
+        .then((r) => { if (mine === asked.current) { setProblems(r.problems); setCacheBy(r.cacheable || {}); } }).catch(() => {});
       // No figures until every source has a file: an estimate for a file nobody chose would mislead.
-      if (allChosen) api<Estimate>("/api/estimate", { json: { graph, flow_id: flowId, pages: pagesBy, documents: docBy } }).then(setEstimate).catch(() => setEstimate(null));      // no figures, not those of another file
+      if (allChosen) api<Estimate>("/api/estimate", { json: { graph, flow_id: flowId, pages: pagesBy, documents: docBy } })
+        .then((r) => { if (mine === asked.current) setEstimate(r); }).catch(() => { if (mine === asked.current) setEstimate(null); });      // no figures, not those of another file
       else setEstimate(null);
     }, 350);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphKey, docKey, docs.length, ready]);
+
+  const asked = useRef(0);          // counts the validate and estimate questions sent, so a late answer can be told
 
   // autosave the draft
   useEffect(() => {
@@ -1195,10 +1201,13 @@ function BuilderInner({ flowId }: { flowId: string }) {
   const saveNow = async (): Promise<void> => {
     const mine = ++editSeq.current;
     pendingSave.current = null;
-    await sending.current.catch(() => {});
     const n = name, g = graph;
     try {
-      await putDraft(n, g);
+      // Through the same one-at-a-time chain as the autosave: a save sent beside this one would go out without
+      // the revision it follows, and the older of the two could then be stored last.
+      const p = sending.current.then(() => putDraft(n, g), () => putDraft(n, g));
+      sending.current = p.catch(() => {});
+      await p;
       if (mine === editSeq.current) setSaved("saved");
     } catch (e: any) {
       if (e instanceof ApiError && e.body?.code === "changed_elsewhere") setSaved("conflict");
@@ -1207,7 +1216,10 @@ function BuilderInner({ flowId }: { flowId: string }) {
         const retry = (keepalive = false): void => {
           if (mine !== editSeq.current) return;
           pendingSave.current = null;
-          putDraft(n, g, keepalive).then(() => { if (mine === editSeq.current) setSaved("saved"); })
+          // On the way out there is no time to wait for a save that is still travelling; otherwise in the chain.
+          const p = keepalive ? putDraft(n, g, true) : sending.current.then(() => putDraft(n, g), () => putDraft(n, g));
+          if (!keepalive) sending.current = p.catch(() => {});
+          p.then(() => { if (mine === editSeq.current) setSaved("saved"); })
             .catch((e2) => {
               if (!alive.current) toast(`Your last change to ${n || "the flow"} was not saved: ${e2 instanceof ApiError && e2.body?.code === "changed_elsewhere" ? "the flow was changed somewhere else" : e2.message}`, true);
               if (e2 instanceof ApiError && e2.body?.code === "changed_elsewhere") { setSaved("conflict"); return; }
@@ -1311,7 +1323,9 @@ function BuilderInner({ flowId }: { flowId: string }) {
       <div className="screen" style={{ height: "100%" }} onClick={() => menu && setMenu(null)}>
         <TopBar pinned
           crumbs={<><Link to="/">Document Engine</Link><span>/</span><Link to={flow?.folder_id ? `/folders/${flow.folder_id}` : "/"}>Flows</Link></>}
-          title={<input className="title-input" aria-label="Flow name" title={name} value={name} size={Math.max(6, name.length)} onChange={(e) => setName(e.target.value)} />}
+          title={<input className="title-input" aria-label="Flow name" title={name} value={name} size={Math.max(6, name.length)} onChange={(e) => setName(e.target.value)}
+            // A flow keeps a name: the server does not store an empty one, so the last saved name is put back.
+            onBlur={() => { if (!name.trim() && flow?.name) setName(flow.name); }} />}
           badge={<>{badge}<span className="hint" aria-live="polite">{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : ""}</span>{saved === "conflict" && <span className="hint" role="alert" style={{ color: "var(--red, #b3261e)", fontWeight: 600 }}>Changed somewhere else. Your edits here are not being saved. <button className="btn" onClick={() => window.location.reload()}>Reload</button></span>}</>}
           >
           <button className="btn" onClick={validateNow}><Icon name="check" />Validate</button>
@@ -1657,10 +1671,12 @@ function RunDialog({ flow, graph, saveDraft, docs, docBy, setDoc, addDoc, only, 
     if (!ready) { setEst(null); return; }
     const pages = Object.fromEntries(sources.map((n, i) => [n.id, chosen[i]!.pages]));
     // The estimate counts the pages this run will send. It waits a moment while pages are being typed.
+    let current = true;               // a late answer about an earlier choice of file or pages is not shown
     const t = setTimeout(() => {
-      api<Estimate>("/api/estimate", { json: { graph, flow_id: flow.flow_id, pages, documents, only_node: only, selections: pagesStop ? undefined : runPages } }).then(setEst).catch(() => setEst(null));
+      api<Estimate>("/api/estimate", { json: { graph, flow_id: flow.flow_id, pages, documents, only_node: only, selections: pagesStop ? undefined : runPages } })
+        .then((r) => { if (current) setEst(r); }).catch(() => { if (current) setEst(null); });
     }, 250);
-    return () => clearTimeout(t);
+    return () => { current = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKey, only, ready, pagesKey, pagesStop]);
   const start = async () => {

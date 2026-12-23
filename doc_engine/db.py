@@ -28,7 +28,7 @@ log = logging.getLogger("doc_engine.db")
 REQUIRED_TABLES = ["flows", "flow_folders", "flow_versions", "documents", "jobs", "job_steps", "tasks", "quota",
                    "reservations", "profiles", "calls", "events", "cache_warm", "workers", "quota_minutes"]
 
-__all__ = ["Db", "Jsonb", "sync_models", "apply_schema", "reset_schema", "missing_tables"]
+__all__ = ["Db", "Jsonb", "sync_models", "ensure_quota", "apply_schema", "reset_schema", "missing_tables"]
 
 
 def schema_name(cfg: Section) -> str:
@@ -236,7 +236,23 @@ async def apply_schema(db: Db) -> None:
             cur = await conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema_name(db.cfg),))
             if await cur.fetchone() is None:
                 await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema_name(db.cfg)}"')
-        await conn.execute(sql)  # no parameters: the whole script runs as one simple query
+        # One start at a time: two starting together could fail on the same CREATE OR REPLACE. The script also
+        # takes table locks in an order of its own, so beside a working process it can meet a deadlock or wait on
+        # a lock; it gives way after ten seconds and is run again, and does not stop the start.
+        guarded = "SELECT pg_advisory_xact_lock(hashtext('doc_engine.apply_schema'));\n" + sql
+        await conn.execute("SET lock_timeout = '10s'")
+        try:
+            for attempt in range(6):
+                try:
+                    await conn.execute(guarded)  # no parameters: the whole script runs as one simple query
+                    break
+                except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as e:
+                    if attempt == 5:
+                        raise
+                    log.warning("applying the schema met a lock (%s); trying again", str(e).strip().splitlines()[0])
+                    await asyncio.sleep(1 + attempt)
+        finally:
+            await conn.execute("RESET lock_timeout")
 
 
 async def reset_schema(db: Db) -> None:
@@ -245,26 +261,46 @@ async def reset_schema(db: Db) -> None:
         await conn.execute(sql)
 
 
+_QUOTA_INSERT = """INSERT INTO quota (model, gateway_name, itpm, otpm, qph, out_capacity, in_capacity, capacity_mode,
+                                  bucket_measured, default_call_s, safety_margin, hold_s, learn, hold_max_s)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"""
+
+
+def _quota_values(cfg: Section, key: str) -> tuple:
+    led, m = cfg.ledger, cfg.models[key]
+    margin = float(led.get("safety_margin_fraction", 0.05))
+    return (key, m.gateway_name, float(m.itpm), float(m.otpm), float(m.get("qph", 0)),
+            effective_out_capacity(cfg, key), float(m.itpm) * (1 - margin), str(led.get("capacity_mode", "fixed")).lower(),
+            float(m.get("bucket_measured") or m.get("bucket_capacity_output") or m.otpm),
+            float(led.get("default_call_s", 9)), margin, float(led.get("hold_on_429_s", 1)),
+            bool(led.get("learn_estimates", True)), float(led.get("hold_on_429_max_s", 15)))
+
+
+async def ensure_quota(conn: psycopg.AsyncConnection, cfg: Section, key: str) -> None:
+    """Makes sure the model has its quota row, without changing one that is there. Admission only looks at
+    models that have a row, and another process starting with other settings may have removed this one
+    (sync_models below): calls planned for the model would then wait for ever. No result is read (see Db.tx)."""
+    # The row is looked for with a plain read first, which waits for nothing: the insert is tried only when the
+    # row is missing, so planning never queues behind an admission or a release that holds the model's row.
+    await conn.execute(
+        _QUOTA_INSERT.replace("VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                              "SELECT %s::text,%s::text,%s::float8,%s::float8,%s::float8,%s::float8,%s::float8,%s::text,"
+                              "%s::float8,%s::float8,%s::float8,%s::float8,%s::boolean,%s::float8 "
+                              "WHERE NOT EXISTS (SELECT 1 FROM quota WHERE model = %s)")
+        + " ON CONFLICT (model) DO NOTHING", (*_quota_values(cfg, key), key))
+
+
 async def sync_models(db: Db, cfg: Section, prune: bool = True) -> None:
     """Copies each model's limits from configuration into its quota row. Ledger state is kept."""
-    led = cfg.ledger
-    margin = float(led.get("safety_margin_fraction", 0.05))
-    for key, m in cfg.models.items():
+    for key in cfg.models:
         await db.execute(
-            """INSERT INTO quota (model, gateway_name, itpm, otpm, qph, out_capacity, in_capacity, capacity_mode,
-                                  bucket_measured, default_call_s, safety_margin, hold_s, learn, hold_max_s)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            _QUOTA_INSERT + """
                ON CONFLICT (model) DO UPDATE SET gateway_name = excluded.gateway_name, itpm = excluded.itpm,
                    otpm = excluded.otpm, qph = excluded.qph, out_capacity = excluded.out_capacity,
                    in_capacity = excluded.in_capacity, capacity_mode = excluded.capacity_mode,
                    bucket_measured = excluded.bucket_measured, default_call_s = excluded.default_call_s,
                    safety_margin = excluded.safety_margin, hold_s = excluded.hold_s, learn = excluded.learn,
-                   hold_max_s = excluded.hold_max_s""",
-            (key, m.gateway_name, float(m.itpm), float(m.otpm), float(m.get("qph", 0)),
-             effective_out_capacity(cfg, key), float(m.itpm) * (1 - margin), str(led.get("capacity_mode", "fixed")).lower(),
-             float(m.get("bucket_measured") or m.get("bucket_capacity_output") or m.otpm),
-             float(led.get("default_call_s", 9)), margin, float(led.get("hold_on_429_s", 1)),
-             bool(led.get("learn_estimates", True)), float(led.get("hold_on_429_max_s", 15))))
+                   hold_max_s = excluded.hold_max_s""", _quota_values(cfg, key))
     if not prune:
         return
     # A model taken out of the settings leaves the quota panels once nothing of it is waiting or in flight.

@@ -69,7 +69,10 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
     const choosers = c.files.filter((f) => f.page_selection === "caller");
     const pagesField = !choosers.length ? [] : c.files.length === 1 ? [`  --form-string ${sh(`pages=${choosers[0].selected_pages || "1-5"}`)}`]
       : [`  --form-string ${sh(`pages=${JSON.stringify(Object.fromEntries(choosers.map((f) => [f.name, f.selected_pages || "1-5"])))}`)}`];
-    const submit = [`curl -X POST ${sh(url)}`,
+    // The hosted application answers only a request that carries a sign-in token. On this machine none is needed.
+    const hosted = !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+    const auth = hosted ? ` -H "Authorization: Bearer $DATABRICKS_TOKEN"` : "";
+    const submit = [`curl -X POST ${sh(url)}${auth}`,
       ...c.files.map((f) => `  -F ${sh(`${c.files.length === 1 ? "file" : f.name}=@${fileName(f.name)}`)}`),
       ...pagesField,
       ...(c.values.length ? [`  --form-string ${sh(`values=${JSON.stringify(vals)}`)}`] : [])].join(" \\\n");
@@ -93,9 +96,10 @@ export default function ApiPanel({ flow, dirty, onClose, onUnpublished }: {
           </div>
         </div>
         <Code label="1. Start a job. The reply holds the job id." text={submit} />
-        <Code label="2. Check its status until it is done." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID`)}`} />
-        <Code label="3. Fetch the results." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID/results`)}`} />
-        <p className="hint">Replace the file names and JOB_ID.</p>
+        <Code label="2. Check its status until it is done." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID`)}${auth}`} />
+        <Code label="3. Fetch the results." text={`curl ${sh(`${origin}/api/v1/jobs/JOB_ID/results`)}${auth}`} />
+        <p className="hint">Replace the file names and JOB_ID. The file names are examples only: a file can be a PDF, an image or a text file.
+          {hosted ? <> Set <code>DATABRICKS_TOKEN</code> first to a Databricks OAuth token for this workspace: the hosted application refuses a request without one.</> : null}</p>
         <div className="api-back">
           <span className="caps">What comes back</span>
           <p className="hint" style={{ margin: 0 }}>The results hold one entry in <code>outputs</code> for each output of the flow, in this order.

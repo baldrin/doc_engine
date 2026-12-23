@@ -253,6 +253,11 @@ CREATE TABLE IF NOT EXISTS calls (
 -- What the call cost at the prices in force when it was made (USD). Null for calls from before 2026-12-01:
 -- those are priced at today's settings when shown.
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS cost double precision;
+-- The admission this call was made under. One row for each: recording a reply is run again after a lost
+-- connection, which can be after the first run was committed, and the second run must not add a row.
+-- Null for calls from before 2026-12-23.
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS reservation_id bigint;
+CREATE UNIQUE INDEX IF NOT EXISTS calls_reservation_idx ON calls (reservation_id) WHERE reservation_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS calls_job_idx ON calls (job_id);
 CREATE INDEX IF NOT EXISTS calls_done_idx ON calls (model, done_at);
 -- The quota panel asks every second for the calls of the last minute and the open tasks and jobs.
@@ -358,6 +363,8 @@ DECLARE
     res_id bigint;
     started text;
     detail jsonb;
+    j_state text;
+    j_started timestamptz;
 BEGIN
     PERFORM 1 FROM quota ORDER BY model FOR UPDATE;
     FOR q IN
@@ -381,6 +388,33 @@ BEGIN
         END IF;
         saw_ready := true;
         now_db := clock_timestamp();
+
+        -- A call whose job has ended is not sent. One can be left ready when it is returned to the queue in
+        -- the same moment its job is cancelled. A warm-up is still sent: calls of other jobs may wait for it.
+        j_state := NULL;
+        j_started := NULL;
+        SELECT j.state, j.started_at INTO j_state, j_started FROM jobs j WHERE j.job_id = t.job_id;
+        IF t.kind <> 'warmup' AND (j_state IS NULL OR j_state NOT IN ('queued', 'running')) THEN
+            UPDATE tasks SET state = 'cancelled', finished_at = now_db, lease_owner = NULL,
+                    lease_expires_at = NULL, reservation_id = NULL
+                WHERE task_id = t.task_id;
+            best_wait := 0.05;                -- the next call in this queue is tried at once
+            last_reason := 'job_ended';
+            last_detail := jsonb_build_object('model', q.model, 'task_id', t.task_id);
+            CONTINUE;
+        END IF;
+        -- The first call of a job marks the job as started, further down. If the job's row is locked right now
+        -- (it is being cancelled), waiting for it here would hold every quota row, and the cancel is itself
+        -- waiting for this call's row: so the call is passed over and tried again in a moment.
+        IF j_started IS NULL THEN
+            PERFORM 1 FROM jobs j WHERE j.job_id = t.job_id FOR UPDATE SKIP LOCKED;
+            IF NOT FOUND THEN
+                best_wait := 0.05;
+                last_reason := 'job_busy';
+                last_detail := jsonb_build_object('model', q.model, 'task_id', t.task_id);
+                CONTINUE;
+            END IF;
+        END IF;
 
         IF q.hold_until IS NOT NULL AND q.hold_until > now_db THEN
             w := extract(epoch FROM q.hold_until - now_db);
@@ -494,8 +528,10 @@ BEGIN
         END IF;
         RETURN jsonb_build_object('kind', 'empty');
     END IF;
+    -- A pause can last many seconds, and a retry on another model can fall due before it ends. The caller is
+    -- never told to wait longer than a second, so it looks again in time.
     RETURN jsonb_build_object('kind', CASE WHEN last_reason = 'held' THEN 'held' ELSE 'blocked' END,
-                              'reason', last_reason, 'wait_s', coalesce(best_wait, 0.25), 'detail', last_detail);
+                              'reason', last_reason, 'wait_s', least(coalesce(best_wait, 0.25), 1.0), 'detail', last_detail);
 END;
 $$;
 

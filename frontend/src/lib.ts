@@ -305,6 +305,12 @@ export async function api<T = any>(path: string, init?: RequestInit & { json?: u
     body = null;
   }
   if (!res.ok) throw new ApiError(res.status, body);
+  // Every reply of the application is JSON. A reply that says it succeeded and is something else came from
+  // what stands in front of the application (a sign-in page after a session ran out, say): the request did
+  // not reach it, and must not be taken for one that worked.
+  if (body === null && res.status !== 204 && !(res.headers.get("content-type") || "").includes("json")) {
+    throw new ApiError(res.status, { error: "The reply did not come from the application, so nothing was done. Reload the page; you may need to sign in again." });
+  }
   return body as T;
 }
 

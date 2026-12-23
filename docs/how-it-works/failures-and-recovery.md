@@ -184,6 +184,8 @@ Recording the result of a call is the sensitive moment, because the reply has be
 
 A call that could not be prepared because the database was away is handled the same way: its task goes back to the queue, and the job does not fail.
 
+A connection can be lost after the database has committed a transaction and before the engine has heard so. The engine cannot tell this from a transaction that failed, so it runs the transaction again. Two transactions are written so that the second run changes nothing. A job is stored once: the second run finds the job there and answers the request with its id. A reply is recorded once: each row of `calls` carries the number of the admission it was made under (`reservation_id`), and no two rows may carry the same one.
+
 > **Note:** the wait through a database interruption is not exercised by a test.
 
 **What the user sees.** For a short interruption, nothing or a pause. For an interruption of more than about a minute while a call is being recorded, a line in the event feed that a lost call was returned to the queue, and the cost of that call twice. The warnings are in the process log. See [Troubleshooting](../operations/troubleshooting.md).
@@ -214,7 +216,7 @@ Other jobs are not affected. A failed job is not resumed: correct the cause and 
 
 Everything the engine needs is in Postgres, so a restart loses no job.
 
-**A clean stop.** When the process is asked to stop, the worker cancels its calls in flight and returns their tasks to the queue at once, without using an attempt. A call whose job has already ended is set to `cancelled` instead, unless it is a warm-up. Their expected output is kept in the ledger's level, since the gateway may still charge for them. A reply that had arrived but was not yet recorded has been paid for: the worker allows up to 10 seconds to record such calls, so that their cost is kept. Their tasks have gone back to the queue all the same, and those calls are made again. The worker then removes itself from the `workers` table. A clean stop never fails a job for a call that was [returned too often](#a-worker-that-dies).
+**A clean stop.** When the process is asked to stop, the worker cancels its calls in flight and returns their tasks to the queue at once, without using an attempt. A call whose job has already ended is set to `cancelled` instead, unless it is a warm-up. Their expected output is kept in the ledger's level, since the gateway may still charge for them. A reply that had arrived but was not yet recorded has been paid for. Its call is not returned to the queue: the worker allows up to 10 seconds to record such replies, and a reply recorded in that time counts like any other. One that could not be recorded in that time goes back to the queue, and its call is made again. The worker then removes itself from the `workers` table. A clean stop never fails a job for a call that was [returned too often](#a-worker-that-dies).
 
 **A hard stop.** When the process is killed, its tasks stay marked as running. They are recovered as described under [A worker that dies](#a-worker-that-dies), by another process after about `ledger.dead_worker_after_s`, or by the restarted one after that time and a further 15 to 20 seconds (45 to 50 seconds in all as configured).
 

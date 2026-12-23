@@ -100,6 +100,45 @@ def citations(text: str) -> list[dict]:
     return found
 
 
+_LOOSE = re.compile(r"\b(?:pp?\.|pages?)\s*(\d+(?:\s*(?:,|-|–|to)\s*\d+)*)", re.I)
+
+
+def loose_citations(text: str) -> list[dict]:
+    """Page references written without square brackets, in the shape citations() gives: a page in round brackets
+    or in running text ("(p. 22)", "see page 17"), and a table row whose last cell holds only page numbers
+    ("| ... | 12, 14-15 |") in a table whose last column is headed Pages. The count of lines without a reference
+    has always accepted these as references;
+    here they are found so that their pages are counted and judged like every other reference. None names a
+    file, so each points at the step's own file."""
+    found: list[dict] = []
+    at = 0
+    rows = (text or "").split("\n")
+    pages_column = False            # inside a table whose last column is headed as pages
+    for n, raw in enumerate(rows):
+        line = raw[:MAX_LINE]
+        # A bare number at the end of a row is a page only in a table that says so in its header: the last
+        # column of many tables is a quantity, a year or a value.
+        if "|" not in line:
+            pages_column = False
+        elif n + 1 < len(rows) and _is_table_rule(rows[n + 1]):
+            head = re.sub(r"[*_`\s]+", " ", line.rstrip().rstrip("|").rsplit("|", 1)[-1]).strip().lower()
+            pages_column = bool(re.fullmatch(r"(?:source |cited )?(?:pages?|page\(s\)|pp?\.?|page (?:refs?|references?|numbers?|nos?\.?))", head))
+        # What sits inside a square-bracket reference is counted by citations() already.
+        rest = line
+        for c in citations(line):
+            rest = rest[:c["at"]] + " " * len(c["text"]) + rest[c["at"] + len(c["text"]):]
+        hits = [(m.start(), m.group(0), m.group(1)) for m in _LOOSE.finditer(rest)]
+        if not hits and pages_column and _ends_in_pages_cell(rest):
+            cell = rest.rstrip().rstrip("|").rsplit("|", 1)[-1]
+            hits = [(len(rest.rstrip().rstrip("|")) - len(cell.lstrip()), cell.strip(), cell.strip())]
+        for pos, shown, spec in hits:
+            pages = page_numbers(spec)
+            if pages:
+                found.append({"at": at + pos, "text": shown, "refs": [{"name": "", "pages": pages, "spec": spec}]})
+        at += len(raw) + 1
+    return found
+
+
 def _snippet(text: str, at: int, width: int = 110) -> str:
     """The words leading up to a reference, on one line."""
     start = max(0, at - width)
@@ -408,7 +447,7 @@ async def check_job(db: Db, job_id: str) -> dict | None:
 
         text, data = t.get("output_text") or "", t.get("output_data")
         if data is None and text.strip():
-            for c in citations(text):
+            for c in citations(text) + loose_citations(text):
                 for r in c["refs"]:
                     name = r["name"].lower()
                     close, broad = split_broad(r["spec"])

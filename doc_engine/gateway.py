@@ -162,7 +162,7 @@ async def execute_call(client: AsyncAnthropic, cfg: Section, params: dict, *, st
         except Exception as e:
             # No token says nothing about the call itself. It is tried again, like a gateway error.
             res.outcome = "transient"
-            res.error = {"message": f"could not get a gateway token: {type(e).__name__}: {e}"[:2000]}
+            res.error = {"message": f"could not get a gateway token: {type(e).__name__}: {e}"[:2000], "not_sent": True}
             res.done_at = _now()
             res.duration_s = time.monotonic() - t0
             return res
@@ -255,6 +255,10 @@ async def execute_call(client: AsyncAnthropic, cfg: Section, params: dict, *, st
         # SDK passes on as it is.
         res.outcome = "transient"
         res.error = {"message": f"{type(e).__name__}: {e}"[:2000]}
+        # No connection was made, so the request never left: the gateway cannot finish or charge this call.
+        cause = e if isinstance(e, httpx2.TransportError) else getattr(e, "__cause__", None)
+        if isinstance(cause, (httpx2.ConnectError, httpx2.ConnectTimeout)):
+            res.error["not_sent"] = True
     except asyncio.CancelledError:
         raise
     except Exception as e:  # anything unexpected is recorded, not swallowed

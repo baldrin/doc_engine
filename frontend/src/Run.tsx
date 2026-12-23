@@ -81,7 +81,9 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
       if (n) {
         n.total = d.tasks; n.instruction = d.instruction; n.window = d.window; n.overlap = d.overlap;
         if (d.kept != null) n.kept = d.kept;
-        out.planned = s.planned + d.tasks + (d.warmup ? 1 : 0);
+        // Calls that warm the prompt cache are not counted, here or in Calls done: Activity and the public
+        // endpoint count a job's calls the same way.
+        out.planned = s.planned + d.tasks;
         if (d.tasks > 0) say(`${title} · ${fmtInt(d.tasks)} ${d.tasks === 1 ? "task" : "tasks"} scheduled`, C.blue);
       }
       break;
@@ -102,8 +104,10 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
       break;
     case "task_done":
       out.inflight = Math.max(0, s.inflight - 1);
-      out.calls = s.calls + 1;
-      out.rates = [...s.rates, { t, model: ev.model || "", out: d.output_tokens || 0, inp: (d.input_tokens || 0) + (d.cache_write || 0) }];
+      if (d.kind !== "warmup") out.calls = s.calls + 1;
+      // Only the last minute is ever read, so older entries are dropped: the list stays short however long the run.
+      out.rates = [...(s.rates.length && s.rates[0].t <= t - 60 ? s.rates.filter((r) => r.t > t - 60) : s.rates),
+        { t, model: ev.model || "", out: d.output_tokens || 0, inp: (d.input_tokens || 0) + (d.cache_write || 0) }];
       if (n) {
         n.inflight = Math.max(0, n.inflight - 1);
         if (d.kind === "warmup") say(`${title} · cache is warm`, C.purple);
@@ -130,7 +134,6 @@ function apply(s: RState, ev: EngineEvent, titles: Record<string, string>): RSta
     case "task_failed":
       out.inflight = Math.max(0, s.inflight - 1);
       if (n) { n.inflight = Math.max(0, n.inflight - 1); if (d.kind !== "warmup") n.state = "failed"; }
-      if (d.kind === "warmup") out.planned = Math.max(0, s.planned - 1);     // a warm-up that failed is no longer a call to wait for
       say(`${title} · ${d.kind === "warmup" ? "warm-up failed, continuing without the cache" : d.error || "failed"}`, C.red);
       break;
     case "task_recovered":
@@ -663,6 +666,7 @@ function RunInner({ jobId }: { jobId: string }) {
   const titles = useRef<Record<string, string>>({});
   const allEvents = useRef<EngineEvent[]>([]);
   const lastSched = useRef(0);
+  const replayAt = useRef<{ job: string; s: RState; i: number; clock: number } | null>(null);
 
   // load, then follow live
   useEffect(() => {
@@ -675,6 +679,9 @@ function RunInner({ jobId }: { jobId: string }) {
       const j: Job = { ...loaded, graph: upgradeGraph(loaded.graph) };
       titles.current = Object.fromEntries((j.graph?.nodes || []).map((n) => [n.id, n.type === "source" && Object.keys(j.documents || {}).length < 2 ? j.document_name : n.data?.title || n.id]));
       allEvents.current = j.events || [];
+      // The stream starts a little before the last event read, and a browser that reconnects is sent a few it
+      // already has: each event is taken once, by its id.
+      const have = new Set<number>(allEvents.current.map((x) => x.event_id));
       let s = initial(j);
       for (const ev of allEvents.current) s = apply(s, ev, titles.current);
       setJob(j);
@@ -694,7 +701,8 @@ function RunInner({ jobId }: { jobId: string }) {
         es.addEventListener("event", (m) => {
           const ev: EngineEvent = JSON.parse((m as MessageEvent).data);
           if (typeof ev.event_id === "number" && ev.event_id > lastId) lastId = ev.event_id;
-          if (allEvents.current.some((x) => x.event_id === ev.event_id)) return;
+          if (have.has(ev.event_id)) return;
+          have.add(ev.event_id);
           allEvents.current.push(ev);
           setSt((cur) => (cur ? apply(cur, ev, titles.current) : cur));
         });
@@ -722,7 +730,12 @@ function RunInner({ jobId }: { jobId: string }) {
         setJob((cur) => (cur ? { ...cur, cost: j.cost, state: j.state } : cur));
         setSettling(open);
         if (open) again();
-      }).catch(again);
+      }).catch(() => {
+        // A read that failed is tried again whatever way the run ended, and the cost is shown as "so far"
+        // until one succeeds: the figure on screen is otherwise the one from when the page was opened.
+        setSettling(true);
+        if (!stopped && Date.now() < until) t = window.setTimeout(load, 4000);
+      });
     };
     load();
     return () => { stopped = true; clearTimeout(t); };
@@ -742,13 +755,20 @@ function RunInner({ jobId }: { jobId: string }) {
 
   const shown: RState | null = useMemo(() => {
     if (!job || !st) return null;
-    if (!replay) return st;
-    let s = initial(job);
-    const limit = s.t0 + replay.clock;
-    for (const ev of allEvents.current) {
-      if (new Date(ev.ts).getTime() / 1000 > limit) break;
-      s = apply(s, ev, titles.current);
+    if (!replay) { replayAt.current = null; return st; }
+    // Carried on from where the last tick stopped. Building the state again from the first event on every
+    // tick made a long run slower with each second of replay, until the page stopped answering.
+    let at = replayAt.current;
+    if (!at || at.job !== job.job_id || replay.clock < at.clock) {
+      // An event can arrive after a later one (its id is taken before it is committed): a replay reads them in the order they happened.
+      allEvents.current.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.event_id - b.event_id));
+      at = { job: job.job_id, s: initial(job), i: 0, clock: 0 };
     }
+    let { s, i } = at;
+    const limit = s.t0 + replay.clock;
+    const evs = allEvents.current;
+    while (i < evs.length && new Date(evs[i].ts).getTime() / 1000 <= limit) s = apply(s, evs[i++], titles.current);
+    replayAt.current = { job: job.job_id, s, i, clock: replay.clock };
     return s;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job, st, replay?.clock, !!replay]);
@@ -823,7 +843,9 @@ function RunInner({ jobId }: { jobId: string }) {
       };
     })
     : quota.models.filter((q) => usedModels.includes(q.model));
-  const lane = !replay && quota ? quota.models.reduce((a, q) => a + q.ready_interactive, 0) : 0;
+  // Interactive calls waiting on the models this run uses: work on another model does not go ahead of it.
+  const runModels = new Set((job.graph?.nodes || []).map((n) => n.data?.model).filter(Boolean));
+  const lane = !replay && quota ? quota.models.reduce((a, q) => a + (runModels.has(q.model) ? q.ready_interactive : 0), 0) : 0;
   const outputNodes = (job.graph?.nodes || []).filter((n) => n.type === "output");
   const notWritten = outputNodes.filter((n) => shown.nodes[n.id]?.state === "skipped").length;    // their step did not run
   const outputs = outputNodes.length - notWritten;

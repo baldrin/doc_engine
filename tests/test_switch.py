@@ -735,6 +735,8 @@ class _Run:
                                          items_in=params[3], items=params[4].obj)
         elif sql.startswith("INSERT INTO events"):
             self.events.append((params[0], params[2], params[5].obj))
+        elif sql.startswith("INSERT INTO quota"):       # the model's quota row is made sure of; nothing to keep
+            pass
         elif sql.startswith("SELECT task_id, output_data FROM tasks"):
             return _Cursor([{"task_id": t, "output_data": self.tasks[t]} for t in sorted(params[0], reverse=True)])
         else:

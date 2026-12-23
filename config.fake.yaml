@@ -89,6 +89,7 @@ postgres:
   host: "127.0.0.1"
   port: ""                       # empty: PGPORT, else 5432
   dbname: "docengine"
+  schema: docengine_fake         # the fake setup keeps its own tables, so a real-gateway run on the same database never shares calls or quota rows with it
   user: "docengine"
   password_env_var: PGPASSWORD   # NAME of the env var; read at every connect, so short-lived tokens work
   password_source: env           # env | databricks_oauth (Lakebase from a Databricks App)

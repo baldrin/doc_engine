@@ -127,7 +127,7 @@ What is added at completion depends on how the call ended:
 |---|---|
 | Success, including a reply cut off at max output tokens | The actual output tokens |
 | Invalid, empty or refused reply | The actual output tokens the gateway reported |
-| Rejected with a 429, transient error, permanent error | Nothing. The call produced no output. There are two exceptions. A reply that arrived and could then not be recorded because of an error in the worker is stored as a failed call, and the tokens the gateway reported are added. A streamed reply that broke off is a transient error, and the usage the gateway had reported by then is added. |
+| Rejected with a 429, transient error, permanent error | Nothing. The call produced no output. There are two exceptions. A reply that arrived and could then not be recorded because of an error in the worker is stored as a failed call, and the tokens the gateway reported are added. A streamed reply that broke off is a transient error, and the usage the gateway had reported by then is added. A call that got no answer at all (a timeout, a connection that broke) keeps its expected figures in the level, as a call whose worker was lost does: the gateway may still finish it and charge it. |
 | Lost: the worker stopped or died while the call was in flight | The call's expected output. The call may still complete at the gateway and be charged there. |
 
 ## Learned expected output and duration
