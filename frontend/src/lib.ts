@@ -121,7 +121,7 @@ export interface ModelInfo {
   otpm: number;
   out_capacity: number;
   thinking_off: string;
-  pricing: { input: number; output: number; cache_read: number; cache_write: number };
+  pricing: { input: number; output: number; cache_read: number; cache_write: number; long_prompt?: { over: number; input: number; output: number } };
 }
 export interface AppConfig {
   models: ModelInfo[];

@@ -73,7 +73,7 @@ import uuid
 from typing import Any, Callable
 
 from . import page_selection
-from .config import THINKING_LEVELS, Section
+from .config import THINKING_LEVELS, Section, prices
 from .page_selection import PagesError
 
 INSTRUCTIONS = ("map", "reduce", "filter")
@@ -1531,7 +1531,7 @@ def estimate(graph: dict, pages: int | dict[str, int], cfg: Section, flow_id: st
         # The planner's rule for marking a prompt as cacheable, and its rule for sending a warm-up first.
         cacheable = prompts.is_cacheable(cfg, d["model"] if d["model"] in cfg.models else next(iter(cfg.models)), system) and calls >= 2
         warmup = 1 if cacheable and warmups and calls >= warmup_min else 0
-        price = m.pricing
+        price = prices(m.pricing, static_tokens + dyn)       # a long prompt may have dearer prices for the whole call
         if cacheable:
             reads = calls if warmup else calls - 1          # a warm-up writes the prompt; every call then reads it
             in_cost = (static_tokens * price.cache_write + reads * static_tokens * price.cache_read

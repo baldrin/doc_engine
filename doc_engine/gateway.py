@@ -17,7 +17,7 @@ import anthropic
 import httpx2
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 
-from .config import Section, gateway_token
+from .config import Section, gateway_token, prices
 
 log = logging.getLogger("doc_engine.gateway")
 
@@ -267,6 +267,7 @@ async def execute_call(client: AsyncAnthropic, cfg: Section, params: dict, *, st
 
 
 def call_cost(cfg: Section, model: str, res: CallResult) -> float:
-    p = cfg.models[model].pricing
+    # The prompt is everything sent. Past a model's long-prompt size, the whole call is charged at its dearer prices.
+    p = prices(cfg.models[model].pricing, res.input_tokens + res.cache_read + res.cache_write)
     return (res.input_tokens * p.input + res.output_tokens * p.output
             + res.cache_read * p.cache_read + res.cache_write * p.cache_write) / 1e6

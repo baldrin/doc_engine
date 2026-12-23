@@ -526,7 +526,7 @@ checks the repository does not have. Two were rated high and both are fixed. Sev
   package) and 205 end-to-end checks, all passing, on the fake gateway only. None of the screen fixes was looked
   at in a browser.
 - **The rest are open**, each because it is not a small change or because it changes behaviour the owner should
-  decide. V41 (the price of long Haiku prompts) waits for the owner, who keeps the prices.
+  decide.
 
 Two fixes of the first day change behaviour. The owner chose on 2026-12-22 to keep both:
 
@@ -603,6 +603,7 @@ Changes a user or caller can notice:
 
 | | Severity | Finding |
 |---|---|---|
+| V41 | medium | Haiku calls above 100,000 prompt tokens are costed at the short-prompt price, about a fifth of the real figure (`doc_engine/gateway.py:269`). The owner asked for it on 2026-12-22. A model can now have `pricing.long_prompt`; Haiku has it, at Anthropic's list prices. Calls stored before the change keep their stored cost. Not compared with the gateway's bill. |
 | V35 | medium | Opening Checks expands every cited page range into a list of up to 100,001 numbers, so a short model output can use gigabytes and freeze the engine (`doc_engine/checks.py:74`). |
 | V1 | medium | Two folder moves at the same moment can put folders in a cycle, which hides them and their flows and cannot be undone from the app (`doc_engine/api.py:492`). |
 | V2 | low | Requests at the same moment get past the unique-name, 500-folder and 8-deep rules; a double click on Create is enough to send two (`doc_engine/api.py:478`). Fixed by the same lock as V1. |
@@ -659,13 +660,6 @@ Changes a user or caller can notice:
 - **V81** (low) `docs/api/reference.md:540`  
   503 flow_not_runnable and 403 forbidden are missing from the error table, and the 5xx row gives the wrong advice  
   *What is left:* `503 flow_not_runnable` is now in the reference. `403 forbidden` is still not.
-
-### Open, medium
-
-- **V41** (correctness) `doc_engine/gateway.py:269`  
-  Haiku calls above 100,000 prompt tokens are costed at the short-prompt price, about a fifth of the real figure  
-  *What happens:* call_cost applies one flat price per model. The bundled Claude API price reference (cached 2026-12-10) gives Haiku 5.5 as $0.10 / $0.50 per million up to 100K prompt tokens and $0.50 / $2.50 beyond. A Reduce step on Haiku over many earlier outputs, or a call with a large attached reference, that sends 150,000 input tokens is stored in calls.cost as about $0.015 when the list price is about $0.075. Such a call is admissible: Haiku's itpm is 200,000 on staging, and the docs give 5,000,000 on production. The wrong figure is stored permanently and is summed into the job cost on Activity, the Run screen and `load`. The docs say only that Haiku is 'priced at its short-context rate' (docs/operations/settings.md, docs/how-it-works/estimates.md); they do not say that costs for longer prompts are too low. Not verified: whether the Databricks gateway bills the same two tiers.  
-  *Suggested fix:* Allow an optional long-prompt price tier in models.<name>.pricing (threshold plus four prices). Choose it in call_cost from input_tokens + cache_read + cache_write, and use the same rule in the estimate. At the least, state in the docs that calls above the threshold are under-costed.
 
 ### Open, low
 

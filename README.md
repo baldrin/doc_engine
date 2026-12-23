@@ -144,7 +144,7 @@ The modules of `doc_engine/`:
 ## Tests
 
 ```bash
-python -m pytest -q        # 198 unit tests (one needs the mcp package and is skipped without it)
+python -m pytest -q        # 200 unit tests (one needs the mcp package and is skipped without it)
 python tests/e2e.py        # the end-to-end check: 210 checks against the fake gateway
 ```
 

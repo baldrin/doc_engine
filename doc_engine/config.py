@@ -31,6 +31,14 @@ class Section(dict):
         return Section(v) if isinstance(v, dict) and not isinstance(v, Section) else v
 
 
+def prices(pricing: Any, prompt_tokens: float) -> Any:
+    """The four prices that apply to one call with a prompt of this many tokens. A model may have dearer prices
+    for a long prompt (`pricing.long_prompt`, with `over`): past that size every token of the call is charged at
+    them, output included. The prompt is everything sent: plain input, cache reads and cache writes."""
+    long = pricing.get("long_prompt")
+    return Section(long) if long and prompt_tokens > long["over"] else pricing
+
+
 def _wrap(v: Any) -> Any:
     if isinstance(v, dict):
         return Section({k: _wrap(x) for k, x in v.items()})
@@ -86,6 +94,12 @@ def validate(cfg: Section) -> list[str]:
         for f in ("input", "output", "cache_read", "cache_write"):
             if not isinstance((m.get("pricing") or {}).get(f), (int, float)):
                 out.append(f"models.{key}.pricing.{f} must be a number (USD per million tokens)")
+        long = (m.get("pricing") or {}).get("long_prompt")
+        if long is not None:
+            for f in ("over", "input", "output", "cache_read", "cache_write"):
+                if not isinstance(long, dict) or not isinstance(long.get(f), (int, float)) or isinstance(long.get(f), bool):
+                    out.append(f"models.{key}.pricing.long_prompt.{f} must be a number (over: prompt tokens; the rest: "
+                               f"USD per million tokens)")
     for where, allowed in (("ledger.capacity_mode", ("fixed", "duration")),
                            ("gateway.streaming", ("auto", "always", "never")),
                            ("gateway.token_source", ("env", "databricks_oauth")),

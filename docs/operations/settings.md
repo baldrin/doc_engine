@@ -253,8 +253,21 @@ pricing: { input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50 }
 ```
 
 All four values are needed. They feed the cost [estimate](../how-it-works/estimates.md) in the builder, the
-cost shown for a job, the summary of the `load` command and the estimate `probe bucket` prints. Haiku is priced
-at its short-context rate.
+cost shown for a job, the summary of the `load` command and the estimate `probe bucket` prints.
+
+A model can have dearer prices for a long prompt. Haiku has: a call whose prompt is over 100,000 tokens is charged
+at five times the usual prices, for every token of the call, output included.
+
+```yaml
+pricing:
+  { input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125,
+    long_prompt: { over: 100000, input: 0.50, output: 2.50, cache_read: 0.05, cache_write: 0.625 } }
+```
+
+`long_prompt` is optional. When it is there, all five of its values are needed. The prompt is everything sent
+with the call: plain input, cache reads and cache writes together. A setup without `long_prompt` prices every call
+at the four usual prices, as before. These are Anthropic's list prices. They have not been compared with what the
+gateway bills.
 
 The cost of each call is worked out and stored when the call is recorded, with the prices then in the
 settings. A job's cost is the sum of its calls' stored costs, so changing a price changes the cost of later

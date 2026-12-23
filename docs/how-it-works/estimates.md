@@ -96,7 +96,7 @@ The estimate assumes caching by the planner's own rule: the static prompt is mar
 
 **Warm-up calls.** A cached step with at least `worker.warmup_min_tasks` calls (configured default 3) gets a [warm-up call](prompt-caching.md#the-warm-up-call), unless `worker.cache_warmup` is off. The warm-up writes the static prompt to the cache, so every call of the step then reads it. The step's cost includes that: one cache write, and a cache read on every call. Without a warm-up, the first call writes the prompt and the others read it. Warm-ups are not added to the calls figure. The builder shows them apart, in a line under the per-step table: "Plus N cache warm-up call(s)." A run sends fewer when another run has just warmed the same prompt.
 
-The prices are configuration, not something the engine reads from the gateway. If the prices of the endpoint change, change them in the [settings](../operations/settings.md). Haiku is configured at its short-context rate.
+The prices are configuration, not something the engine reads from the gateway. If the prices of the endpoint change, change them in the [settings](../operations/settings.md). A model can have dearer prices for a call with a long prompt (`pricing.long_prompt`). Haiku has them for a prompt over 100,000 tokens, and the estimate uses them for a step whose calls are that large.
 
 ## Before and after a step has real runs
 

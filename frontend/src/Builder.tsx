@@ -623,7 +623,7 @@ function StepPanel({ node, inEdge, upstream, via, refs, setRole, removeEdge, cfg
           </div>
           {model ? (
             <p className="hint">{model.label}: {fmtK(model.otpm)} output and {fmtK(model.itpm)} input tokens per minute.
-              ${model.pricing.input} in, ${model.pricing.output} out per million tokens.</p>
+              ${model.pricing.input} in, ${model.pricing.output} out per million tokens.{model.pricing.long_prompt ? ` A call with a prompt over ${fmtInt(model.pricing.long_prompt.over)} tokens costs $${model.pricing.long_prompt.input} in, $${model.pricing.long_prompt.output} out.` : ""}</p>
           ) : null}
         </>
       ) : null}

@@ -27,7 +27,11 @@ models:
     thinking_off: disabled       # how "thinking off" is sent: disabled | between_tools | effort_low
     cache_min_tokens: 4096       # shorter static prompts are not cached, so no warm-up is sent
     input_tokens_per_page: 1728
-    pricing: { input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125 }   # short-context rate
+    pricing:
+      { input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125,
+        # A call whose prompt is over 100,000 tokens (input, cache reads and cache writes together) is charged at
+        # these prices for all of it, output included. Anthropic's list prices; the gateway's bill was not compared.
+        long_prompt: { over: 100000, input: 0.50, output: 2.50, cache_read: 0.05, cache_write: 0.625 } }
   sonnet:
     label: "Claude Sonnet"
     gateway_name: "system.ai.claude-sonnet-5-5"

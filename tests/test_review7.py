@@ -245,3 +245,36 @@ def test_v16_a_status_request_can_be_given_a_short_timeout(monkeypatch):
     eng.status("job_1", timeout=12)
     eng.status("job_1")
     assert seen == [12, 600]
+
+
+def test_v41_a_call_with_a_long_prompt_is_charged_at_the_long_prompt_prices():
+    from doc_engine.config import prices, validate as check_config
+    from doc_engine.gateway import call_cost
+    haiku = CFG.models.haiku.pricing
+    assert haiku.long_prompt.over == 100000 and prices(haiku, 100000) is haiku and prices(haiku, 100001).input == 0.50
+    short = CallResult(input_tokens=60_000, cache_read=30_000, cache_write=10_000, output_tokens=1_000)     # 100,000 in all
+    assert call_cost(CFG, "haiku", short) == pytest.approx((60_000 * 0.10 + 30_000 * 0.01 + 10_000 * 0.125 + 1_000 * 0.50) / 1e6)
+    long = CallResult(input_tokens=60_001, cache_read=30_000, cache_write=10_000, output_tokens=1_000)      # one more
+    assert call_cost(CFG, "haiku", long) == pytest.approx((60_001 * 0.50 + 30_000 * 0.05 + 10_000 * 0.625 + 1_000 * 2.50) / 1e6)
+    big = CallResult(input_tokens=500_000, output_tokens=1_000)       # a model with no long-prompt prices has one price
+    assert call_cost(CFG, "sonnet", big) == pytest.approx((500_000 * 2.00 + 1_000 * 10.00) / 1e6)
+    import copy
+    bad = copy.deepcopy(CFG)
+    bad["models"]["haiku"]["pricing"]["long_prompt"] = {"over": 100000, "input": 0.5}
+    assert any("long_prompt.output" in p for p in check_config(bad))
+
+
+def test_v41_the_estimate_prices_a_step_with_long_prompts_at_the_long_prompt_prices():
+    def flow(model: str) -> dict:
+        g = _schema_job()["graph"]
+        g["nodes"][1]["data"]["model"] = model
+        g["edges"][0]["data"] = {"instruction": "reduce"}
+        return {**g, "nodes": [g["nodes"][0], g["nodes"][1], {"id": "out", "type": "output", "data": {"title": "O"}}],
+                "edges": [g["edges"][0], {"id": "e9", "source": "first", "target": "out", "data": {}}]}
+    per_page = float(CFG.models.haiku.input_tokens_per_page)
+    small, large = int(90_000 / per_page), int(110_000 / per_page) + 1
+    a, b = flows.estimate(flow("haiku"), small, CFG), flows.estimate(flow("haiku"), large, CFG)
+    # one Reduce call each: below the line at the usual input price, above it at five times that for all of it
+    assert a["per_node"]["first"]["input_per_call"] < 100_000 < b["per_node"]["first"]["input_per_call"]
+    rate = lambda e: e["cost"] / (e["per_node"]["first"]["input_per_call"] * 0.10 / 1e6 + e["per_node"]["first"]["output_tokens"] * 0.50 / 1e6)  # noqa: E731
+    assert rate(a) == pytest.approx(1.0) and rate(b) == pytest.approx(5.0)
