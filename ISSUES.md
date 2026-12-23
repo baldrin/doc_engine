@@ -25,6 +25,10 @@ Two remain, both waiting on the choice of sign-in for the Databricks deployment 
 
 ## Priority 3
 
+- **Keep a table's column names in view on the Results screen.** Asked for by the owner on 2026-12-23: in a long table output, the header row should stay visible while scrolling down to rows far down the list. Not built.
+- **Page a long table on the Results screen, or draw only the rows in view.** Asked for by the owner on 2026-12-23, ahead of a run of 6,498 pages: one request returns every row of every output, with each call's reply beside the table, and the screen draws every row at once (`frontend/src/Results.tsx`). Expected to be slow at several thousand rows; not measured. Belongs with the fixed header above. Not built.
+- **Show a run's cost by kind of token.** Asked for by the owner on 2026-12-23: the screens show token counts by kind (input, cache read, cache write, output) and one total cost for the run, but not what each kind cost. The stored cost of a call is one figure, so the split has to be worked out from the tokens and the prices, or stored per call. Not built.
+- **Show small costs to more decimals.** Asked for by the owner on 2026-12-23: costs are shown to cents, so two runs of about $0.040 and $0.044 both read $0.04. A cost under a dollar should show three or four decimals. Not built.
 - **`not_equals` keeps items whose field is missing.** Documented, but may surprise.
 - **Scheduler lines in the Run feed** are made in the browser. They vanish on reload and in replay, and count waiting calls of all jobs.
 - **Queue positions on Activity** are worked out in the browser from the latest 80 jobs, across models, so they are approximate.
