@@ -29,6 +29,59 @@ CALLS_SQL = """
            count(*) FILTER (WHERE cache_read > 0) AS calls_read, count(*) FILTER (WHERE cache_write > 0) AS calls_wrote
     FROM calls WHERE job_id = %s AND node_id IS NOT NULL GROUP BY node_id, kind"""
 
+# The tokens of a job by kind, for the cost table. One row per model, and apart for the calls whose prompt was
+# over the model's long-prompt size (config.prices): those are charged at other prices. Every call of the job is
+# counted, warm-ups included, as in the job's cost.
+COST_SQL = """
+    SELECT c.model,
+           coalesce(c.input_tokens, 0) + coalesce(c.cache_read, 0) + coalesce(c.cache_write, 0) > coalesce(t.over, 'infinity'::float8) AS long,
+           coalesce(sum(c.input_tokens), 0) AS input_tokens, coalesce(sum(c.output_tokens), 0) AS output_tokens,
+           coalesce(sum(c.cache_read), 0) AS cache_read, coalesce(sum(c.cache_write), 0) AS cache_write,
+           coalesce(sum(c.cost), 0) AS stored,
+           count(*) FILTER (WHERE c.cost IS NULL AND coalesce(c.input_tokens, 0) + coalesce(c.output_tokens, 0)
+                                  + coalesce(c.cache_read, 0) + coalesce(c.cache_write, 0) > 0) AS unrecorded
+    FROM calls c LEFT JOIN unnest(%s::text[], %s::float8[]) AS t(model, over) ON t.model = c.model
+    WHERE c.job_id = %s GROUP BY 1, 2"""
+
+_KINDS = (("input", "input_tokens"), ("output", "output_tokens"), ("cache_read", "cache_read"), ("cache_write", "cache_write"))
+
+
+def long_prompt_sizes(cfg: Section) -> tuple[list[str], list[float]]:
+    """The models that have long-prompt prices, and the prompt size past which each applies them."""
+    models = [m for m in cfg.models if cfg.models[m].pricing.get("long_prompt")]
+    return models, [float(cfg.models[m].pricing["long_prompt"]["over"]) for m in models]
+
+
+def cost_split(cfg: Section, rows: list[dict]) -> dict:
+    """A job's tokens and cost by kind of token, from the rows of COST_SQL.
+
+    The cost of each kind is worked out at the prices in the settings now. `recorded` is what was stored with the
+    calls when they came back, or None when a call with tokens has no stored cost (a job from before costs were
+    stored). The two differ when a price was changed since the run, and for calls of a model the settings no
+    longer name (their tokens are counted and they are priced at nothing; `unpriced` names the models)."""
+    kinds = {k: {"tokens": 0, "cost": 0.0} for k, _ in _KINDS}
+    recorded, unpriced, long_calls = 0.0, set(), False
+    whole = True
+    for r in rows:
+        recorded += float(r["stored"] or 0)
+        whole = whole and not r.get("unrecorded")
+        known = r["model"] in cfg.models
+        p = None
+        if known:
+            pricing = cfg.models[r["model"]].pricing
+            p = pricing["long_prompt"] if r["long"] and pricing.get("long_prompt") else pricing
+            long_calls = long_calls or bool(r["long"] and pricing.get("long_prompt"))
+        for k, col in _KINDS:
+            n = int(r[col] or 0)
+            kinds[k]["tokens"] += n
+            if known:
+                kinds[k]["cost"] += n * float(p[k]) / 1e6
+            elif n:
+                unpriced.add(r["model"] or "")
+    return {**kinds, "total": sum(v["cost"] for v in kinds.values()), "recorded": recorded if whole else None,
+            "unpriced": sorted(unpriced), "long_prompt": long_calls}
+
+
 _ZERO = {"calls": 0, "answered": 0, "ok": 0, "input_tokens": 0, "cache_read": 0, "cache_write": 0, "calls_read": 0,
          "calls_wrote": 0}
 
@@ -211,4 +264,6 @@ async def job_cache(db: Db, cfg: Section, job_id: str) -> dict | None:
     planned: dict[str, dict[str, Any]] = {e["node_id"]: dict(e["data"] or {}) for e in events if e["node_id"]}
     tasks = await db.fetch("SELECT node_id, state FROM tasks WHERE job_id = %s AND kind = 'warmup'", (job_id,))
     out = summarize(cfg, job["graph"], calls, planned, {t["node_id"]: t["state"] for t in tasks})
-    return {"job_id": job_id, "state": job["state"], **out}
+    models, overs = long_prompt_sizes(cfg)
+    cost = cost_split(cfg, await db.fetch(COST_SQL, (models, overs, job_id)))
+    return {"job_id": job_id, "state": job["state"], **out, "cost": cost}

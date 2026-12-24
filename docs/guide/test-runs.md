@@ -118,7 +118,7 @@ The line that starts **This run:** shows three figures for the files chosen in t
 
 - the number of model **calls** the run will make,
 - the approximate number of **output tokens**, shown with **~**,
-- the approximate **cost**, shown with **about**. A cost below one cent reads **under $0.01**.
+- the approximate **cost**, shown with **about**. A cost under a dollar is shown to as many as four decimals, such as **$0.0412**. A cost below a hundredth of a cent reads **under $0.0001**.
 
 The figures are recalculated whenever you choose a different file. They show **…** while they are being worked
 out, and stay at **…** while a source has no file. The estimate does not change with the values or the

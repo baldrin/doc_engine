@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { api, fmtInt, fmtSecs, fmtWhen, Job, navigate, pageRanges, upgradeGraph } from "./lib";
+import { api, fmtCost, fmtInt, fmtSecs, fmtWhen, Job, navigate, pageRanges, upgradeGraph } from "./lib";
 import { Icon, Link, PathPages, toast, TopBar } from "./ui";
 
 interface OutItem { pages: number[]; text: string | null; data: any; truncated: boolean; input: string | null }
@@ -44,6 +44,40 @@ interface CacheStep {
 interface CacheUse {
   steps: CacheStep[]; hints: string[];
   totals: { calls: number; answered: number; input_tokens: number; cache_read: number; cache_write: number; calls_read: number; read_share: number | null };
+  cost?: CostSplit;
+}
+/** The run's tokens and cost by kind of token, every call counted, warm-ups included. Each kind is priced at the
+ *  prices in the settings now. `recorded` is what was stored with the calls when they came back. */
+interface CostSplit {
+  input: { tokens: number; cost: number }; output: { tokens: number; cost: number };
+  cache_read: { tokens: number; cost: number }; cache_write: { tokens: number; cost: number };
+  total: number; recorded: number | null; unpriced: string[]; long_prompt: boolean;
+}
+const COST_KINDS: [keyof Pick<CostSplit, "input" | "output" | "cache_read" | "cache_write">, string][] =
+  [["input", "Input"], ["output", "Output"], ["cache_read", "Cache read"], ["cache_write", "Cache write"]];
+
+/** The cost table: one row per kind of token. */
+function CostTable({ c }: { c: CostSplit }) {
+  const differs = c.recorded != null && Math.abs(c.total - c.recorded) > Math.max(0.00005, c.recorded * 0.001);
+  if (!COST_KINDS.some(([k]) => c[k].tokens)) return null;
+  return (
+    <details className="cache-use">
+      <summary>Cost by kind of token</summary>
+      <p className="hint">Every call of this run, warm-ups included, at the prices in the settings now.</p>
+      <div className="tbl-wrap">
+        <table className="table">
+          <thead><tr><th>Kind of token</th><th className="num">Tokens</th><th className="num">Cost</th></tr></thead>
+          <tbody>
+            {COST_KINDS.map(([k, name]) => <tr key={k}><td>{name}</td><td className="num">{fmtInt(c[k].tokens)}</td><td className="num">{fmtCost(c[k].cost)}</td></tr>)}
+            <tr className="total"><td>All kinds</td><td className="num">{fmtInt(COST_KINDS.reduce((n, [k]) => n + c[k].tokens, 0))}</td><td className="num">{fmtCost(c.total)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      {c.long_prompt ? <p className="hint">Some calls had a prompt over the model's long-prompt size. They are priced at its long-prompt prices.</p> : null}
+      {c.unpriced.length ? <p className="hint">Calls of {c.unpriced.join(", ")} have no price in the settings. Their tokens are counted and their cost is not.</p> : null}
+      {differs ? <p className="hint">The cost recorded when the calls came back is {fmtCost(c.recorded ?? 0)}. It differs from this table when a price in the settings has changed since the run.</p> : null}
+    </details>
+  );
 }
 const share = (read: number, answered: number, s: number | null) => (s == null ? "–" : `${Math.round(s * 100)}% (${fmtInt(read)} of ${fmtInt(answered)})`);
 
@@ -376,7 +410,7 @@ export default function Results({ jobId }: { jobId: string }) {
                 <div className="notice" style={{ marginBottom: 12 }}>At least one reply behind this table was cut off at the step's max output tokens, so rows may be missing. Raise it and run again.</div>
               ) : null}
               {out.format === "table" && out.table ? (
-                <div className="tbl-wrap">
+                <div className="tbl-wrap keep-head">
                   <table className="table">
                     <thead><tr>{out.table.columns.map((c) => <th key={c}>{c.replace(/_/g, " ")}</th>)}</tr></thead>
                     <tbody>
@@ -407,6 +441,7 @@ export default function Results({ jobId }: { jobId: string }) {
               <p className="hint">Select a page reference to view the page.</p>
             </>
           ) : null}
+          {data && cache?.cost ? <CostTable c={cache.cost} /> : null}
           {data && cache ? <CacheTable c={cache} /> : null}
         </div>
         {page != null && data && shownDoc ? (

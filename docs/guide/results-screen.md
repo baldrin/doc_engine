@@ -20,6 +20,7 @@ how to check them against the files, and how to take them away. It is for anyone
 - [The page viewer](#the-page-viewer)
 - [Truncated output](#truncated-output)
 - [Download an output](#download-an-output)
+- [Cost by kind of token](#cost-by-kind-of-token)
 - [Cache use](#cache-use)
 
 > **Screenshot to add:** `images/results-screen-overview.png`. Results of "Medical record summary": the output tabs, the "Summary with citations" output as text with several page references, one reference selected, and the page viewer open at the right showing that PDF page.
@@ -180,6 +181,9 @@ Rows are in the order of the pages. An empty cell means the step returned nothin
 If a table output has no rows to show because the step returned text, not data, the items are shown in the
 text form instead.
 
+A long table scrolls inside its own box. The row of column names stays in view at the top of the box while you
+scroll down the rows.
+
 ## Page references
 
 A page reference is a small button in the result, such as **p. 12**, that points at the page a statement came
@@ -294,9 +298,35 @@ Each button saves one output. For a flow with several outputs, open each tab and
 There is no button that copies an output to the clipboard. To copy part of a result, select the text on the
 page and copy it in the usual way.
 
+## Cost by kind of token
+
+Under the output is a line that reads **Cost by kind of token**. Select it to open a table of what the run
+used and what each kind of token cost.
+
+| Row | What it counts |
+|---|---|
+| **Input** | Tokens sent to the model at the full input price. |
+| **Output** | Tokens the model wrote. Thinking is counted here. |
+| **Cache read** | Tokens of a prompt read from the [prompt cache](../how-it-works/prompt-caching.md), at the lower cache read price. |
+| **Cache write** | Tokens written to the prompt cache, at the cache write price. |
+| **All kinds** | The four rows together. |
+
+Every call of the run is counted, warm-up calls included, so the total is the cost of the run.
+
+The cost of each row is worked out at the prices in the settings now. The cost shown elsewhere for the run was
+recorded call by call when each reply came back. When a price in the settings has changed since the run, the
+two differ, and a note under the table gives the recorded cost. Two more notes can appear:
+
+- **Some calls had a prompt over the model's long-prompt size.** Those calls are priced at the model's
+  long-prompt prices, input and output both.
+- **Calls of a model have no price in the settings.** The model was removed from the settings after the run.
+  Its tokens are counted and its cost is not.
+
+The line is absent for a run that used no tokens.
+
 ## Cache use
 
-Under the output is a line that reads **Cache use**. Select it to open a table that shows how each step of
+Under the Cost line is a line that reads **Cache use**. Select it to open a table that shows how each step of
 the job used the [prompt cache](../how-it-works/prompt-caching.md). Use it to measure how well a flow uses
 caching, and to see that the warm-up call did its work.
 

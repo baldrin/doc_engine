@@ -454,6 +454,9 @@ button.foot-est.choose:hover { text-decoration: underline; }
 .viewer .vh { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); gap: 8px; }
 .viewer iframe { flex: 1 1 auto; border: none; width: 100%; background: #525659; }
 .tbl-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: auto; }
+/* A results table scrolls inside its own box, so its column names stay in view above the rows. */
+.tbl-wrap.keep-head { max-height: calc(100vh - 200px); min-height: 160px; flex: 0 0 auto; }
+.tbl-wrap.keep-head .table th { position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 0; box-shadow: inset 0 -1px 0 var(--line); }
 .item-sep { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--line); }
 .item-sep:first-child { margin-top: 0; padding-top: 0; border-top: none; }
 pre.raw { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 0; max-height: 260px; overflow: auto; }

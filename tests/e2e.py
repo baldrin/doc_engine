@@ -615,6 +615,18 @@ def cache_table_checks(a: "App", ids: list[str], warmups: int) -> None:
     check(all(any("reused an entry" in h for h in t["hints"]) for t in reused)
           and all(not t["hints"] for t in (r.json() for r in tables.values()) if t["totals"]["job_cache_write"]),
           "a job that read the cache and wrote nothing says it reused another job's entry", f"{len(reused)} such jobs")
+    # The cost by kind of token: its tokens are those of every call of the job, and its total is what the job cost.
+    bad = []
+    for j, r in tables.items():
+        c = r.json()["cost"]
+        want = tuple(int(v) for v in a.sql(
+            "SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), coalesce(sum(cache_read), 0), "
+            "coalesce(sum(cache_write), 0) FROM calls WHERE job_id = %s", j)[0])
+        got = tuple(c[k]["tokens"] for k in ("input", "output", "cache_read", "cache_write"))
+        job_cost = a.http.get(f"/api/jobs/{j}").json()["cost"]
+        if got != want or abs(c["total"] - job_cost) > 1e-6 or abs(c["recorded"] - job_cost) > 1e-6 or c["unpriced"] or not c["total"] > 0:
+            bad.append((j, got, want, c["total"], c["recorded"], job_cost))
+    check(not bad, "the cost by kind of token of each job counts every call, and adds up to the job's cost", str(bad[:2]))
     check(a.http.get("/api/jobs/job_not_there/cache").status_code == 404, "the cache table of an unknown job is not found")
 
 

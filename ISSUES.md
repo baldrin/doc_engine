@@ -25,10 +25,7 @@ Two remain, both waiting on the choice of sign-in for the Databricks deployment 
 
 ## Priority 3
 
-- **Keep a table's column names in view on the Results screen.** Asked for by the owner on 2026-12-23: in a long table output, the header row should stay visible while scrolling down to rows far down the list. Not built.
-- **Page a long table on the Results screen, or draw only the rows in view.** Asked for by the owner on 2026-12-23, ahead of a run of 6,498 pages: one request returns every row of every output, with each call's reply beside the table, and the screen draws every row at once (`frontend/src/Results.tsx`). Expected to be slow at several thousand rows; not measured. Belongs with the fixed header above. Not built.
-- **Show a run's cost by kind of token.** Asked for by the owner on 2026-12-23: the screens show token counts by kind (input, cache read, cache write, output) and one total cost for the run, but not what each kind cost. The stored cost of a call is one figure, so the split has to be worked out from the tokens and the prices, or stored per call. Not built.
-- **Show small costs to more decimals.** Asked for by the owner on 2026-12-23: costs are shown to cents, so two runs of about $0.040 and $0.044 both read $0.04. A cost under a dollar should show three or four decimals. Not built.
+- **Page a long table on the Results screen, or draw only the rows in view.** Asked for by the owner on 2026-12-23, ahead of a run of 6,498 pages: one request returns every row of every output, with each call's reply beside the table, and the screen draws every row at once (`frontend/src/Results.tsx`). Expected to be slow at several thousand rows; not measured. The column names now stay in view (built 2026-12-24); the rows are still all drawn at once. Not built.
 - **`not_equals` keeps items whose field is missing.** Documented, but may surprise.
 - **Scheduler lines in the Run feed** are made in the browser. They vanish on reload and in replay, and count waiting calls of all jobs.
 - **Queue positions on Activity** are worked out in the browser from the latest 80 jobs, across models, so they are approximate.
@@ -303,7 +300,6 @@ A simpler, safer fix is to skip transfer_rotation_to_content entirely. Keep /Rot
 | R247 | low | `load` on a flow that cannot run crashes with a traceback after starting its worker, and the worker is never stopped (`doc_engine/cli.py:267`) |
 | R248 | low | A published flow that has become unrunnable (for example its model was removed from the settings) refuses every caller with 400 invalid_request, blaming the request (`doc_engine/public_api.py:321`) |
 | R249 | low | Record Review swallows a failed Cancel; the comment says the next poll shows it, but nothing ever does (`client/web/index.html:408`) |
-| R252 | low | The end-of-run card shows a small cost as '$0.00', while Activity shows '<$0.01' and the builder 'under $0.01' for the same amount (`frontend/src/Run.tsx:715`) |
 | R253 | low | On the Run screen, a Reduce connection whose upstream step has not been planned reads '0 → 1', not 'many → 1' (`frontend/src/Run.tsx:234`) |
 | R256 | low | Record Review writes the job into the address but never reads it back, so Back and Forward change the address without changing the summary on screen (`client/web/index.html:370`) |
 | R257 | low | Save version and Publish mark the builder clean when their reply arrives, wiping out the 'Draft' state of edits made while they were waiting (`frontend/src/Builder.tsx:945`) |
@@ -546,8 +542,8 @@ On 2026-12-23 the owner asked for a short list of everything open. It came to 10
 above. The owner approved work on 68 of them. This section says what was done to each, how it was checked, and
 what is left. The findings keep their numbers. Their full write-ups are in the history of this file.
 
-- **Checked with** 225 unit tests (1 more is skipped without the `mcp` package, and one needs node), the 9 tests
-  of the MCP server, 233 end-to-end checks, all passing, the screens' type check and build, and a compile of
+- **Checked with** 228 unit tests (1 more is skipped without the `mcp` package, and one needs node), the 9 tests
+  of the MCP server, 234 end-to-end checks, all passing, the screens' type check and build, and a compile of
   the Python code under Python 3.11, which the hosted platform runs. Everything ran against the fake gateway only.
 - **Looked at in Chrome**, against the fake gateway: the focus of a window (V78), the flow's name field (V77),
   the API window (V79, on this machine, where no token line is shown), the Filter's mark in the builder with and

@@ -190,13 +190,13 @@ export interface Estimate {
 }
 /** How an estimate's cost reads. No switch: "about". Whole-document switches only: one path of each runs, so the
  *  figure is the most a run should cost. A switch that sorts each page can run several paths, so no "at most". */
-/** "about $0.42", or "under $0.01" for a cost too small to give a figure for. */
-export const aboutCost = (n: number): string => (n < 0.01 ? fmtCost(n) : `about ${fmtCost(n)}`);
+/** "about $0.42", or "under $0.0001" for a cost too small to give a figure for. */
+export const aboutCost = (n: number): string => (n < 0.0001 ? fmtCost(n) : `about ${fmtCost(n)}`);
 export function costWords(est: Estimate): { lead: string; tail: string } {
   const sw = est.switches || [];
   if (!sw.length) return { lead: aboutCost(est.cost), tail: "" };
   if (sw.some((x) => x.mode === "item")) return { lead: aboutCost(est.cost), tail: "if every page takes the dearest path" };
-  return { lead: est.cost < 0.01 ? fmtCost(est.cost) : `at most ${aboutCost(est.cost)}`, tail: "depending on the path taken" };
+  return { lead: est.cost < 0.0001 ? fmtCost(est.cost) : `at most ${aboutCost(est.cost)}`, tail: "depending on the path taken" };
 }
 export interface JobStep {
   node_id: string;
@@ -424,8 +424,12 @@ export function fmtK(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`;
   return `${Math.round(n)}`;
 }
+/** A cost in dollars. Under a dollar it keeps up to four decimals, so a small cost still shows a figure:
+ *  "$0.0412", "$0.50". Under a hundredth of a cent it reads "under $0.0001", and nothing at all reads "$0.00". */
 export function fmtCost(n: number): string {
-  if (n < 0.01) return "under $0.01";
+  if (!(n > 0)) return "$0.00";
+  if (n < 0.0001) return "under $0.0001";
+  if (n < 1) return `$${n.toFixed(4).replace(/0{1,2}$/, "")}`;
   return `$${n < 10 ? n.toFixed(2) : n.toFixed(n < 100 ? 1 : 0)}`;
 }
 export function fmtClock(sec: number): string {

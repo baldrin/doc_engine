@@ -267,6 +267,10 @@ def test_the_table_of_a_job_is_read_from_its_calls_its_planning_notes_and_its_wa
 
         async def fetch(self, sql, params=()):
             asked.append(" ".join(sql.split()))
+            if "FROM calls c" in sql:
+                assert params == (["haiku"], [100000.0], "job_1")
+                return [{"model": "sonnet", "long": False, "input_tokens": 9000, "output_tokens": 800, "cache_read": 13880,
+                         "cache_write": 1735, "stored": 0.03, "unrecorded": 0}]
             if "FROM calls" in sql:
                 return [_row("read", "warmup", wrote=1735, writers=1), _row("read", calls=8, read=13880, readers=8)]
             if "FROM events" in sql:
@@ -275,8 +279,65 @@ def test_the_table_of_a_job_is_read_from_its_calls_its_planning_notes_and_its_wa
 
     out = asyncio.run(cache_use.job_cache(Db(), CFG, "job_1"))
     assert out["job_id"] == "job_1" and out["state"] == "done" and out["steps"][0]["warmup"]["status"] == "ok"
+    assert out["cost"]["cache_read"]["tokens"] == 13880 and out["cost"]["recorded"] == 0.03 and out["cost"]["total"] > 0
     assert asyncio.run(cache_use.job_cache(Db(), CFG, "nope")) is None
     # the numbers come from the record of calls, with the warm-up kept apart by its kind
-    calls_sql = next(s for s in asked if "FROM calls" in s)
+    calls_sql = next(s for s in asked if "FROM calls WHERE" in s)
     assert "GROUP BY node_id, kind" in calls_sql and "cache_read" in calls_sql and "cache_write" in calls_sql
     assert any("kind = 'step_planned'" in s for s in asked) and any("kind = 'warmup'" in s for s in asked)
+
+
+# ---------------------------------------------------------------- the cost by kind of token
+
+def _cost_row(model: str, *, long: bool = False, inp: int = 0, out: int = 0, read: int = 0, wrote: int = 0,
+              stored: float = 0.0, unrecorded: int = 0) -> dict:
+    """One row of cache_use.COST_SQL."""
+    return {"model": model, "long": long, "input_tokens": inp, "output_tokens": out, "cache_read": read,
+            "cache_write": wrote, "stored": stored, "unrecorded": unrecorded}
+
+
+def test_the_cost_is_split_by_kind_of_token_at_the_prices_in_the_settings():
+    p = CFG.models["sonnet"].pricing
+    c = cache_use.cost_split(CFG, [_cost_row("sonnet", inp=1_000_000, out=200_000, read=500_000, wrote=100_000, stored=4.5)])
+    assert c["input"] == {"tokens": 1_000_000, "cost": p.input}
+    assert c["output"] == {"tokens": 200_000, "cost": 0.2 * p.output}
+    assert c["cache_read"] == {"tokens": 500_000, "cost": 0.5 * p.cache_read}
+    assert c["cache_write"] == {"tokens": 100_000, "cost": 0.1 * p.cache_write}
+    assert abs(c["total"] - (p.input + 0.2 * p.output + 0.5 * p.cache_read + 0.1 * p.cache_write)) < 1e-12
+    assert c["recorded"] == 4.5 and c["unpriced"] == [] and c["long_prompt"] is False
+
+
+def test_the_split_adds_up_to_what_the_calls_were_charged_long_prompts_included():
+    """The split of a job is the sum of gateway.call_cost over its calls, when no price has changed."""
+    from doc_engine import gateway
+    over = CFG.models["haiku"].pricing["long_prompt"]["over"]
+    calls = [("haiku", 3000, 400, 0, 0), ("haiku", over + 5000, 900, 0, 0), ("haiku", 1000, 100, over, 0),
+             ("sonnet", 4000, 600, 1735, 0), ("sonnet", 4000, 600, 0, 1735)]
+    rows: dict[tuple[str, bool], dict] = {}
+    charged = 0.0
+    for model, i, o, r, w in calls:
+        res = gateway.CallResult()
+        res.input_tokens, res.output_tokens, res.cache_read, res.cache_write = i, o, r, w
+        cost = gateway.call_cost(CFG, model, res)
+        charged += cost
+        long = model == "haiku" and i + r + w > over
+        row = rows.setdefault((model, long), _cost_row(model, long=long))
+        for k, v in (("input_tokens", i), ("output_tokens", o), ("cache_read", r), ("cache_write", w), ("stored", cost)):
+            row[k] += v
+    c = cache_use.cost_split(CFG, list(rows.values()))
+    assert abs(c["total"] - charged) < 1e-9 and abs(c["recorded"] - charged) < 1e-9 and c["long_prompt"] is True
+    lp = CFG.models["haiku"].pricing["long_prompt"]
+    assert lp["output"] > CFG.models["haiku"].pricing.output          # the long prompt is the dearer one
+    assert c["output"]["tokens"] == 2600
+    assert cache_use.long_prompt_sizes(CFG) == (["haiku"], [float(over)])
+
+
+def test_a_model_the_settings_no_longer_name_and_a_job_from_before_costs_were_stored():
+    c = cache_use.cost_split(CFG, [_cost_row("gone", inp=5000, out=100, stored=0.02), _cost_row("sonnet", inp=1000, stored=0.002)])
+    assert c["unpriced"] == ["gone"] and c["input"]["tokens"] == 6000
+    assert c["input"]["cost"] == 1000 * CFG.models["sonnet"].pricing.input / 1e6 and abs(c["recorded"] - 0.022) < 1e-12
+    old = cache_use.cost_split(CFG, [_cost_row("sonnet", inp=1000, unrecorded=2)])
+    assert old["recorded"] is None and old["total"] > 0
+    assert cache_use.cost_split(CFG, []) == {
+        "input": {"tokens": 0, "cost": 0.0}, "output": {"tokens": 0, "cost": 0.0}, "cache_read": {"tokens": 0, "cost": 0.0},
+        "cache_write": {"tokens": 0, "cost": 0.0}, "total": 0, "recorded": 0.0, "unpriced": [], "long_prompt": False}

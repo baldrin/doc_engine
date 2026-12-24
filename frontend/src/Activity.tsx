@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, ApiError, Doc, docSize, Flow, fmtClock, fmtInt, fmtWhen, inputsFor, Job, navigate, Quota, useConfig, useInterval, ValueInput } from "./lib";
+import { api, ApiError, Doc, docSize, Flow, fmtClock, fmtCost, fmtInt, fmtWhen, inputsFor, Job, navigate, Quota, useConfig, useInterval, ValueInput } from "./lib";
 import { loadValues, missingValues, saveValues, Values, ValuesForm, valuesToSend } from "./Values";
 import { pagesBlocked, PagesForm, pagesToSend } from "./Pages";
 import { ModelGauges } from "./Run";
@@ -160,7 +160,7 @@ export default function Activity() {
                           <td className="num" style={{ whiteSpace: "nowrap" }} title={j.started_at ? `First call started ${fmtWhen(j.started_at)}` : "No call has started yet"}>{fmtWhen(j.submitted_at)}</td>
                           <td className="num" style={{ whiteSpace: "nowrap" }}>{fmtWhen(j.finished_at)}</td>
                           <td className="num">{fmtClock(j.wall_s)}</td>
-                          <td className="num" title={j.state === "queued" || j.state === "running" ? "So far" : undefined}>{j.calls ? ((j.cost ?? 0) < 0.005 ? "<$0.01" : `$${(j.cost ?? 0).toFixed(2)}`) : ""}</td>
+                          <td className="num" title={j.state === "queued" || j.state === "running" ? "So far" : undefined}>{j.calls ? fmtCost(j.cost ?? 0) : ""}</td>
                           <td onClick={(e) => e.stopPropagation()}>
                             {j.state === "queued" || j.state === "running"
                               ? <button className="btn small ghost danger" onClick={() => cancelJob(j)}><Icon name="stop" />Cancel</button> : null}
